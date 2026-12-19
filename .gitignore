@@ -1,0 +1,12 @@
+# Terraform state, plans and private values never belong in this repo
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+.terraform/
+*.tfvars
+*.tfvars.json
+!example.tfvars.json
+# local operator files
+.stamp/
+__pycache__/
