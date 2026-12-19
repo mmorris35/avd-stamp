@@ -78,7 +78,7 @@ flowchart LR
     UI -- "Connect" --> HP
 ```
 
-The stamp's management calls run as its own app identity. That identity's certificate key lives in the operator machine's TPM and can't be exported. A copy of the installed tool on another machine has no key, so it can't sign in. Each signing also needs the operator's presence (Windows Hello or PIN).
+The stamp's management calls run as its own app identity. That identity's certificate key lives in the operator machine's TPM and can't be exported. A copy of the installed tool on another machine has no key, so it can't sign in. The operator confirms their presence (Windows Hello or PIN) once per run.
 
 ## The run: plan, apply report-only, enforce
 
@@ -99,7 +99,7 @@ sequenceDiagram
     S->>E: read back every object
     S-->>O: read-back OK / MISSING (non-zero on any MISSING)
     O->>S: stamp enforce (type the domain + "enforce")
-    S->>E: check: operator's sign-in shows no report-only failure,<br/>break-glass tested, Autopilot device and VM compliant
+    S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>(break-glass sign-in test: planned)
     S->>E: switch policies to enforced
     S->>E: read back
     S-->>O: read-back, EXCEPTIONS (n), mode, profile
@@ -120,14 +120,13 @@ sequenceDiagram
     O->>S: type the tenant domain (and the extra phrase if no MFA would remain)
     S->>E: terraform destroy (only what is in state)
     S->>E: verify-clean: nothing tagged or created by the stamp is left (planned)
-    S->>E: remove break-glass accounts the stamp created, LAST (planned)
-    S->>E: decommission the stamp identity
     S-->>O: final read-back
+    Note over O,E: Later, a separate confirmed step: stamp decommission<br/>removes the stamp's own app identity (undo never deletes<br/>the identity it runs as). Planned: break-glass accounts<br/>the stamp created are removed last.
 ```
 
-Licences the stamp assigned sit outside state. They're returned only on a typed confirmation per user, so mail never breaks by surprise. Accounts the stamp discovered rather than created are never changed or deleted.
+Licences the stamp assigned sit outside state. They're returned only on a typed confirmation per user, so mail never breaks by surprise. *(Planned: accounts the stamp discovered rather than created are never changed or deleted.)*
 
-## Modes and profiles *(planned)*
+## Profiles, and modes *(modes planned)*
 
 ```mermaid
 stateDiagram-v2
@@ -164,20 +163,20 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     S["Sign-in attempt"] --> BG{"Emergency group?"}
-    BG -- yes --> ALLOW1["Excluded from stamp policies<br/>(sign-in alert fires)"]
+    BG -- yes --> ALLOW1["Excluded from every stamp policy"]
     BG -- no --> MFA{"Passes the MFA<br/>authentication strength?"}
     MFA -- no --> BLOCK1["Blocked"]
     MFA -- yes --> DEV{"Device?"}
     DEV -- "Autopilot Windows,<br/>compliant" --> ALLOW2["Allowed"]
     DEV -- "the stamped AVD VM" --> ALLOW3["Allowed"]
-    DEV -- "operator account<br/>(named exception, listed in EXCEPTIONS)" --> ALLOW4["Allowed from the operator machine"]
+    DEV -- "operator account<br/>(named exception, listed in EXCEPTIONS)" --> ALLOW4["Allowed on any device,<br/>with phishing-resistant MFA"]
     DEV -- "anything else: other Windows,<br/>macOS, iOS, Android, Linux, unknown" --> BLOCK2["Blocked"]
     APPID["Stamp app identity<br/>(workload, not a user)"] --> LOC{"Workload-identity CA<br/>location fence licensed?"}
     LOC -- yes --> FENCE["Only from the named location"]
     LOC -- no --> EXC["Runs; gap listed in EXCEPTIONS,<br/>enforce needs a typed phrase"]
 ```
 
-The operator is never excluded from the MFA policies, only from the device-class policies, and that exception is printed on every read-back. Nobody else may be excluded except the emergency group: a module check refuses any other exclusion.
+The operator is never excluded from the MFA policies, only from the device-class policies, and must use phishing-resistant MFA. That exception is printed on every read-back. Only the stamp's app identity is bound to the operator's machine; the operator's own user account is not. Nobody else may be excluded except the emergency group: a module check refuses any other exclusion.
 
 ## Minimum licences (commercial cloud)
 
@@ -206,7 +205,7 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 - **Plan first.** `stamp plan` writes nothing. Every change needs the tenant's default domain typed in.
 - **Staged enforcement.** Policies are created report-only, and enforced only by a separate `stamp enforce` after sign-in evidence shows the operator won't be locked out.
 - **The emergency group** is never managed by the stamp and is excluded from every policy by invariant.
-- **Break-glass:** at least one account with a working MFA method and a passed sign-in test is required before enforce. A software method is allowed to start, and is listed as an exception until it's upgraded to hardware *(planned)*.
+- **Break-glass:** the emergency group is read-only to the stamp, and its accounts and their MFA (hardware OATH) are set up by the operator, outside the stamp's state. *(Planned: discovering or creating break-glass accounts, a software MFA method allowed to start, and a sign-in test required before enforce.)*
 - **Private by design:** the operator's mapping, values, exceptions and state never enter this repository. CI refuses state files, non-example tfvars, practice identifiers and private names.
 - **Nothing outside state is touched.** A conflicting existing object is a named refusal, and import is never automatic.
 
