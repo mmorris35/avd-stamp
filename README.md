@@ -1,0 +1,223 @@
+# avd-stamp
+
+> **Status: design, not yet built.** This README describes the agreed design. Nothing here is released code yet. Items marked *(planned)* are agreed but not yet in the reviewed design.
+
+avd-stamp builds, or "stamps", a secure Azure Virtual Desktop (AVD) admin environment into a fresh Microsoft Entra tenant. It is configured to **CMMC Level 2 practices** from day one, using the operator's private mapping. Everything is infrastructure as code, so the whole stamp can be undone on demand.
+
+It never claims a tenant is "compliant" or "certified". The organisation's policies, attestations and assessment decide compliance. avd-stamp produces a configuration *aligned to CMMC Level 2 practices*.
+
+## What it stamps
+
+- **An AVD admin desktop:**
+  - a personal host pool with Direct assignment and Start VM on Connect;
+  - a Windows 11 Enterprise VM with Trusted Launch, no public IP, Entra joined and Intune enrolled;
+  - RDP with Entra single sign-on and every redirection off;
+  - a scaling plan that deallocates the VM when idle.
+- **Conditional Access:**
+  - MFA through a pinned, all-multifactor authentication strength;
+  - a compliant device;
+  - block legacy authentication and unknown platforms;
+  - sign-in frequency;
+  - admin portals for admins only;
+  - sign-ins only from Autopilot Windows devices and the stamped VM.
+- **Intune:**
+  - a Windows compliance policy;
+  - settings-catalog policies (removable storage, FIPS, screen lock and more);
+  - an update ring;
+  - Defender onboarding, antivirus and attack surface reduction;
+  - the operator's own app, delivered to the VM as a Win32 app.
+- **Global Secure Access:** the Microsoft traffic profile and Conditional Access signaling, with a compliant-network control.
+- **Audit:** the unified audit log, and Entra logs to Log Analytics with retention.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph OP["Operator's Windows machine"]
+        UI["Local UI<br/>127.0.0.1, one-time token"]
+        W["stamp wrapper<br/>PowerShell 7 + Terraform"]
+        TPM[("TPM<br/>non-exportable,<br/>UI-protected key")]
+        EP["Local assertion endpoint<br/>(per run)"]
+        UI --> W
+        W --> EP
+        EP -- "sign each assertion" --> TPM
+    end
+
+    subgraph ENTRA["Microsoft Entra tenant"]
+        APP["Stamp app identity<br/>single-tenant, cert credential"]
+        CA["Conditional Access<br/>+ authentication strength"]
+        BG["Emergency group<br/>(read-only to Terraform)"]
+        INT["Intune<br/>compliance, settings, apps"]
+        GSA["Global Secure Access<br/>Microsoft traffic + signaling"]
+        DEF["Defender"]
+    end
+
+    subgraph SUB["Azure subscription"]
+        STATE[("Private state account<br/>Entra auth only,<br/>public access off")]
+        subgraph RG["Stamp resource group"]
+            HP["AVD host pool<br/>personal, Direct"]
+            VM["Windows 11 Enterprise VM<br/>Trusted Launch, no public IP"]
+            LAW["Log Analytics"]
+        end
+    end
+
+    AP["Autopilot Windows devices<br/>(compliant)"]
+
+    EP -- "client assertion<br/>(Terraform providers)" --> APP
+    APP --> CA
+    APP --> INT
+    APP --> GSA
+    APP --> HP
+    W -- "state" --> STATE
+    INT --> VM
+    DEF --> VM
+    HP --> VM
+    VM --> LAW
+    CA -. "excludes" .-> BG
+    AP -- "Windows App / ms-avd:connect" --> HP
+    UI -- "Connect" --> HP
+```
+
+The stamp's management calls run as its own app identity. That identity's certificate key lives in the operator machine's TPM and can't be exported. A copy of the installed tool on another machine has no key, so it can't sign in. The operator confirms their presence (Windows Hello or PIN) once per run.
+
+## The run: plan, apply report-only, enforce
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor O as Operator
+    participant S as stamp
+    participant F as Freshness gate (planned)
+    participant E as Entra / Intune / Azure
+    O->>S: stamp plan (writes nothing)
+    S->>E: read tenant, licences, emergency group, existing objects
+    S-->>O: plan + preconditions (named refusals) + gates
+    O->>S: stamp apply (type the tenant domain)
+    S->>F: dated security review on file and matching this catalog? (planned)
+    F-->>S: OK, or refuse by name
+    S->>E: create everything, Conditional Access REPORT-ONLY
+    S->>E: read back every object
+    S-->>O: read-back OK / MISSING (non-zero on any MISSING)
+    O->>S: stamp enforce (type the domain + "enforce")
+    S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>(break-glass sign-in test: planned)
+    S->>E: switch policies to enforced
+    S->>E: read back
+    S-->>O: read-back, EXCEPTIONS (n), mode, profile
+```
+
+## Undo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor O as Operator
+    participant S as stamp
+    participant E as Entra / Intune / Azure
+    O->>S: stamp undo
+    S->>E: all policies to REPORT-ONLY, read back
+    S->>E: restore recorded prior values (GSA settings, Security Defaults)
+    S-->>O: destroy plan + "what protection remains after undo"
+    O->>S: type the tenant domain (and the extra phrase if no MFA would remain)
+    S->>E: terraform destroy (only what is in state)
+    S->>E: verify-clean: nothing tagged or created by the stamp is left (planned)
+    S-->>O: final read-back
+    Note over O,E: Later, a separate confirmed step: stamp decommission<br/>removes the stamp's own app identity (undo never deletes<br/>the identity it runs as). Planned: break-glass accounts<br/>the stamp created are removed last.
+```
+
+Licences the stamp assigned sit outside state. They're returned only on a typed confirmation per user, so mail never breaks by surprise. *(Planned: accounts the stamp discovered rather than created are never changed or deleted.)*
+
+## Profiles, and modes *(modes planned)*
+
+```mermaid
+stateDiagram-v2
+    [*] --> ChooseProfile
+    ChooseProfile --> CustomerEnclave: profile = customer-enclave
+    ChooseProfile --> PersonalResearch: profile = personal-research
+
+    state CustomerEnclave {
+        [*] --> NewTenantOnly
+        NewTenantOnly --> Stamped
+        Stamped --> HandedOver: stamp handover<br/>(customer admins proven first)
+    }
+    state PersonalResearch {
+        [*] --> TempStamped
+        TempStamped --> Expired: expires_on passed<br/>(reminder only)
+        TempStamped --> Clean: stamp undo + verify-clean
+        Expired --> Clean: stamp undo + verify-clean
+    }
+
+    state Mode {
+        CMMC --> SECURE: planned diff (adds security-only items)
+        SECURE --> CMMC: planned diff (removes them)
+    }
+    Stamped --> Mode
+    TempStamped --> Mode
+```
+
+- **customer-enclave:** long-lived, and only in a new tenant. Handover moves administration to the customer's own admins and break-glass custodians, and the operator's access is removed only after the customer's admins are proven to sign in.
+- **personal-research:** temporary. Destroy when done, with a final check that nothing the stamp created is left. The optional expiry date is a reminder only and never auto-destroys.
+- **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings from the pre-run freshness review, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
+
+## Who can connect
+
+```mermaid
+flowchart TD
+    S["Sign-in attempt"] --> BG{"Emergency group?"}
+    BG -- yes --> ALLOW1["Excluded from every stamp policy"]
+    BG -- no --> MFA{"Passes the MFA<br/>authentication strength?"}
+    MFA -- no --> BLOCK1["Blocked"]
+    MFA -- yes --> DEV{"Device?"}
+    DEV -- "Autopilot Windows,<br/>compliant" --> ALLOW2["Allowed"]
+    DEV -- "the stamped AVD VM" --> ALLOW3["Allowed"]
+    DEV -- "operator account<br/>(named exception, listed in EXCEPTIONS)" --> ALLOW4["Allowed on any device,<br/>with phishing-resistant MFA"]
+    DEV -- "anything else: other Windows,<br/>macOS, iOS, Android, Linux, unknown" --> BLOCK2["Blocked"]
+    APPID["Stamp app identity<br/>(workload, not a user)"] --> LOC{"Workload-identity CA<br/>location fence licensed?"}
+    LOC -- yes --> FENCE["Only from the named location"]
+    LOC -- no --> EXC["Runs; gap listed in EXCEPTIONS,<br/>enforce needs a typed phrase"]
+```
+
+The operator is never excluded from the MFA policies, only from the device-class policies, and must use phishing-resistant MFA. That exception is printed on every read-back. Only the stamp's app identity is bound to the operator's machine; the operator's own user account is not. Nobody else may be excluded except the emergency group: a module check refuses any other exclusion.
+
+## Minimum licences (commercial cloud)
+
+Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will be confirmed before release.
+
+| Need | Licence |
+|---|---|
+| AVD with Windows 11 Enterprise, per user | Microsoft 365 Business Premium, E3, E5, A3, A5 or F3; or Windows Enterprise E3/E5; or Windows VDA per user (Learn: AVD licensing) |
+| Conditional Access and authentication strengths | Microsoft Entra ID P1 (included in the plans above that carry it) |
+| Global Secure Access as used here (Microsoft traffic profile, compliant network) | Entra ID P1. No separate Internet Access licence is needed |
+| Intune and Defender | included in Business Premium or E3/E5 *(not yet cited)* |
+| Azure | any subscription; pay-as-you-go is fine |
+| Break-glass accounts | none (kept unlicensed) |
+
+**Optional:**
+- Workload Identities Premium, for a location fence on the stamp's app identity. Without it the stamp still runs, and lists the gap.
+
+**SECURE mode adds:**
+- Entra ID P2 or ID Governance, for Privileged Identity Management;
+- Entra ID P2, for risk-based Conditional Access.
+
+**Note:** Microsoft requires the device a user connects *from* to be licensed for Windows or Microsoft 365. That fits the Autopilot-Windows-only rule above.
+
+## Safety rules
+
+- **Plan first.** `stamp plan` writes nothing. Every change needs the tenant's default domain typed in.
+- **Staged enforcement.** Policies are created report-only, and enforced only by a separate `stamp enforce` after sign-in evidence shows the operator won't be locked out.
+- **The emergency group** is never managed by the stamp and is excluded from every policy by invariant.
+- **Break-glass:** the emergency group is read-only to the stamp, and its accounts and their MFA (hardware OATH) are set up by the operator, outside the stamp's state. *(Planned: discovering or creating break-glass accounts, a software MFA method allowed to start, and a sign-in test required before enforce.)*
+- **Private by design:** the operator's mapping, values, exceptions and state never enter this repository. CI refuses state files, non-example tfvars, practice identifiers and private names.
+- **Nothing outside state is touched.** A conflicting existing object is a named refusal, and import is never automatic.
+
+## Repository checks
+
+- `ci/neutral_names.py` refuses private names in files, commit messages and pull-request text. The list is hashed, so the names don't appear here.
+- `ci/repo_gate.py` refuses Terraform state and plan files, tfvars files other than `example.tfvars.json`, and compliance practice identifiers.
+- Each gate has twins (`ci/test_*.py`) that must fail when the gate is removed.
+
+## Status and roadmap
+
+1. Design agreed and reviewed.
+2. Spikes first: prove each Terraform provider can authenticate through the TPM-bound identity (write and delete one object per module family), and prove the key can't be exported or used without the operator present.
+3. Then modules, one at a time: the wrapper, state bootstrap, identity and AVD; Conditional Access and authentication strength; Intune; GSA, audit and the app slot; the UI.
+4. First live test on a cleaned test tenant (apply, enforce, undo, re-apply) before any other tenant.
