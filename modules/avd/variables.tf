@@ -60,7 +60,7 @@ variable "image" {
 }
 
 variable "entra_join" {
-  description = "Join the session host to Entra ID and enrol it in Intune through the AADLoginForWindows extension (the product default). false creates no Entra device object and needs no licence; the rehearsal root sets it to the literal false."
+  description = "Join the session host to Entra ID and enrol it in Intune through the Entra-join extension named in data/avd.json (the product default). false creates no Entra device object and needs no licence; the rehearsal root sets it to the literal false."
   type        = bool
   default     = true
 }

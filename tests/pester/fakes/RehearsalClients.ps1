@@ -67,7 +67,7 @@ function New-RehearsalClients {
         Add-RehearsalFakeCall 'az' @('rest', 'get', $Url)
         $s = Read-RehearsalFakeScenario
         $statuses = @($s.session_host_statuses)
-        $i = [int] $s.clock_seconds / [math]::Max(1, 30)
+        $i = [int] [math]::Floor(([int] $s.clock_seconds) / 30)   # one status per 30-second poll; the last one repeats
         $status = if ($statuses.Count -eq 0) { 'Unavailable' } elseif ($i -lt $statuses.Count) { $statuses[$i] } else { $statuses[-1] }
         $hosts = @(for ($n = 0; $n -lt [int] $s.session_host_count; $n++) { @{ name = "stamp-sh-$n"; properties = @{ status = $status } } })
         return @{ value = $hosts }

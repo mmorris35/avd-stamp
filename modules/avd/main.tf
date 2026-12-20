@@ -19,7 +19,7 @@ locals {
   resource_group_name = var.create_resource_group ? azurerm_resource_group.this[0].name : data.azurerm_resource_group.existing[0].name
   location            = var.location
 
-  # "enablerdsaadauth:i:1;drivestoredirect:s:;redirectclipboard:i:0;redirectprinters:i:0;" from data, never literals.
+  # The host pool RDP properties string: the data list joined with ";" and terminated by ";", never literals here.
   custom_rdp_properties = "${join(";", local.avd.rdp_properties.values)};"
 }
 

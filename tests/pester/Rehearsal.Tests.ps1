@@ -136,7 +136,10 @@ Describe 'state directory [R1]' {
             { Resolve-RehearsalStateDir -Path $inside } | Should -Throw -ExpectedMessage '*inside the repository working tree*'
             { Resolve-RehearsalStateDir -Path $RepoRoot } | Should -Throw -ExpectedMessage '*inside the repository working tree*'
         } finally { Remove-Item -LiteralPath $inside -Recurse -Force }
-        { Resolve-RehearsalStateDir -Path $w.state -RepoRoot $w.state.Substring(0, $w.state.Length - 2) } | Should -Not -Throw   # prefix of the path, not a parent
+        $repoTwin = Join-Path $w.root 'repo'; $sibling = Join-Path $w.root 'repo-2'   # 'repo' is a string prefix of 'repo-2', not its parent
+        New-Item -ItemType Directory -Path $repoTwin, $sibling | Out-Null
+        if (-not $IsWindows) { [System.IO.File]::SetUnixFileMode($sibling, [System.IO.UnixFileMode] 'UserRead, UserWrite, UserExecute') }
+        { Resolve-RehearsalStateDir -Path $sibling -RepoRoot $repoTwin } | Should -Not -Throw
     }
     It 'refuses a directory whose mode is not 0700 (POSIX)' -Skip:$IsWindows {
         foreach ($mode in 'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute', 'UserRead, UserWrite, UserExecute, OtherRead', 'UserRead, UserWrite, UserExecute, GroupRead, GroupWrite, GroupExecute, OtherRead, OtherWrite, OtherExecute') {
