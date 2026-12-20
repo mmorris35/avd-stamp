@@ -59,7 +59,9 @@
     "source": "https://learn.microsoft.com/azure/virtual-desktop/add-session-hosts-host-pool#register-session-hosts-to-a-host-pool (command-line tab; page updated 2026-09-30): the two fwlinks and msiexec /i <agent> /quiet REGISTRATIONTOKEN=<token>, then msiexec /i <bootloader> /quiet",
     "agent_url": "https://go.microsoft.com/fwlink/?linkid=2310011",
     "bootloader_url": "https://go.microsoft.com/fwlink/?linkid=2311028",
-    "registration_token_hours": 24
+    "registration_token_hours": 24,
+    "signer_organization": "Microsoft Corporation",
+    "signer_source": "The O= field of the Authenticode signer certificate subject of both MSIs (Get-AuthenticodeSignature: Status Valid, SignerCertificate.Subject); the script refuses an MSI that is not Valid or not signed by this organisation, before the registration token is used."
   },
   "entra_join": {
     "source": "https://learn.microsoft.com/entra/identity/devices/howto-vm-sign-in-azure-ad-windows (publisher, type, typeHandlerVersion 1.0, autoUpgradeMinorVersion, system-assigned identity required); mdmId from Azure/RDS-Templates ARM-wvd-templates/nestedtemplates/managedDisks-galleryvm.json (Intune enrolment)",
@@ -79,7 +81,14 @@
     "state_file_name": "terraform.tfstate",
     "session_hosts_api_version": "2024-04-03",
     "session_hosts_source": "https://learn.microsoft.com/rest/api/desktopvirtualization/session-hosts/list (GET .../hostPools/{hostPoolName}/sessionHosts?api-version=...; properties.status enum)",
-    "expected_session_host_status": "Available",
+    "session_host_pass": {
+      "source": "https://learn.microsoft.com/rest/api/desktopvirtualization/session-hosts/get?view=rest-desktopvirtualization-2024-04-03 (SessionHost properties.status, lastHeartBeat, sessionHostHealthCheckResults[].healthCheckName/healthCheckResult; the Status, HealthCheckName and HealthCheckResult enums) and https://learn.microsoft.com/azure/virtual-desktop/session-host-status-health-checks (updated 2026-05-25: a host that fails the domain-join check cannot take connections, and is Unavailable). The rehearsal host joins nothing (entra_join false), so the two domain checks are EXPECTED to fail and the status cannot be Available; this rule proves the agent registered and is otherwise healthy, never that a user can connect. The product path (entra_join true) must reach Available.",
+      "accepted_statuses": ["Available", "Unavailable", "NotJoinedToDomain"],
+      "required_succeeded": ["SxSStackListenerCheck"],
+      "expected_failures": ["DomainJoinedCheck", "DomainTrustCheck"],
+      "succeeded_result": "HealthCheckSucceeded"
+    },
+    "default_location": "eastus",
     "session_host_wait_minutes": 15,
     "session_host_poll_seconds": 30,
     "network_watcher_resource_group": "NetworkWatcherRG",

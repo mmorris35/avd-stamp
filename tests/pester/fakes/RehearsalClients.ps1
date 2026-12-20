@@ -17,15 +17,19 @@ function Add-RehearsalFakeCall {
 }
 
 function New-RehearsalFakeScenario {
-    # The default world: one signed-in subscription, the provider registered, the group absent, one session host that
-    # becomes Available on the second poll, no leftovers, Azure's NetworkWatcherRG present. Tests edit the result.
+    # The default world: one signed-in subscription, the provider registered, the group absent, one unjoined session host
+    # whose health checks appear on the second poll (domain checks failed, the rest succeeded), no leftovers, Azure's
+    # NetworkWatcherRG present. Tests edit the result.
     param([Parameter(Mandatory)][string] $Dir)
     New-Item -ItemType Directory -Path $Dir -Force | Out-Null
     $s = [ordered]@{
         account              = [ordered]@{ id = '0a0a0a0a-0000-4000-8000-000000000001'; name = 'Example Subscription'; tenantId = '11111111-2222-3333-4444-555555555555' }   # az account show: id, name, tenantId
         provider_state       = 'Registered'                                                                                                                                         # az provider show: registrationState
         group_exists         = $false                                                                                                                                               # az group exists
-        session_host_statuses = @('Unavailable', 'Available')                                                                                                                       # ARM sessionHosts value[0].properties.status per poll (last repeats)
+        session_host_statuses = @('Unavailable')                                                                                                                                    # ARM sessionHosts value[].properties.status per poll (last repeats)
+        session_host_checks  = @(@{ healthCheckName = 'DomainJoinedCheck'; healthCheckResult = 'HealthCheckFailed' }, @{ healthCheckName = 'DomainTrustCheck'; healthCheckResult = 'HealthCheckFailed' }, @{ healthCheckName = 'SxSStackListenerCheck'; healthCheckResult = 'HealthCheckSucceeded' }, @{ healthCheckName = 'MonitoringAgentCheck'; healthCheckResult = 'HealthCheckSucceeded' }, @{ healthCheckName = 'MetaDataServiceCheck'; healthCheckResult = 'HealthCheckSucceeded' })   # ARM properties.sessionHostHealthCheckResults[] (healthCheckName, healthCheckResult)
+        checks_from_poll     = 1                                                                                                                                                    # polls before this index report no checks yet (agent just registered)
+        heartbeat_offset_seconds = 0                                                                                                                                                # ARM properties.lastHeartBeat = the fake clock plus this (negative = stale)
         session_host_count   = 1                                                                                                                                                    # ARM sessionHosts value[] length
         leftovers            = @()                                                                                                                                                  # az resource list --tag: id, name, type, resourceGroup
         network_watcher_rg   = $true                                                                                                                                                # az group exists NetworkWatcherRG
@@ -69,7 +73,9 @@ function New-RehearsalClients {
         $statuses = @($s.session_host_statuses)
         $i = [int] [math]::Floor(([int] $s.clock_seconds) / 30)   # one status per 30-second poll; the last one repeats
         $status = if ($statuses.Count -eq 0) { 'Unavailable' } elseif ($i -lt $statuses.Count) { $statuses[$i] } else { $statuses[-1] }
-        $hosts = @(for ($n = 0; $n -lt [int] $s.session_host_count; $n++) { @{ name = "stamp-sh-$n"; properties = @{ status = $status } } })
+        $now = [datetime]::new(2026, 12, 20, 12, 0, 0, [System.DateTimeKind]::Utc).AddSeconds([int] $s.clock_seconds + [int] $s.heartbeat_offset_seconds)
+        $checks = if ($i -ge [int] $s.checks_from_poll) { @($s.session_host_checks) } else { @() }
+        $hosts = @(for ($n = 0; $n -lt [int] $s.session_host_count; $n++) { @{ name = "stamp-sh-$n"; properties = @{ status = $status; lastHeartBeat = $now.ToString('o'); sessionHostHealthCheckResults = $checks } } })
         return @{ value = $hosts }
     }
     $az | Add-Member -MemberType ScriptMethod -Name ResourceListByTag -Value { param($Key, $Value) Add-RehearsalFakeCall 'az' @('resource', 'list', '--tag', "$Key=$Value"); return @((Read-RehearsalFakeScenario).leftovers) }

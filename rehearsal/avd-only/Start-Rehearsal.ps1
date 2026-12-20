@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
   Licence-free AVD spin-up rehearsal (job J5, brief check 5): plan, typed confirmation of the subscription id, apply,
-  then read back that the session host registered and is Available. A pre-S1 test harness, never the product path.
+  then read back that the session host registered and is healthy except the domain checks an unjoined host is expected to
+  fail (data rehearsal.session_host_pass). A pre-S1 test harness, never the product path.
 .DESCRIPTION
   Start-Rehearsal.ps1 -Values <path to values.json>
   Reads: the values file (subscription_id, resource_group_name, location, state_dir, vm_size), data/avd.json
@@ -51,9 +52,10 @@ try {
     Write-StampLog "applied: resource group $rg, host pool $hostPool, entra_join_extension_count $extCount"
     if ($extCount -cne '0') { throw (New-Refusal 'entra-join-extension-present' "failed: entra_join_extension_count is $extCount, not 0; run Stop-Rehearsal to clean up") }
 
-    # [S1] Spin-up proof: the agent registered and the service rates the host Available (counts only).
+    # [S1] Spin-up proof: the agent registered and is healthy except the expected unjoined checks (counts only). Not
+    # proof that a user can connect: the rehearsal host joins nothing.
     $sh = Wait-RehearsalSessionHost -Az $az -Clock $run.clients.clock -SubscriptionId $sub -ResourceGroup $rg -HostPool $hostPool -Rules $run.rules
-    Write-StampLog "rehearsal up: $($sh.registered) session host(s) $($sh.status). Tear down with Stop-Rehearsal.ps1 -Values $Values"
+    Write-StampLog "rehearsal up: $($sh.registered) session host(s), status $($sh.status), registered and healthy except the expected unjoined checks. Tear down with Stop-Rehearsal.ps1 -Values $Values"
     exit 0
 } catch [StampRefusal] {
     Write-Error -Message "REFUSED: $($_.Exception.Reason): $($_.Exception.Message)" -ErrorAction Continue

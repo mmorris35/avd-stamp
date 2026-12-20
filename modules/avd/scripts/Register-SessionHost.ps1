@@ -5,6 +5,7 @@
 param(
     [Parameter(Mandatory)][string] $AgentUrl,
     [Parameter(Mandatory)][string] $BootloaderUrl,
+    [Parameter(Mandatory)][string] $SignerOrganization,
     [Parameter(Mandatory)][string] $RegistrationToken
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,16 @@ Invoke-WebRequest -Uri $AgentUrl -UseBasicParsing -OutFile $agentMsi
 Invoke-WebRequest -Uri $BootloaderUrl -UseBasicParsing -OutFile $bootloaderMsi
 Unblock-File -Path $agentMsi
 Unblock-File -Path $bootloaderMsi
+
+# Both MSIs must carry a Valid Authenticode signature from the organisation named in data (agent.signer_organization)
+# BEFORE the registration token is used: a redirect or a tampered download never receives it.
+foreach ($msi in @($agentMsi, $bootloaderMsi)) {
+    $sig = Get-AuthenticodeSignature -FilePath $msi
+    if ($sig.Status -ne 'Valid') { throw "refused: $(Split-Path -Leaf $msi) signature status is $($sig.Status), not Valid" }
+    $subject = [string] $sig.SignerCertificate.Subject
+    $org = if ($subject -match '(?:^|,\s*)O=([^,]+)') { $Matches[1].Trim().Trim('"') } else { '' }
+    if ($org -cne $SignerOrganization) { throw "refused: $(Split-Path -Leaf $msi) is signed by '$org', not '$SignerOrganization'" }
+}
 
 # The token is passed to msiexec only; it is never written to the run command's output.
 $agent = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $agentMsi, '/quiet', '/norestart', "REGISTRATIONTOKEN=$RegistrationToken") -Wait -PassThru

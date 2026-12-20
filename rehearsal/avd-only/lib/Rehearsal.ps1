@@ -1,6 +1,6 @@
 # Rehearsal helpers (job J5, brief checks 4 and 5). Dot-sourced by Start-Rehearsal.ps1, Stop-Rehearsal.ps1 and the
 # tests. Refusals, JSON reading, the run log and the typed-line reader come from the wrapper's own lib (one copy).
-# Every rule here (the group prefix, the tag key, the state file name, the wait cap, the expected status, the
+# Every rule here (the group prefix, the tag key, the state file name, the wait cap, the session host pass rule, the
 # network watcher names, the values keys) is read from data/avd.json "rehearsal".
 Set-StrictMode -Version Latest
 
@@ -42,7 +42,11 @@ function Read-RehearsalValues {
     $sub = [string] $v.subscription_id
     if ($sub -cnotmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw (New-Refusal 'subscription-id-shape' 'refused: subscription_id must be a lowercase GUID') }
     Test-RehearsalGroupName -Name ([string] $v.resource_group_name) -Rules $Rules | Out-Null
-    if (-not $v.ContainsKey('location')) { $v.location = 'eastus' }
+    # The default region and the allowed list are data (rehearsal.default_location, regions.allowed); the module's
+    # precondition refuses an unlisted region too, but only at plan time.
+    if (-not $v.ContainsKey('location')) { $v.location = [string] $Rules.default_location }
+    $regions = @((Read-JsonFile (Join-Path $script:RehearsalRepoRoot 'data' 'avd.json')).regions.allowed)
+    if ($regions -cnotcontains [string] $v.location) { throw (New-Refusal 'location-not-allowed' "refused: location '$($v.location)' is not on data/avd.json regions.allowed") }
     return $v
 }
 
@@ -183,40 +187,76 @@ function Get-SessionHostsUrl {
     return "https://management.azure.com/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.DesktopVirtualization/hostPools/$HostPool/sessionHosts?api-version=$ApiVersion"
 }
 
+function Test-SessionHostPass {
+    # [S1, B1 of review 3855cbfa] One session host against data rehearsal.session_host_pass. Pass = the status is one of
+    # accepted_statuses, lastHeartBeat is at or after $Since, every required_succeeded check reports succeeded_result,
+    # and every other reported check either succeeded or is one of expected_failures (the domain checks an unjoined host
+    # fails). Returns state 'pass' or 'wait' with the reasons, by check name; never a host name. Field names are the ARM
+    # SessionHost's: properties.status, properties.lastHeartBeat, properties.sessionHostHealthCheckResults[].healthCheckName
+    # and .healthCheckResult.
+    param([Parameter(Mandatory)] $SessionHost, [Parameter(Mandatory)] $Pass, [Parameter(Mandatory)][datetime] $Since)
+    $reasons = [System.Collections.Generic.List[string]]::new()
+    $p = if ($SessionHost.ContainsKey('properties')) { $SessionHost.properties } else { @{} }
+    $status = if ($p.ContainsKey('status')) { [string] $p.status } else { '' }
+    if (@($Pass.accepted_statuses) -cnotcontains $status) { $reasons.Add("status '$status' is not one of: $(@($Pass.accepted_statuses) -join ', ')") }
+    $beat = $null
+    if ($p.ContainsKey('lastHeartBeat') -and -not [string]::IsNullOrWhiteSpace([string] $p.lastHeartBeat)) {
+        try { $beat = [System.DateTimeOffset]::Parse([string] $p.lastHeartBeat, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime } catch { $beat = $null }
+    }
+    if ($null -eq $beat -or $beat -lt $Since.ToUniversalTime()) { $reasons.Add('no heartbeat since the wait began') }
+    $ok = [string] $Pass.succeeded_result
+    $results = @{}
+    $reported = if ($p.ContainsKey('sessionHostHealthCheckResults')) { @($p.sessionHostHealthCheckResults) } else { @() }
+    foreach ($r in $reported) { $results[[string] $r.healthCheckName] = [string] $r.healthCheckResult }
+    $expectedSeen = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in @($results.Keys | Sort-Object)) {
+        if (@($Pass.expected_failures) -ccontains $name) { if ($results[$name] -cne $ok) { $expectedSeen.Add($name) }; continue }
+        if ($results[$name] -cne $ok) { $reasons.Add("$name $($results[$name])") }
+    }
+    foreach ($name in @($Pass.required_succeeded)) {
+        if (-not $results.ContainsKey($name)) { $reasons.Add("$name not reported yet") }
+    }
+    return [ordered]@{ state = $(if ($reasons.Count -eq 0) { 'pass' } else { 'wait' }); status = $status; reasons = @($reasons); expected_failed = @($expectedSeen) }
+}
+
 function Wait-RehearsalSessionHost {
     # [S1] Reads the host pool's session hosts back (ARM GET .../hostPools/{name}/sessionHosts, data rehearsal.session_hosts_source;
-    # $Az.RestGet stands for `az rest --method get --url <url>`, body field value[].properties.status) until one has the
-    # expected status (data: Available), with the wait cap from data. Anything else is a named failure; the state stays,
-    # so Stop-Rehearsal can still clean up. Counts only: the hosts' names are not logged.
+    # $Az.RestGet stands for `az rest --method get --url <url>`, body value[] of SessionHost) until one passes
+    # Test-SessionHostPass, with the wait cap from data. The rehearsal host joins nothing, so "pass" means registered and
+    # healthy except the expected domain checks, never "a user can connect". Anything else at the cap is a named failure
+    # naming the checks; the state stays, so Stop-Rehearsal can still clean up. Counts only: the hosts' names are not logged.
     param([Parameter(Mandatory)] $Az, [Parameter(Mandatory)] $Clock, [Parameter(Mandatory)][string] $SubscriptionId,
         [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $HostPool, [Parameter(Mandatory)] $Rules)
     $url = Get-SessionHostsUrl -SubscriptionId $SubscriptionId -ResourceGroup $ResourceGroup -HostPool $HostPool -ApiVersion ([string] $Rules.session_hosts_api_version)
-    $expected = [string] $Rules.expected_session_host_status
+    $pass = $Rules.session_host_pass
     $cap = [timespan]::FromMinutes([double] $Rules.session_host_wait_minutes)
     $poll = [int] $Rules.session_host_poll_seconds
     $start = [datetime] $Clock.Now()
     $polls = 0
-    $lastStatus = ''
     $lastCount = 0
+    $lastReasons = @()
     while ($true) {
         $polls++
         $body = $Az.RestGet($url)
         $hosts = @()
         if ($null -ne $body -and $body.ContainsKey('value')) { $hosts = @($body.value) }
         $lastCount = $hosts.Count
-        $statuses = @(foreach ($h in $hosts) { if ($h.ContainsKey('properties') -and $h.properties.ContainsKey('status')) { [string] $h.properties.status } else { '' } })
-        if ($statuses -ccontains $expected) {
-            Write-StampLog "session hosts registered: $lastCount; status: $expected (after $polls poll(s))"
-            return [ordered]@{ registered = $lastCount; status = $expected; polls = $polls }
+        $checked = @(foreach ($h in $hosts) { Test-SessionHostPass -SessionHost $h -Pass $pass -Since $start })
+        $passed = @($checked | Where-Object { $_.state -ceq 'pass' })
+        if ($passed.Count -gt 0) {
+            $exp = if (@($passed[0].expected_failed).Count -gt 0) { @($passed[0].expected_failed) -join ', ' } else { 'none' }
+            Write-StampLog "session hosts registered: $lastCount; healthy except the expected unjoined checks: $exp; status: $($passed[0].status) (after $polls poll(s))"
+            return [ordered]@{ registered = $lastCount; status = $passed[0].status; expected_failed = @($passed[0].expected_failed); polls = $polls }
         }
-        $lastStatus = if ($statuses.Count -gt 0) { $statuses[0] } else { '' }
+        $lastReasons = if ($checked.Count -gt 0) { @($checked[0].reasons) } else { @() }
         $elapsed = ([datetime] $Clock.Now()) - $start
         if ($elapsed -ge $cap) { break }
-        Write-StampLog "session hosts registered: $lastCount; status: $(if ($lastStatus) { $lastStatus } else { '(none)' }); waiting (poll $polls, $([int] $elapsed.TotalSeconds) s of $([int] $cap.TotalSeconds) s)"
+        $why = if ($lastReasons.Count -gt 0) { $lastReasons -join '; ' } else { 'no session host yet' }
+        Write-StampLog "session hosts registered: $lastCount; not yet: $why; waiting (poll $polls, $([int] $elapsed.TotalSeconds) s of $([int] $cap.TotalSeconds) s)"
         $Clock.Sleep($poll)
     }
     if ($lastCount -eq 0) { throw (New-Refusal 'session-host-not-registered' "failed: no session host registered in host pool after $([int] $cap.TotalMinutes) minutes; run Stop-Rehearsal to clean up") }
-    throw (New-Refusal 'session-host-not-available' "failed: session host status is '$lastStatus', not '$expected', after $([int] $cap.TotalMinutes) minutes; run Stop-Rehearsal to clean up")
+    throw (New-Refusal 'session-host-not-healthy' "failed: after $([int] $cap.TotalMinutes) minutes the session host is not healthy: $($lastReasons -join '; '); run Stop-Rehearsal to clean up")
 }
 
 function Test-RehearsalClean {

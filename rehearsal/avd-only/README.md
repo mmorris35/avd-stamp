@@ -10,7 +10,7 @@ Mike's ask (2026-12-20): "Can we test just the AVD spinup and teardown on one of
 |---|---|
 | `versions.tf`, `providers.tf` | azurerm 5.16.0, azapi 2.14.0, random 3.9.1 (the same pins and lock hashes as the root); `backend "local" {}` filled by the script; CLI sign-in |
 | `variables.tf`, `main.tf`, `outputs.tf` | the module call with `entra_join = false` and the rehearsal tag; the group name must start with the prefix in `data/avd.json` (`rehearsal.resource_group_prefix`, `stamp-rehearsal-`) |
-| `Start-Rehearsal.ps1` | provider registered? subscription NAME and id printed; `terraform init` (state path from the values file), `plan`; the typed subscription id; `apply`; then the session host read back until `Available` (15-minute cap from data) |
+| `Start-Rehearsal.ps1` | provider registered? subscription NAME and id printed; `terraform init` (state path from the values file), `plan`; the typed subscription id; `apply`; then the session host read back until it is registered with a fresh heartbeat and healthy except the expected unjoined checks (`rehearsal.session_host_pass`; 15-minute cap from data) |
 | `Stop-Rehearsal.ps1` | `terraform destroy`; VERIFY: `az group exists` is false and no resource carries the tag `stamp-rehearsal=<group>`; `NetworkWatcherRG` / `NetworkWatcher_<region>` named as created by Azure automatically, left in place; then the state file AND `terraform.tfstate.backup` are deleted |
 | `lib/Rehearsal.ps1` | the helpers; refusals come from the wrapper's `lib/Common.ps1` |
 | `values.example.json` | the shape of the operator's values file (never commit a real one) |
@@ -41,11 +41,13 @@ pwsh rehearsal/avd-only/Start-Rehearsal.ps1 -Values /path/to/values.json
 pwsh rehearsal/avd-only/Stop-Rehearsal.ps1 -Values /path/to/values.json
 ```
 
-Exit codes: 0 ok, 1 error, 2 named refusal or failure. A failed spin-up (for example `session-host-not-available 'Unavailable'`) leaves the state in place so `Stop-Rehearsal` can still clean up.
+Exit codes: 0 ok, 1 error, 2 named refusal or failure. A failed spin-up (for example `session-host-not-healthy: SxSStackListenerCheck HealthCheckFailed`) leaves the state in place so `Stop-Rehearsal` can still clean up.
 
-What the scripts read: `az account show` (subscription id and name), `az provider show --namespace Microsoft.DesktopVirtualization` (registrationState), the ARM GET `.../hostPools/<name>/sessionHosts?api-version=2024-04-03` (`properties.status`), `az group exists`, `az resource list --tag`, `az network watcher list`, the values file, `data/avd.json`.
+What the scripts read: `az account show` (subscription id and name), `az provider show --namespace Microsoft.DesktopVirtualization` (registrationState), the ARM GET `.../hostPools/<name>/sessionHosts?api-version=2024-04-03` (`properties.status`, `lastHeartBeat`, `sessionHostHealthCheckResults[].healthCheckName/healthCheckResult`), `az group exists`, `az resource list --tag`, `az network watcher list`, the values file, `data/avd.json`.
 
-Note for the live run: a session host that is joined to nothing (entra_join false) may be rated other than `Available` by the service's `DomainJoinedCheck`. The script reports the status it saw by name; the expected status is data (`rehearsal.expected_session_host_status`), so a reviewed change can adjust it if the live run shows the agent registered under another status.
+What "up" means here: the rehearsal host joins nothing (entra_join false), so the service's `DomainJoinedCheck` and `DomainTrustCheck` fail and the host is not `Available` (Learn: a host that fails the domain-join check cannot take connections). The pass rule in `data/avd.json` (`rehearsal.session_host_pass`) is: status one of the accepted list, a heartbeat since the wait began, `SxSStackListenerCheck` reported as succeeded, and every other reported check succeeded except the two expected domain checks. It proves the agent registered and the host is otherwise healthy, never that a user can connect. The product path (entra_join true) must reach `Available`.
+
+The agent MSIs are checked before the registration token is used: each must carry a Valid Authenticode signature whose signer organisation is `data/avd.json` `agent.signer_organization`, or the run command fails by name.
 
 ## Cost
 

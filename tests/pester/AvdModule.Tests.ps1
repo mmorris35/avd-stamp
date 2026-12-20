@@ -78,14 +78,36 @@ Describe 'finite values are data (check 2, rule 8)' {
         @($Data.regions.allowed) | Should -Not -Contain 'brazilsouth'
         @($Data.rdp_properties.values) | Should -Be @('enablerdsaadauth:i:1', 'drivestoredirect:s:', 'redirectclipboard:i:0', 'redirectprinters:i:0')
     }
-    It 'the rehearsal rules are data: prefix, tag key, expected status, wait cap, network watcher names' {
+    It 'the rehearsal rules are data: prefix, tag key, session host pass rule, wait cap, network watcher names' {
         $r = $Data.rehearsal
         $r.resource_group_prefix | Should -Be 'stamp-rehearsal-'
-        $r.expected_session_host_status | Should -Be 'Available'
+        @($r.session_host_pass.accepted_statuses) | Should -Be @('Available', 'Unavailable', 'NotJoinedToDomain')
+        @($r.session_host_pass.expected_failures) | Should -Be @('DomainJoinedCheck', 'DomainTrustCheck')
+        @($r.session_host_pass.required_succeeded) | Should -Be @('SxSStackListenerCheck')
+        $r.session_host_pass.succeeded_result | Should -Be 'HealthCheckSucceeded'
+        $r.session_host_pass.source | Should -Match 'learn\.microsoft\.com/rest/api/desktopvirtualization/session-hosts'
+        $r.default_location | Should -BeIn @($Data.regions.allowed)
         [int] $r.session_host_wait_minutes | Should -Be 15
         $r.network_watcher_resource_group | Should -Be 'NetworkWatcherRG'
         $lib = Get-Content (Join-Path $RepoRoot 'rehearsal' 'avd-only' 'lib' 'Rehearsal.ps1') -Raw
-        $lib | Should -Not -Match "'stamp-rehearsal-'|'Available'|'NetworkWatcher_"
+        $lib | Should -Not -Match "'stamp-rehearsal-'|'Available'|'NetworkWatcher_|DomainJoinedCheck|DomainTrustCheck|SxSStackListenerCheck|HealthCheckSucceeded|'eastus'"
+    }
+}
+
+Describe 'agent MSIs are signature-checked before the token is used (review 3855cbfa W1)' {
+    It 'the script checks Get-AuthenticodeSignature Valid and the signer organisation for both MSIs before any msiexec, and the module passes the organisation from data' {
+        $script = Get-Content (Join-Path $Module 'scripts' 'Register-SessionHost.ps1') -Raw
+        $script | Should -Match '\[Parameter\(Mandatory\)\]\[string\] \$SignerOrganization'
+        $check = $script.IndexOf('Get-AuthenticodeSignature')
+        $check | Should -BeGreaterThan 0
+        $check | Should -BeLessThan $script.IndexOf('msiexec.exe')
+        $script | Should -Match "foreach \(\`$msi in @\(\`$agentMsi, \`$bootloaderMsi\)\)"
+        $script | Should -Match "\`$sig.Status -ne 'Valid'"
+        $script | Should -Match '\$org -cne \$SignerOrganization'
+        $script | Should -Not -Match 'Microsoft Corporation'
+        $main = Get-Content (Join-Path $Module 'main.tf') -Raw
+        $main | Should -Match '(?s)name\s*=\s*"SignerOrganization"\s*value\s*=\s*local\.avd\.agent\.signer_organization'
+        $Data.agent.signer_organization | Should -Be 'Microsoft Corporation'
     }
 }
 

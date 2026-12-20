@@ -236,6 +236,11 @@ resource "azurerm_virtual_machine_run_command" "register_session_host" {
     value = local.avd.agent.bootloader_url
   }
 
+  parameter {
+    name  = "SignerOrganization"
+    value = local.avd.agent.signer_organization
+  }
+
   protected_parameter {
     name  = "RegistrationToken"
     value = azurerm_virtual_desktop_host_pool_registration_info.this.token

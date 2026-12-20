@@ -207,6 +207,14 @@ Describe 'values file' {
         $raw.Remove('state_dir'); $raw | ConvertTo-Json | Set-Content -LiteralPath $w3.values
         { Read-RehearsalValues -Path $w3.values -Rules $Rules } | Should -Throw -ExpectedMessage "*lacks 'state_dir'*"
     }
+    It 'the default location comes from data, and a location off regions.allowed is refused by name' {
+        $raw = Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json -AsHashtable
+        $raw.Remove('location'); $raw | ConvertTo-Json | Set-Content -LiteralPath $w.values
+        (Read-RehearsalValues -Path $w.values -Rules $Rules).location | Should -Be $Rules.default_location
+        $w2 = New-RehearsalWorld
+        Set-RehearsalValues -World $w2 -Changes @{ location = 'brazilsouth' }
+        { Read-RehearsalValues -Path $w2.values -Rules $Rules } | Should -Throw -ExpectedMessage "*location 'brazilsouth' is not on data/avd.json regions.allowed*"
+    }
     It 'the var file it writes has no entra_join key' {
         $v = Read-RehearsalValues -Path $w.values -Rules $Rules
         $p = Write-RehearsalVarFile -Values $v -Path (Join-Path $w.state 'rehearsal.tfvars.json')
@@ -217,7 +225,7 @@ Describe 'values file' {
 
 Describe 'Start-Rehearsal (check 5, S1, S3, R2)' {
     BeforeEach { $script:w = New-RehearsalWorld }
-    It 'prints the subscription name and id, plans, takes the typed id, applies, then reads the session host Available' {
+    It 'prints the subscription name and id, plans, takes the typed id, applies, then reads the session host healthy except the expected unjoined checks' {
         $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
         $r.output | Should -Match 'clients = fake'
         $r.exit | Should -Be 0 -Because $r.output
@@ -235,8 +243,9 @@ Describe 'Start-Rehearsal (check 5, S1, S3, R2)' {
         $applyLine = [array]::IndexOf($r.lines, ($r.lines | Where-Object { $_ -match 'Apply complete' } | Select-Object -First 1))
         $subLine | Should -BeLessThan $planLine
         $planLine | Should -BeLessThan $applyLine
-        # [S1] registered and Available, counts only, after the second poll
-        $r.output | Should -Match 'session hosts registered: 1; status: Available \(after 2 poll\(s\)\)'
+        # [S1] registered, healthy except the expected unjoined checks, counts only, after the second poll
+        $r.output | Should -Match 'session hosts registered: 1; healthy except the expected unjoined checks: DomainJoinedCheck, DomainTrustCheck; status: Unavailable \(after 2 poll\(s\)\)'
+        $r.output | Should -Match 'not yet: SxSStackListenerCheck not reported yet'
         $r.output | Should -Not -Match 'stamp-sh-0'
         # the ARM GET shape
         $rest = @(Get-RehearsalFakeCalls | Where-Object { $_.client -eq 'az' -and $_.args[0] -eq 'rest' })
@@ -296,17 +305,41 @@ Describe 'Start-Rehearsal (check 5, S1, S3, R2)' {
         $r.output | Should -Match "REFUSED: provider-not-registered.*'NotRegistered'"
         @(Get-TerraformCalls).Count | Should -Be 0
     }
-    It '[S1] a session host that never becomes Available is a named failure after the 15-minute cap, with the state kept for Stop' {
-        Edit-RehearsalScenario { param($s) $s.session_host_statuses = @('Unavailable') }
+    It '[S1] a failed check outside the expected unjoined ones is a named failure after the 15-minute cap, with the state kept for Stop' {
+        Edit-RehearsalScenario { param($s) ($s.session_host_checks | Where-Object { $_.healthCheckName -eq 'SxSStackListenerCheck' }).healthCheckResult = 'HealthCheckFailed' }
         $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
         $r.exit | Should -Be 2
-        $r.output | Should -Match "REFUSED: session-host-not-available: failed: session host status is 'Unavailable', not 'Available', after 15 minutes; run Stop-Rehearsal"
+        $r.output | Should -Match 'REFUSED: session-host-not-healthy: failed: after 15 minutes the session host is not healthy: SxSStackListenerCheck HealthCheckFailed; run Stop-Rehearsal'
         $sleeps = @(Get-RehearsalFakeCalls | Where-Object { $_.client -eq 'clock' })
         ($sleeps | ForEach-Object { [int] $_.args[1] } | Measure-Object -Sum).Sum | Should -Be (15 * 60)
         $sleeps.Count | Should -Be 30
         Test-Path (Join-Path $w.state 'terraform.tfstate') | Should -BeTrue
         $stop = Invoke-Rehearsal -Verb Stop -Values $w.values
         $stop.exit | Should -Be 0 -Because $stop.output
+    }
+    It '[S1] a non-domain check that fails (MonitoringAgentCheck) is named too: only the two domain checks are expected' {
+        Edit-RehearsalScenario { param($s) ($s.session_host_checks | Where-Object { $_.healthCheckName -eq 'MonitoringAgentCheck' }).healthCheckResult = 'HealthCheckFailed' }
+        $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'session-host-not-healthy: .*MonitoringAgentCheck HealthCheckFailed'
+    }
+    It '[S1] a stale heartbeat never passes, even with every check right' {
+        Edit-RehearsalScenario { param($s) $s.heartbeat_offset_seconds = -3600 }
+        $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'session-host-not-healthy: .*no heartbeat since the wait began'
+    }
+    It '[S1] a status outside the accepted list (UpgradeFailed) is named' {
+        Edit-RehearsalScenario { param($s) $s.session_host_statuses = @('UpgradeFailed') }
+        $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
+        $r.exit | Should -Be 2
+        $r.output | Should -Match "session-host-not-healthy: .*status 'UpgradeFailed' is not one of: Available, Unavailable, NotJoinedToDomain"
+    }
+    It '[S1] a joined, fully healthy host (status Available, every check succeeded) also passes' {
+        Edit-RehearsalScenario { param($s) $s.session_host_statuses = @('Available'); foreach ($c in $s.session_host_checks) { $c.healthCheckResult = 'HealthCheckSucceeded' } }
+        $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match 'healthy except the expected unjoined checks: none; status: Available'
     }
     It '[S1] no registered session host at all is its own named failure' {
         Edit-RehearsalScenario { param($s) $s.session_host_count = 0 }
