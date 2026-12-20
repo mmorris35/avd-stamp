@@ -1,0 +1,18 @@
+{
+  "comment": "Signer and assertion settings (design v1k section 14). software.certificate_lifetime_days is the software signer's certificate lifetime (J2: data, default 30 days). assertion: header algorithm and the claims the Microsoft identity platform documents for certificate credentials (learn.microsoft.com/entra/identity-platform/certificate-credentials); exchange_audience is the audience query the Terraform providers send (go-azure-sdk sdk/auth/github_oidc_authorizer.go).",
+  "software": {
+    "certificate_lifetime_days": 30,
+    "key_length": 2048,
+    "store_location": "CurrentUser",
+    "store_name": "My",
+    "provider": "Microsoft Software Key Storage Provider",
+    "subject_prefix": "CN=avd-stamp identity"
+  },
+  "assertion": {
+    "algorithm": "PS256",
+    "audience_template": "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+    "lifetime_seconds": 300,
+    "exchange_audience": "api://AzureADTokenExchange",
+    "token_bytes": 32
+  }
+}
