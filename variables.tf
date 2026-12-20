@@ -1,0 +1,78 @@
+# Root inputs. Values come from a private -var-file; example.tfvars.json holds
+# placeholders only. There is no client secret variable: the stamp identity
+# authenticates with a certificate assertion through the OIDC path.
+
+variable "tenant_id" {
+  description = "Entra tenant id the stamp runs in."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.tenant_id))
+    error_message = "tenant_id must be a lowercase GUID."
+  }
+}
+
+variable "client_id" {
+  description = "Application (client) id of the single-tenant stamp app registration."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.client_id))
+    error_message = "client_id must be a lowercase GUID."
+  }
+}
+
+variable "subscription_id" {
+  description = "Azure subscription that holds the stamp's resource group."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.subscription_id))
+    error_message = "subscription_id must be a lowercase GUID."
+  }
+}
+
+variable "profile" {
+  description = "Which profile is being stamped. The allowed profiles and their rules are data (data/profiles.json); the wrapper validates this value against that file, so there is no list or default here."
+  type        = string
+}
+
+variable "emergency_group_id" {
+  description = "Object id of the emergency-access (break-glass) group. Every Conditional Access policy excludes it; a plan with no emergency group is refused."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.emergency_group_id)) > 0
+    error_message = "emergency_group_id must not be empty: no Conditional Access policy is planned without a break-glass exclusion."
+  }
+}
+
+variable "stamp_admin_group_id" {
+  description = "Object id of the group whose members operate the stamp."
+  type        = string
+}
+
+variable "location" {
+  description = "Azure region for the stamp's resources."
+  type        = string
+  default     = "eastus"
+}
+
+variable "resource_group_name" {
+  description = "Name of the resource group that holds every Azure resource the stamp creates."
+  type        = string
+}
+
+variable "oidc_request_url" {
+  description = "URL of the local assertion endpoint the providers call for a client assertion. Ephemeral: never written to a plan or state."
+  type        = string
+  ephemeral   = true
+  sensitive   = true
+}
+
+variable "oidc_request_token" {
+  description = "Per-run bearer token for the assertion endpoint, read by the wrapper from a per-run file. Ephemeral: never written to a plan or state."
+  type        = string
+  ephemeral   = true
+  sensitive   = true
+}

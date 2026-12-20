@@ -33,3 +33,71 @@ jobs:
         run: |
           printf '%s\n%s\n' "$TITLE" "$BODY" > "$RUNNER_TEMP/pr.txt"
           python3 ci/neutral_names.py --text "$RUNNER_TEMP/pr.txt"
+  terraform:
+    runs-on: ubuntu-latest
+    env:
+      CHECKPOINT_DISABLE: 1
+      TFLINT_VERSION: 0.66.0
+      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+      TFLINT_AZURERM_VERSION: 0.33.0
+      TFLINT_AZURERM_SHA256: cd372389bd9ef17096ed7a9fbd856c0122521df141301685e974b269322819a8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.1
+          terraform_wrapper: false
+      - name: Token variables are ephemeral and no client secret exists (twins, then tree)
+        run: python3 ci/test_tf_gate.py && python3 ci/tf_gate.py --tree
+      - name: Format
+        run: terraform fmt -check -recursive -diff
+      - name: Init (no backend, lock file read-only)
+        run: terraform init -backend=false -lockfile=readonly
+      - name: Validate root and each module
+        run: |
+          terraform validate
+          for d in modules/*/; do
+            terraform -chdir="$d" init -backend=false -lockfile=readonly >/dev/null
+            terraform -chdir="$d" validate
+          done
+      - name: Offline tests (mock providers)
+        run: terraform test
+      - name: Twin must fail (a plan with an empty emergency group)
+        run: |
+          set +e
+          out=$(terraform test -no-color -test-directory=tests/twins 2>&1)
+          rc=$?
+          set -e
+          echo "$out"
+          if [ "$rc" -eq 0 ]; then
+            echo "twin passed: the harness no longer refuses what it should"
+            exit 1
+          fi
+          # Fail for the right reason only: any other error (syntax, init, mocks) is not the refusal.
+          if ! grep -qF "emergency_group_id must not be empty" <<<"$out"; then
+            echo "twin failed for a different reason than the emergency-group refusal"
+            exit 1
+          fi
+          echo "twin failed as expected (emergency-group refusal)"
+      - name: Install tflint and its azurerm ruleset (exact versions, sha256 checked)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSLf -o "$RUNNER_TEMP/tflint.zip" \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  $RUNNER_TEMP/tflint.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/tflint.zip" tflint -d "$RUNNER_TEMP/bin"
+          chmod 0755 "$RUNNER_TEMP/bin/tflint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          plugin_dir="$HOME/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-azurerm/${TFLINT_AZURERM_VERSION}"
+          mkdir -p "$plugin_dir"
+          curl -sSLf -o "$RUNNER_TEMP/ruleset.zip" \
+            "https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v${TFLINT_AZURERM_VERSION}/tflint-ruleset-azurerm_linux_amd64.zip"
+          echo "${TFLINT_AZURERM_SHA256}  $RUNNER_TEMP/ruleset.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/ruleset.zip" tflint-ruleset-azurerm -d "$plugin_dir"
+          chmod 0755 "$plugin_dir/tflint-ruleset-azurerm"
+      - name: tflint
+        run: |
+          tflint --version
+          tflint --init
+          tflint --recursive --format compact
