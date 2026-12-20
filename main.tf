@@ -27,9 +27,8 @@ module "ca" {
 module "avd" {
   source = "./modules/avd"
 
-  resource_group_name  = var.resource_group_name
-  location             = var.location
-  stamp_admin_group_id = var.stamp_admin_group_id
+  resource_group_name = var.resource_group_name
+  location            = var.location
 }
 
 module "intune" {

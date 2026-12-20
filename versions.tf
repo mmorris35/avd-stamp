@@ -20,6 +20,11 @@ terraform {
       source  = "azure/azapi"
       version = "= 2.14.0"
     }
+    # random: the session host's local administrator password (modules/avd), sensitive and never an output.
+    random = {
+      source  = "hashicorp/random"
+      version = "= 3.9.1"
+    }
   }
 
   # Partial backend configuration: the storage account, container and key are

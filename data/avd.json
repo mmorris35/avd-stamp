@@ -1,0 +1,89 @@
+{
+  "comment": "Finite choices for the AVD module (modules/avd) and the licence-free rehearsal (rehearsal/avd-only). Every list here is a rule the module or a rehearsal script refuses against by name; adding a value is a reviewed pull request, never a code edit. Sources are cited per key and were read on 2026-12-20.",
+  "schema_version": 1,
+  "regions": {
+    "source": "https://learn.microsoft.com/azure/virtual-desktop/prerequisites#azure-regions (host pool, workspace and application group metadata regions; page updated 2026-11-17)",
+    "allowed": [
+      "australiaeast",
+      "canadacentral",
+      "canadaeast",
+      "centralindia",
+      "centralus",
+      "eastasia",
+      "eastus",
+      "eastus2",
+      "japaneast",
+      "japanwest",
+      "northcentralus",
+      "northeurope",
+      "southafricanorth",
+      "southcentralus",
+      "southeastasia",
+      "uksouth",
+      "ukwest",
+      "westcentralus",
+      "westeurope",
+      "westus",
+      "westus2",
+      "westus3"
+    ]
+  },
+  "vm_sizes": {
+    "source": "Trusted Launch capable general-purpose sizes (https://learn.microsoft.com/azure/virtual-machines/trusted-launch#virtual-machines-sizes); the rehearsal price is cited in rehearsal/avd-only/README.md",
+    "allowed": [
+      "Standard_D2as_v5",
+      "Standard_D4as_v5",
+      "Standard_D8as_v5",
+      "Standard_D2s_v5",
+      "Standard_D4s_v5",
+      "Standard_D8s_v5"
+    ]
+  },
+  "images": {
+    "source": "https://learn.microsoft.com/azure/virtual-desktop/prerequisites#operating-systems-and-licenses (Windows 11 Enterprise, 64-bit, Azure Marketplace images by Microsoft); publisher/offer/sku as listed by the Marketplace for MicrosoftWindowsDesktop/windows-11",
+    "allowed": [
+      { "publisher": "MicrosoftWindowsDesktop", "offer": "windows-11", "sku": "win11-24h2-ent" },
+      { "publisher": "MicrosoftWindowsDesktop", "offer": "windows-11", "sku": "win11-23h2-ent" }
+    ]
+  },
+  "rdp_properties": {
+    "source": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties (page updated 2026-11-17): enablerdsaadauth:i:1 = Entra single sign-on; drivestoredirect:s: empty = no drives; redirectclipboard:i:0 and redirectprinters:i:0 = off",
+    "values": [
+      "enablerdsaadauth:i:1",
+      "drivestoredirect:s:",
+      "redirectclipboard:i:0",
+      "redirectprinters:i:0"
+    ]
+  },
+  "agent": {
+    "source": "https://learn.microsoft.com/azure/virtual-desktop/add-session-hosts-host-pool#register-session-hosts-to-a-host-pool (command-line tab; page updated 2026-09-30): the two fwlinks and msiexec /i <agent> /quiet REGISTRATIONTOKEN=<token>, then msiexec /i <bootloader> /quiet",
+    "agent_url": "https://go.microsoft.com/fwlink/?linkid=2310011",
+    "bootloader_url": "https://go.microsoft.com/fwlink/?linkid=2311028",
+    "registration_token_hours": 24
+  },
+  "entra_join": {
+    "source": "https://learn.microsoft.com/entra/identity/devices/howto-vm-sign-in-azure-ad-windows (publisher, type, typeHandlerVersion 1.0, autoUpgradeMinorVersion, system-assigned identity required); mdmId from Azure/RDS-Templates ARM-wvd-templates/nestedtemplates/managedDisks-galleryvm.json (Intune enrolment)",
+    "publisher": "Microsoft.Azure.ActiveDirectory",
+    "type": "AADLoginForWindows",
+    "type_handler_version": "1.0",
+    "mdm_id": "0000000a-0000-0000-c000-000000000000"
+  },
+  "desktop": {
+    "source": "https://learn.microsoft.com/rest/api/desktopvirtualization/desktops/get (the Desktop application group's default desktop, objectId used by ms-avd:connect?resourceid=, design v1k section 12)",
+    "arm_type": "Microsoft.DesktopVirtualization/applicationGroups/desktops@2024-04-03",
+    "name": "SessionDesktop"
+  },
+  "rehearsal": {
+    "resource_group_prefix": "stamp-rehearsal-",
+    "tag_key": "stamp-rehearsal",
+    "state_file_name": "terraform.tfstate",
+    "session_hosts_api_version": "2024-04-03",
+    "session_hosts_source": "https://learn.microsoft.com/rest/api/desktopvirtualization/session-hosts/list (GET .../hostPools/{hostPoolName}/sessionHosts?api-version=...; properties.status enum)",
+    "expected_session_host_status": "Available",
+    "session_host_wait_minutes": 15,
+    "session_host_poll_seconds": 30,
+    "network_watcher_resource_group": "NetworkWatcherRG",
+    "network_watcher_name_prefix": "NetworkWatcher_",
+    "values_keys": ["subscription_id", "resource_group_name", "location", "state_dir", "vm_size"]
+  }
+}
