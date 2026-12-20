@@ -33,14 +33,8 @@ variable "subscription_id" {
 }
 
 variable "profile" {
-  description = "Which profile is being stamped: personal-research or customer-enclave."
+  description = "Which profile is being stamped. The allowed profiles and their rules are data (data/profiles.json); the wrapper validates this value against that file, so there is no list or default here."
   type        = string
-  default     = "personal-research"
-
-  validation {
-    condition     = contains(["personal-research", "customer-enclave"], var.profile)
-    error_message = "profile must be personal-research or customer-enclave."
-  }
 }
 
 variable "emergency_group_id" {

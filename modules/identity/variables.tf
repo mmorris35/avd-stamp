@@ -9,7 +9,7 @@ variable "stamp_admin_group_id" {
 }
 
 variable "profile" {
-  description = "personal-research or customer-enclave; the software signer is allowed only for personal-research."
+  description = "Profile name, already validated by the wrapper against data/profiles.json (which also holds each profile's allowed signers)."
   type        = string
 }
 

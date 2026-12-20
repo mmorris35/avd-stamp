@@ -41,16 +41,6 @@ run "customer_enclave_profile_plans" {
   }
 }
 
-run "unknown_profile_is_refused" {
-  command = plan
-
-  variables {
-    profile = "lab"
-  }
-
-  expect_failures = [var.profile]
-}
-
 run "empty_emergency_group_is_refused" {
   command = plan
 
