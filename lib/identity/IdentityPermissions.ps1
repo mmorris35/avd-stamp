@@ -4,6 +4,11 @@
 Set-StrictMode -Version Latest
 
 $script:IdentityAlwaysRefused = @('Directory.ReadWrite.All', 'RoleManagement.ReadWrite.Directory')
+# B2: the plan grants by app-role id, so the refusal keys on the id as well as the name. Application-permission ids
+# from https://learn.microsoft.com/en-us/graph/permissions-reference (checked 2026-12-19):
+#   Directory.ReadWrite.All            19dbc75e-c2e2-444c-a770-ec69d8559fc7
+#   RoleManagement.ReadWrite.Directory 9e3f62cf-ca93-4989-b6ce-bf83c28f9fe8
+$script:IdentityAlwaysRefusedIds = @('19dbc75e-c2e2-444c-a770-ec69d8559fc7', '9e3f62cf-ca93-4989-b6ce-bf83c28f9fe8')
 $script:IdentityScopes = @('tenant', 'resource-group')
 $script:GuidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
@@ -31,10 +36,14 @@ function Assert-IdentityRow {
         throw "refused: identity-row-id: $Kind '$name' id '$($Row.id)' is not a lowercase GUID"
     }
     if ($Kind -eq 'graph-application-permission') {
-        if ($script:IdentityAlwaysRefused -ccontains $name) {
+        # Case-insensitive on purpose (B2): a lowercase spelling is the same permission.
+        if ($script:IdentityAlwaysRefused -contains $name) {
             throw "refused: identity-permission-always-refused: '$name' can never be held by the stamp identity [J3-1]"
         }
-        if ($name -clike '*.ReadWrite.All' -and $AllowList -cnotcontains $name) {
+        if ($script:IdentityAlwaysRefusedIds -contains ([string] $Row.id)) {
+            throw "refused: identity-permission-always-refused: row '$name' carries id $($Row.id), an always-refused permission [J3-1, B2]"
+        }
+        if ($name -like '*.ReadWrite.All' -and $AllowList -notcontains $name) {
             throw "refused: identity-readwrite-all-not-allowed: '$name' is a *.ReadWrite.All permission not on readwrite_all_allow_list"
         }
         if ([string] $Row.scope -ne 'tenant') {
@@ -61,10 +70,10 @@ function Get-IdentityPermissions {
     }
     $allow = @($data.readwrite_all_allow_list | ForEach-Object { [string] $_ })
     foreach ($entry in $allow) {
-        if ($script:IdentityAlwaysRefused -ccontains $entry) {
+        if ($script:IdentityAlwaysRefused -contains $entry) {
             throw "refused: identity-permission-always-refused: '$entry' can never be allowed, not even by readwrite_all_allow_list [J3-1]"
         }
-        if ($entry -cnotlike '*.ReadWrite.All') {
+        if ($entry -notlike '*.ReadWrite.All') {
             throw "refused: identity-allow-list-shape: '$entry' on readwrite_all_allow_list is not a *.ReadWrite.All permission"
         }
     }

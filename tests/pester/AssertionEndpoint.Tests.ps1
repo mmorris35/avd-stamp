@@ -67,7 +67,7 @@ Describe 'the [K] contract (end-to-end over HTTP)' {
         $second = Start-TestEndpoint
         try { $second.Port | Should -Not -Be $script:Ep.Port } finally { Stop-AssertionEndpoint -Endpoint $second }
     }
-    It 'GET ?audience=api://AzureADTokenExchange with the Bearer token answers {"value":"<jwt>"} that verifies' {
+    It 'GET ?audience=api://AzureADTokenExchange with the per-run Authorization token answers {"value":"<jwt>"} that verifies' {
         $r = Invoke-EndpointRequest -Url $script:Ep.Url -Token $script:Token
         $r.Status | Should -Be 200
         $json = $r.Body | ConvertFrom-Json
@@ -133,7 +133,7 @@ Describe 'the [K] contract (end-to-end over HTTP)' {
 Describe 'bind, lifecycle and prior runs (end-to-end, twins)' {
     It 'twin: a non-loopback bind refuses by name and starts nothing' {
         $dir = New-TestRunDir
-        foreach ($addr in '0.0.0.0', '+', '*', 'localhost', '::1', '10.0.0.5') {
+        foreach ($addr in '0.0.0.0', '+', '*', 'localhost', '::1', '192.0.2.5') {
             { Start-AssertionEndpoint -Signer $script:Pair.Signer -SignerInfo $script:Pair.Info -ClientId $script:TestClientId -TenantId $script:TestTenantId -RunDir $dir -BindAddress $addr } | Should -Throw "*endpoint-bind-not-loopback*'$addr'*"
         }
         Test-Path (Join-Path $dir 'assertion-token') | Should -BeFalse

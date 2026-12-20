@@ -59,6 +59,24 @@ Describe 'refusals (unit, twins)' {
         $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row 'Mail.ReadWrite.All') }
         { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-readwrite-all-not-allowed*'Mail.ReadWrite.All'*"
     }
+    It 'twin [B2]: a lowercase spelling of an always-refused permission refuses' -ForEach @(
+        @{ name = 'directory.readwrite.all' }
+        @{ name = 'ROLEMANAGEMENT.READWRITE.DIRECTORY' }
+    ) {
+        $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row $name) }
+        { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-permission-always-refused*"
+    }
+    It 'twin [B2]: a harmless name carrying an always-refused id refuses' -ForEach @(
+        @{ id = '19dbc75e-c2e2-444c-a770-ec69d8559fc7' }
+        @{ id = '9e3f62cf-ca93-4989-b6ce-bf83c28f9fe8' }
+    ) {
+        $p = Save-Variant { param($d) $r = New-Row 'User.Read.All'; $r.id = $id; $d.graph_application_permissions += $r }
+        { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-permission-always-refused*$id*"
+    }
+    It 'twin [B2]: a lowercase *.readwrite.all not on the allow list refuses' {
+        $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row 'mail.readwrite.all') }
+        { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-readwrite-all-not-allowed*"
+    }
     It 'accepts a *.ReadWrite.All permission that the allow list names' {
         $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row 'Mail.ReadWrite.All'); $d.readwrite_all_allow_list += 'Mail.ReadWrite.All' }
         { Get-IdentityPermissions -Path $p } | Should -Not -Throw
@@ -110,7 +128,8 @@ Describe 'ReadWrite.All classifier (property, 400 generated names, seed 20261220
             $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row $name) }
             $threw = $false
             try { Get-IdentityPermissions -Path $p | Out-Null } catch { $threw = $true; $_.Exception.Message | Should -Match 'identity-readwrite-all-not-allowed' }
-            $expected = ($name -clike '*.ReadWrite.All') -and ($allow -cnotcontains $name)
+            # B2: case-insensitive, so a lowercase spelling is the same permission.
+            $expected = ($name -like '*.ReadWrite.All') -and ($allow -notcontains $name)
             $threw | Should -Be $expected -Because "$name"
             if ($threw) { $refusedCount++ } else { $acceptedCount++ }
             Remove-Item -LiteralPath $p -Force

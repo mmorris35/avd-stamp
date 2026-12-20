@@ -13,7 +13,7 @@ Describe 'tracked files (unit)' {
         @($script:Tracked | Where-Object { $_ -match '(^|/)assertion-token$' }) | Should -BeNullOrEmpty
         @($script:Tracked | Where-Object { $_ -match '\.tfvars(\.json)?$' -and $_ -ne 'example.tfvars.json' }) | Should -BeNullOrEmpty
     }
-    It 'no tracked text contains a private key block or a bearer token literal' {
+    It 'no tracked text contains a private key block or a bearer-token literal' {
         foreach ($f in $script:Tracked) {
             $path = Join-Path $script:Root $f
             if ($f -match '\.(png|jpg|ico)$' -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
@@ -25,8 +25,9 @@ Describe 'tracked files (unit)' {
     }
     It '.gitignore keeps the saved tooling and the operator files out' {
         $gi = Get-Content -LiteralPath (Join-Path $script:Root '.gitignore') -Raw
-        $gi | Should -Match '(?m)^tools/$'
-        $gi | Should -Match '(?m)^\.stamp/$'
+        # \r? because a Windows checkout ends each line with CRLF (B4).
+        $gi | Should -Match '(?m)^tools/\r?$'
+        $gi | Should -Match '(?m)^\.stamp/\r?$'
     }
 }
 

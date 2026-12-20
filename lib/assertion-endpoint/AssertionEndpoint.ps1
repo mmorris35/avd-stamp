@@ -284,16 +284,15 @@ function Invoke-WithAssertionEndpoint {
     finally { Stop-AssertionEndpoint -Endpoint $endpoint }
 }
 
-function Export-ProviderValues {
+function Get-ProviderEnvironment {
     <#
       .SYNOPSIS
-      Writes the two J1 ephemeral variables (oidc_request_url, oidc_request_token) as a private tfvars.json for
-      the run. The token is read from the per-run file, the only place it is kept.
+      Returns the two J1 ephemeral variables as environment entries (TF_VAR_oidc_request_url,
+      TF_VAR_oidc_request_token) for the Terraform CHILD process only. No second copy of the token is written to
+      disk (B3): the per-run token file stays the only one, and Stop deletes it.
     #>
-    param([Parameter(Mandatory)] $Endpoint, [Parameter(Mandatory)][string] $Path)
+    param([Parameter(Mandatory)] $Endpoint)
     if ($Endpoint.Stopped) { throw 'refused: endpoint-stopped: no run is in progress' }
     $token = (Get-Content -LiteralPath $Endpoint.TokenPath -Raw).Trim()
-    $values = [ordered]@{ oidc_request_url = [string] $Endpoint.Url; oidc_request_token = $token }
-    Write-PrivateFile -Path $Path -Content (($values | ConvertTo-Json) + "`n")
-    $Path
+    @{ TF_VAR_oidc_request_url = [string] $Endpoint.Url; TF_VAR_oidc_request_token = $token }
 }

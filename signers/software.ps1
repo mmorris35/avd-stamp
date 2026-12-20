@@ -1,5 +1,6 @@
 # Software signer (design v1k section 14 [J2]): an RSA key in the current user's certificate store under the
-# Microsoft Software Key Storage Provider, created NON-EXPORTABLE (export policy none). Certificate lifetime
+# Microsoft Software Key Storage Provider, created NON-EXPORTABLE (export policy none). No -KeySpec: that is a
+# legacy-CSP parameter and a CNG KSP refuses it (NTE_PROV_TYPE_NOT_DEF, B1). Certificate lifetime
 # comes from data/signers.json (default 30 days). Which profiles may use it is Select-Signer's rule, read from data.
 #
 # TEST-ONLY KEY SOURCE: 'test-in-memory' builds an ephemeral RSA key and self-signed certificate in process memory.
@@ -39,7 +40,7 @@ Set-StrictMode -Version Latest
                     $cert = New-SelfSignedCertificate -Subject $subject -CertStoreLocation $storePath `
                         -KeyAlgorithm RSA -KeyLength ([int] $settings.key_length) -HashAlgorithm SHA256 `
                         -KeyExportPolicy NonExportable -Provider ([string] $settings.provider) `
-                        -KeyUsage DigitalSignature -KeySpec Signature `
+                        -KeyUsage DigitalSignature `
                         -NotBefore $now.AddMinutes(-5) -NotAfter $now.AddDays($LifetimeDays)
                     $cert = Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Select-Object -First 1
                 }
