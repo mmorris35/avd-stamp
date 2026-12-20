@@ -1,7 +1,40 @@
 # Offline plan of the AVD module (job J5, checks 1 to 3 and 6) with every provider mocked: no Azure call.
 # The desktop objectId is read by an azapi data source after apply, so it is overridden here.
 
-mock_provider "azurerm" {}
+# The apply run feeds each resource's id into the next (subnet into NIC, NIC into VM, VM into the extension and run
+# command, host pool into the app group), and azurerm parses those ids, so the mocks return well-formed ids.
+mock_provider "azurerm" {
+  mock_resource "azurerm_resource_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test" }
+  }
+  mock_resource "azurerm_virtual_network" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.Network/virtualNetworks/stamp-hp-vnet" }
+  }
+  mock_resource "azurerm_subnet" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.Network/virtualNetworks/stamp-hp-vnet/subnets/session-hosts" }
+  }
+  mock_resource "azurerm_network_security_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.Network/networkSecurityGroups/stamp-hp-nsg" }
+  }
+  mock_resource "azurerm_network_interface" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.Network/networkInterfaces/stamp-sh-0-nic" }
+  }
+  mock_resource "azurerm_windows_virtual_machine" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.Compute/virtualMachines/stamp-sh-0" }
+  }
+  mock_resource "azurerm_log_analytics_workspace" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.OperationalInsights/workspaces/stamp-law" }
+  }
+  mock_resource "azurerm_virtual_desktop_host_pool" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.DesktopVirtualization/hostPools/stamp-hp" }
+  }
+  mock_resource "azurerm_virtual_desktop_application_group" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.DesktopVirtualization/applicationGroups/stamp-dag" }
+  }
+  mock_resource "azurerm_virtual_desktop_workspace" {
+    defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.DesktopVirtualization/workspaces/stamp-ws" }
+  }
+}
 mock_provider "azapi" {}
 mock_provider "random" {}
 
