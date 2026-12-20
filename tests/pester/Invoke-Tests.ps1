@@ -26,10 +26,9 @@ foreach ($name in $pins.Keys) {
         if (Test-Path -LiteralPath $moduleDir) { Remove-Item -LiteralPath $moduleDir -Recurse -Force }
         throw "$name $version package SHA-512 mismatch: got $got, pinned $want (package removed; nothing was loaded)"
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $moduleDir "$name.psd1"))) {
-        if (Test-Path -LiteralPath $moduleDir) { Remove-Item -LiteralPath $moduleDir -Recurse -Force }
-        Expand-Archive -LiteralPath $nupkg -DestinationPath $moduleDir
-    }
+    # S-a: always re-expand from the verified package, so nothing cached in tools/ is imported unverified.
+    if (Test-Path -LiteralPath $moduleDir) { Remove-Item -LiteralPath $moduleDir -Recurse -Force }
+    Expand-Archive -LiteralPath $nupkg -DestinationPath $moduleDir
     Import-Module (Join-Path $moduleDir "$name.psd1") -Force
     $loaded = Get-Module $name
     if ($loaded.Version.ToString() -ne $version) { throw "$name loaded as $($loaded.Version), pinned $version" }

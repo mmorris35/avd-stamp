@@ -36,7 +36,39 @@ function Remove-LeftoverStampRules {
 }
 
 function Invoke-WithStateFirewall {
+    # R1: one run per state account at a time. A per-account lock file in <state_dir>/firewall/, opened exclusive
+    # (FileShare.None), is taken BEFORE the leftover cleanup and held to the end, so a second run refuses by name
+    # instead of treating the first run's live record as a leftover. A record counts as leftover only under the lock.
+    param(
+        [Parameter(Mandatory)] $Storage,
+        [Parameter(Mandatory)] $Network,
+        [Parameter(Mandatory)][string] $Account,
+        [Parameter(Mandatory)][string] $RunId,
+        [Parameter(Mandatory)][string] $StateDir,
+        [Parameter(Mandatory)][scriptblock] $Body,
+        [Parameter(Mandatory)] $Readback
+    )
+    $lock = Lock-StateAccount -Account $Account -StateDir $StateDir
+    try {
+        return Invoke-StateFirewallLocked -Storage $Storage -Network $Network -Account $Account -RunId $RunId -StateDir $StateDir -Body $Body -Readback $Readback
+    } finally { $lock.Dispose() }
+}
+
+function Lock-StateAccount {
+    param([Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
+    $dir = Get-FirewallRecordDir -StateDir $StateDir
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $path = Join-Path $dir "$Account.lock"
+    try {
+        return [System.IO.File]::Open($path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    } catch [System.IO.IOException] {
+        throw (New-Refusal 'state-run-in-progress' "refused: another stamp run holds the lock for state account $Account ($path); wait for it to finish")
+    }
+}
+
+function Invoke-StateFirewallLocked {
     # Opens the state account to the operator's current egress address for the duration of $Body, then closes it again.
+    # Called only by Invoke-WithStateFirewall, under the account lock.
     param(
         [Parameter(Mandatory)] $Storage,
         [Parameter(Mandatory)] $Network,

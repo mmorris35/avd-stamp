@@ -93,6 +93,24 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         (ConvertTo-NamedStorageError -Status 403 -ExpectedEgress 203.0.113.10 -CurrentEgress 198.51.100.200).Message | Should -Match 'egress address changed from 203.0.113.10 to 198.51.100.200'
         (ConvertTo-NamedStorageError -Status 403 -ExpectedEgress 203.0.113.10 -CurrentEgress 203.0.113.10).Reason | Should -Be 'state-forbidden'
     }
+    It 'twin [R1]: while another run holds the account lock, a second run refuses and the first run''s rule and record survive' {
+        # The first run is mid-apply: its record and rule exist and it holds the lock.
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        @{ run_id = 'first0000000'; account = 'ststampexample'; ip = '198.51.100.7'; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir 'first0000000.json')
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }); $s.storage.ststampexample.public_network_access = 'Enabled' }
+        $held = Lock-StateAccount -Account ststampexample -StateDir $sd
+        try {
+            $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw -PassThru
+            $e.Exception.Reason | Should -Be 'state-run-in-progress'
+        } finally { $held.Dispose() }
+        @((Read-FakeState).storage.ststampexample.rules)[0].value | Should -Be '198.51.100.7'
+        (Read-FakeState).storage.ststampexample.public_network_access | Should -Be 'Enabled' -Because 'the second run never touched the account'
+        Test-Path (Join-Path $recDir 'first0000000.json') | Should -BeTrue
+    }
+    It '[R1] the lock is released after a run, so the next run proceeds' {
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } | Out-Null
+        $l = Lock-StateAccount -Account ststampexample -StateDir $sd; $l.Dispose()
+    }
     It 'refuses when the egress address cannot be read' {
         Edit-FakeState { param($s) $s.egress = '' }
         ({ Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'egress-unreadable'
