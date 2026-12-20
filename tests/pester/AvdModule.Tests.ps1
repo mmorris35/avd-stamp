@@ -98,7 +98,7 @@ Describe 'pins unchanged, random added once (check 8)' {
             $v | Should -Match '"= 3\.9\.1"'
             $v | Should -Match '~> 1\.15\.0'
         }
-        foreach ($lock in (Join-Path $RepoRoot '.terraform.lock.hcl'), (Join-Path $RepoRoot 'rehearsal' 'avd-only' '.terraform.lock.hcl')) {
+        foreach ($lock in (Join-Path $RepoRoot '.terraform.lock.hcl'), (Join-Path $Module '.terraform.lock.hcl'), (Join-Path $RepoRoot 'rehearsal' 'avd-only' '.terraform.lock.hcl')) {
             $l = Get-Content $lock -Raw
             $block = [regex]::Match($l, '(?s)provider "registry\.terraform\.io/hashicorp/random" \{.*?\}').Value
             $block | Should -Match 'version\s*=\s*"3\.9\.1"'

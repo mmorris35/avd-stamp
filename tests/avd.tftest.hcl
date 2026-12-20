@@ -36,7 +36,7 @@ mock_provider "azurerm" {
   }
 }
 mock_provider "azapi" {}
-mock_provider "random" {}
+# random is real: it is offline anyway, and azurerm validates the generated password's complexity at apply.
 
 override_data {
   target = data.azapi_resource.desktop

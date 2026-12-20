@@ -7,13 +7,27 @@ BeforeAll {
     $script:Rehearsal = Join-Path $RepoRoot 'rehearsal' 'avd-only'
     $script:Rules = Get-RehearsalRules
 
+    function New-PrivateTestDirectory {
+        # A directory only the current user can reach: mode 0700 on POSIX; on Windows a protected ACL with one rule, the
+        # current user's SID with FullControl (the shape Test-PrivateDirectory accepts).
+        param([Parameter(Mandatory)][string] $Path)
+        if ($IsWindows) {
+            $sec = [System.Security.AccessControl.DirectorySecurity]::new()
+            $sec.SetAccessRuleProtection($true, $false)
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $sec.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, [System.Security.AccessControl.FileSystemRights]::FullControl, 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+            [System.IO.FileSystemAclExtensions]::CreateDirectory($sec, $Path) | Out-Null
+        } else {
+            New-Item -ItemType Directory -Path $Path | Out-Null
+            [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode] 'UserRead, UserWrite, UserExecute')
+        }
+        return $Path
+    }
     function New-RehearsalWorld {
-        # A temp dir OUTSIDE the repo: a 0700 state dir, the fake scenario dir and a values file naming the fake's subscription.
+        # A temp dir OUTSIDE the repo: a private state dir, the fake scenario dir and a values file naming the fake's subscription.
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-rehearsal-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
         New-Item -ItemType Directory -Path $root | Out-Null
-        $stateDir = Join-Path $root 'state'
-        New-Item -ItemType Directory -Path $stateDir | Out-Null
-        if (-not $IsWindows) { [System.IO.File]::SetUnixFileMode($stateDir, [System.IO.UnixFileMode] 'UserRead, UserWrite, UserExecute') }
+        $stateDir = New-PrivateTestDirectory -Path (Join-Path $root 'state')
         $fakeDir = Join-Path $root 'fake'
         $env:STAMP_REHEARSAL_FAKE_DIR = $fakeDir
         $scenario = New-RehearsalFakeScenario -Dir $fakeDir
@@ -137,8 +151,8 @@ Describe 'state directory [R1]' {
             { Resolve-RehearsalStateDir -Path $RepoRoot } | Should -Throw -ExpectedMessage '*inside the repository working tree*'
         } finally { Remove-Item -LiteralPath $inside -Recurse -Force }
         $repoTwin = Join-Path $w.root 'repo'; $sibling = Join-Path $w.root 'repo-2'   # 'repo' is a string prefix of 'repo-2', not its parent
-        New-Item -ItemType Directory -Path $repoTwin, $sibling | Out-Null
-        if (-not $IsWindows) { [System.IO.File]::SetUnixFileMode($sibling, [System.IO.UnixFileMode] 'UserRead, UserWrite, UserExecute') }
+        New-Item -ItemType Directory -Path $repoTwin | Out-Null
+        New-PrivateTestDirectory -Path $sibling | Out-Null
         { Resolve-RehearsalStateDir -Path $sibling -RepoRoot $repoTwin } | Should -Not -Throw
     }
     It 'refuses a directory whose mode is not 0700 (POSIX)' -Skip:$IsWindows {
