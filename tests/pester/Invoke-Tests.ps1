@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# Offline harness entry: saves the pinned modules into tools/ (gitignored), runs the Pester suite, then PSScriptAnalyzer.
+# Offline harness entry: fetches the pinned modules into tools/ (gitignored) and checks each package's SHA-512, runs the Pester suite, then PSScriptAnalyzer.
 # Usage: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 [-SkipAnalyzer]
 param([switch] $SkipAnalyzer, [string] $ToolsDir)
 Set-StrictMode -Version Latest
@@ -9,17 +9,31 @@ if (-not $ToolsDir) { $ToolsDir = Join-Path $repo 'tools' 'psmodules' }
 $pins = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'requirements.psd1')
 
 foreach ($name in $pins.Keys) {
-    $version = $pins[$name]
-    $manifest = Join-Path $ToolsDir $name $version "$name.psd1"
-    if (-not (Test-Path -LiteralPath $manifest)) {
-        Write-Host "saving $name $version to $ToolsDir"
-        New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
-        Save-Module -Name $name -RequiredVersion $version -Path $ToolsDir -Repository PSGallery -Force
+    # B5: the .nupkg is fetched by exact version and checked against the pinned SHA-512 before anything in it loads.
+    # The check runs on every run, cached or not, so a swapped package in tools/ is caught too.
+    $version = $pins[$name].Version
+    $want = $pins[$name].Sha512.ToLowerInvariant()
+    $moduleDir = Join-Path $ToolsDir $name $version
+    $nupkg = Join-Path $ToolsDir "$name.$version.nupkg"
+    New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $nupkg)) {
+        Write-Host "downloading $name $version"
+        Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$name/$version" -OutFile $nupkg -UseBasicParsing
     }
-    Import-Module $manifest -Force
+    $got = (Get-FileHash -LiteralPath $nupkg -Algorithm SHA512).Hash.ToLowerInvariant()
+    if ($got -ne $want) {
+        Remove-Item -LiteralPath $nupkg -Force
+        if (Test-Path -LiteralPath $moduleDir) { Remove-Item -LiteralPath $moduleDir -Recurse -Force }
+        throw "$name $version package SHA-512 mismatch: got $got, pinned $want (package removed; nothing was loaded)"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $moduleDir "$name.psd1"))) {
+        if (Test-Path -LiteralPath $moduleDir) { Remove-Item -LiteralPath $moduleDir -Recurse -Force }
+        Expand-Archive -LiteralPath $nupkg -DestinationPath $moduleDir
+    }
+    Import-Module (Join-Path $moduleDir "$name.psd1") -Force
     $loaded = Get-Module $name
     if ($loaded.Version.ToString() -ne $version) { throw "$name loaded as $($loaded.Version), pinned $version" }
-    Write-Host "$name $($loaded.Version)"
+    Write-Host "$name $($loaded.Version) (sha512 ok)"
 }
 
 $config = New-PesterConfiguration

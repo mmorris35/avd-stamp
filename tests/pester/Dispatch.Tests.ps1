@@ -31,6 +31,22 @@ Describe 'stamp.ps1 dispatch' {
         $r.exit | Should -Be 0
         $r.output | Should -Match 'read-back'
     }
+    It 'twin [S1]: STAMP_FAKE_CLIENTS outside tests/pester/fakes refuses before loading anything' {
+        $w = New-TestWorld
+        $stray = Join-Path $w.root 'Clients.ps1'
+        Copy-Item -LiteralPath $FakeClients -Destination $stray
+        $saved = $env:STAMP_FAKE_CLIENTS
+        try {
+            $env:STAMP_FAKE_CLIENTS = $stray
+            $r = Invoke-Stamp -Verb 'plan' -Values $w.values
+            $r.exit | Should -Be 2
+            $r.output | Should -Match 'STAMP_FAKE_CLIENTS must be a file under'
+        } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+    }
+    It '[S1] the first log line says clients = fake when fakes are loaded' {
+        $w = New-TestWorld
+        (Invoke-Stamp -Verb 'plan' -Values $w.values).lines[0] | Should -Match 'clients = fake'
+    }
     It 'with no fake clients configured, a built verb refuses with "not built yet: live" rather than touching anything' {
         $w = New-TestWorld
         $saved = $env:STAMP_FAKE_CLIENTS

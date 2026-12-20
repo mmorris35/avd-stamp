@@ -18,6 +18,20 @@ Describe 'Test-FreshnessRecord' {
         $e.Exception.Reason | Should -Be 'freshness-missing'
         $e.Exception.Message | Should -Match "within $($cfg.max_age_days) days"
     }
+    It 'twin [B1]: a record dated in the future (beyond the skew in data) refuses by name' {
+        $cfg.max_future_skew_days | Should -BeGreaterOrEqual 0
+        $r = Get-Content $w.freshness -Raw | ConvertFrom-Json -AsHashtable
+        $r.reviewed_on = (Get-Date).ToUniversalTime().AddDays($cfg.max_future_skew_days + 1).ToString('o')
+        $r | ConvertTo-Json | Set-Content $w.freshness
+        ($e = { Test-FreshnessRecord -RecordPath $w.freshness } | Should -Throw -PassThru).Exception.Reason | Should -Be 'freshness-future'
+        $e.Exception.Message | Should -Match 'future'
+    }
+    It 'twin [B1]: a far-future typo (year 2062) refuses' {
+        $r = Get-Content $w.freshness -Raw | ConvertFrom-Json -AsHashtable
+        $r.reviewed_on = '2062-01-01'
+        $r | ConvertTo-Json | Set-Content $w.freshness
+        ({ Test-FreshnessRecord -RecordPath $w.freshness } | Should -Throw -PassThru).Exception.Reason | Should -Be 'freshness-future'
+    }
     It 'twin: an empty path (values file has no freshness_record) refuses by name' {
         ({ Test-FreshnessRecord -RecordPath '' } | Should -Throw -PassThru).Exception.Reason | Should -Be 'freshness-missing'
     }

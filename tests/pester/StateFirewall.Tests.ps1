@@ -1,69 +1,90 @@
 # Check 6: the per-run state firewall rule, its cleanup, the leftover twin (killed process) and the egress re-check.
 BeforeAll { . (Join-Path $PSScriptRoot 'Helpers.ps1'); $script:fw = Get-StampData 'state-firewall' }
 
-Describe 'Invoke-WithStateFirewall (unit against the fake storage)' {
-    BeforeEach { $script:w = New-TestWorld; $script:c = New-FakeClients; $script:rb = New-Readback -Verb plan -RunId 'abcdef012345' -Clients fake }
-    It 'adds the operator egress rule for the body and removes it after, restoring Disabled' {
-        $box = @{ seen = $null }
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -Readback $rb -Body {
-            $s = Read-FakeState; $box.seen = @($s.storage.ststampexample.rules); $s.storage.ststampexample.public_network_access
+Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {value} with no name, as in Azure)' {
+    BeforeEach {
+        $script:w = New-TestWorld; $script:c = New-FakeClients; $script:rb = New-Readback -Verb plan -RunId 'abcdef012345' -Clients fake
+        $script:sd = $w.state
+        $script:recDir = Join-Path $sd 'firewall'
+    }
+    It 'adds the operator egress rule for the body and removes it after, restoring Disabled, with no record left' {
+        $box = @{ seen = $null; rec = $null }
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body {
+            $s = Read-FakeState; $box.seen = @($s.storage.ststampexample.rules)
+            $box.rec = Get-Content -LiteralPath (Join-Path $recDir 'abcdef012345.json') -Raw | ConvertFrom-Json -AsHashtable
+            $s.storage.ststampexample.public_network_access
         } | Should -Be $fw.public_network_access_during_run
         @($box.seen).Count | Should -Be 1
-        $box.seen[0].name | Should -Be "$($fw.rule_name_prefix)abcdef012345"
-        $box.seen[0].address | Should -Be '203.0.113.10'
+        $box.seen[0].value | Should -Be '203.0.113.10'
+        $box.rec.ip | Should -Be '203.0.113.10'
+        $box.rec.preexisting | Should -BeFalse
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
         (Read-FakeState).storage.ststampexample.public_network_access | Should -Be $fw.public_network_access_between_runs
+        @(Get-ChildItem -LiteralPath $recDir -Filter *.json).Count | Should -Be 0
         $rb.state_network.stamp_rules_remaining | Should -Be 0
         $rb.state_network.public_network_access | Should -Be 'Disabled'
     }
     It 'removes the rule even when the body throws (finally)' {
-        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -Readback $rb -Body { throw 'boom' } } | Should -Throw 'boom'
+        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { throw 'boom' } } | Should -Throw 'boom'
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
         (Read-FakeState).storage.ststampexample.public_network_access | Should -Be 'Disabled'
     }
-    It 'removes leftover stamp rules first and counts them' {
-        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ name = "$($fw.rule_name_prefix)deadbeef0000"; address = '198.51.100.7' }) }
-        Start-StampLogCapture
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -Readback $rb -Body { 1 } | Out-Null
-        $rb.state_network.leftover_rules_removed | Should -Be 1
-        (Get-StampLogLines) -join "`n" | Should -Match "removed leftover rule $($fw.rule_name_prefix)deadbeef0000"
+    It 'twin [B3]: AddIpRule throws, and the account still ends Disabled' {
+        Edit-FakeState { param($s) $s.add_ip_rule_throws = $true }
+        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw '*AddIpRule failed*'
+        (Read-FakeState).storage.ststampexample.public_network_access | Should -Be $fw.public_network_access_between_runs
+        @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
     }
-    It 'twin [J2-1]: a non-stamp rule on the same account survives the cleanup' {
-        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ name = 'office-vpn'; address = '198.51.100.9' }, @{ name = "$($fw.rule_name_prefix)deadbeef0000"; address = '198.51.100.7' }) }
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -Readback $rb -Body { 1 } | Out-Null
+    It 'removes the address named in a leftover run record first, and counts it' {
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        @{ run_id = 'deadbeef0000'; account = 'ststampexample'; ip = '198.51.100.7'; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir 'deadbeef0000.json')
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }) }
+        Start-StampLogCapture
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } | Out-Null
+        $rb.state_network.leftover_rules_removed | Should -Be 1
+        (Get-StampLogLines) -join "`n" | Should -Match 'removed leftover rule for 198\.51\.100\.7 \(run deadbeef0000'
+        @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
+        Test-Path (Join-Path $recDir 'deadbeef0000.json') | Should -BeFalse
+    }
+    It 'twin [J2-1/B2]: an address in no run record survives both the cleanup and a normal run' {
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        @{ run_id = 'deadbeef0000'; account = 'ststampexample'; ip = '198.51.100.7'; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir 'deadbeef0000.json')
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.9'; action = 'Allow' }, @{ value = '198.51.100.7'; action = 'Allow' }) }
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } | Out-Null
         $rules = @((Read-FakeState).storage.ststampexample.rules)
         $rules.Count | Should -Be 1
-        $rules[0].name | Should -Be 'office-vpn'
+        $rules[0].value | Should -Be '198.51.100.9'
         $rb.state_network.leftover_rules_removed | Should -Be 1
     }
-    It 'property: over 300 generated rule names, exactly the prefixed ones are removed and every other one survives' {
-        $rng = [System.Random]::new(20261220)
-        $alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789-'
-        $names = @(for ($i = 0; $i -lt 300; $i++) {
-            $tail = -join (1..($rng.Next(1, 16)) | ForEach-Object { $alphabet[$rng.Next($alphabet.Length)] })
-            switch ($rng.Next(4)) {
-                0 { "$($fw.rule_name_prefix)$tail" }                       # ours
-                1 { $tail }                                                # unrelated
-                2 { "$($fw.rule_name_prefix.ToUpperInvariant())$tail" }    # case differs: not ours (ordinal match)
-                3 { "x$($fw.rule_name_prefix)$tail" }                      # prefix not at the start: not ours
-            }
-        })
-        $names = @($names | Sort-Object -Unique)
-        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @($names | ForEach-Object { @{ name = $_; address = '198.51.100.7' } }) }
-        $removed = @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample)
-        $expectedRemoved = @($names | Where-Object { $_.StartsWith($fw.rule_name_prefix, [System.StringComparison]::Ordinal) })
-        $removed.Count | Should -Be $expectedRemoved.Count
-        $survivors = @((Read-FakeState).storage.ststampexample.rules | ForEach-Object { $_.name })
-        $survivors.Count | Should -Be ($names.Count - $expectedRemoved.Count)
-        foreach ($n in $survivors) { $n.StartsWith($fw.rule_name_prefix, [System.StringComparison]::Ordinal) | Should -BeFalse -Because $n }
-        $expectedRemoved.Count | Should -BeGreaterThan 50
+    It 'twin [B2]: an operator rule that equals the egress address is preexisting: nothing added, nothing removed' {
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '203.0.113.10'; action = 'Allow' }) }
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 1 } | Out-Null
+        $rules = @((Read-FakeState).storage.ststampexample.rules)
+        $rules.Count | Should -Be 1
+        $rules[0].value | Should -Be '203.0.113.10'
+        $rb.state_network.stamp_rules_remaining | Should -Be 0
     }
-    It 'the prefix is read from data, not a literal in lib/StateFirewall.ps1' {
-        (Get-Content (Join-Path $RepoRoot 'lib' 'StateFirewall.ps1') -Raw) | Should -Not -Match ([regex]::Escape("'$($fw.rule_name_prefix)"))
+    It 'twin [B2]: a leftover record marked preexisting never removes its address' {
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        @{ run_id = 'deadbeef0000'; account = 'ststampexample'; ip = '198.51.100.7'; preexisting = $true } | ConvertTo-Json | Set-Content (Join-Path $recDir 'deadbeef0000.json')
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }) }
+        @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample -StateDir $sd).Count | Should -Be 0
+        @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 1
+    }
+    It 'a leftover record for another account is left alone' {
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        @{ run_id = 'deadbeef0000'; account = 'otheraccount'; ip = '198.51.100.7'; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir 'deadbeef0000.json')
+        @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample -StateDir $sd).Count | Should -Be 0
+        Test-Path (Join-Path $recDir 'deadbeef0000.json') | Should -BeTrue
+    }
+    It 'the fake models Azure: rules carry no name' {
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body {
+            (Read-FakeState).storage.ststampexample.rules[0].ContainsKey('name') | Should -BeFalse
+        } | Out-Null
     }
     It 'twin: an egress change mid-run names the 403 cause (v1k 3.4 [K])' {
         Edit-FakeState { param($s) $s.egress_after_body = '198.51.100.200' }
-        $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -Readback $rb -Body { $c.terraform.Apply('x') } } | Should -Throw -PassThru
+        $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { $c.terraform.Apply('x') } } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'egress-changed'
         $e.Exception.Message | Should -Match '403'
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
@@ -74,7 +95,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage)' {
     }
     It 'refuses when the egress address cannot be read' {
         Edit-FakeState { param($s) $s.egress = '' }
-        ({ Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -Readback $rb -Body { 1 } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'egress-unreadable'
+        ({ Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'egress-unreadable'
     }
 }
 
@@ -100,12 +121,14 @@ Describe 'twin: a run killed mid-way leaves a rule; the next run removes it and 
         }
         $left = @((Read-FakeState).storage.ststampexample.rules)
         $left.Count | Should -Be 1 -Because 'a killed process never reaches its finally'
-        $left[0].name | Should -Match "^$([regex]::Escape($fw.rule_name_prefix))"
+        $left[0].value | Should -Be '203.0.113.10'
+        @(Get-ChildItem -LiteralPath (Join-Path $w.state 'firewall') -Filter *.json).Count | Should -Be 1 -Because 'the run record was written before the add'
 
         Edit-FakeState { param($s) $s.apply_delay_seconds = 0 }
         $next = Invoke-Stamp -Verb plan -Values $w.values
         $next.exit | Should -Be 0
-        $next.output | Should -Match "removed leftover rule $([regex]::Escape($left[0].name))"
+        $next.output | Should -Match 'removed leftover rule for 203\.0\.113\.10'
+        @(Get-ChildItem -LiteralPath (Join-Path $w.state 'firewall') -Filter *.json).Count | Should -Be 0
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
         (Read-FakeState).storage.ststampexample.public_network_access | Should -Be 'Disabled'
         $rb = Get-LatestReadback $w

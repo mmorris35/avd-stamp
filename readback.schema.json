@@ -169,7 +169,7 @@
         "resources_planned",
         "resources_changed",
         "prior_records_written",
-        "prior_records_restored",
+        "prior_records_verified",
         "objects_left"
       ],
       "properties": {
@@ -185,7 +185,7 @@
           "type": "integer",
           "minimum": 0
         },
-        "prior_records_restored": {
+        "prior_records_verified": {
           "type": "integer",
           "minimum": 0
         },
@@ -220,7 +220,7 @@
               "MISSING",
               "present-not-stamp",
               "recorded",
-              "restored",
+              "record-verified",
               "left",
               "planned",
               "changed"

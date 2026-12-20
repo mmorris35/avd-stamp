@@ -88,11 +88,24 @@ Describe 'Write-PriorRecord / Get-PriorRecord' {
         (Get-Content $recordPath -Raw) | Should -Be $before
         (Get-LatestReadback $w).counts.prior_records_written | Should -Be 0
 
+        # B4: with the record present, undo reports record-verified (the write-back is J6), never "restored".
+        $phr0 = (Get-StampData 'confirmations').phrases.undo
+        $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed @($Typed.domain, $Typed.tenant, $phr0)
+        $ok.exit | Should -Be 0
+        $rbu = Get-LatestReadback $w
+        @($rbu.objects | Where-Object { $_.id -eq 'securityDefaults' })[0].state | Should -Be 'record-verified'
+        $rbu.counts.prior_records_verified | Should -Be 1
+        $rbu.counts.ContainsKey('prior_records_restored') | Should -BeFalse
+        (Get-Content (Join-Path $w.state 'readback' 'readback-latest.json') -Raw) | Should -Not -Match '"restored"'
+        Invoke-Stamp -Verb plan -Values $w.values | Out-Null
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+
         Remove-Item $recordPath
+        $destroysBefore = @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count
         $phr = (Get-StampData 'confirmations').phrases.undo
         $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @($Typed.domain, $Typed.tenant, $phr)
         $u.exit | Should -Be 2
         $u.output | Should -Match 'no prior record for .securityDefaults'
-        (Read-FakeState).calls | Should -Not -Contain 'destroy'
+        @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count | Should -Be $destroysBefore -Because 'a refused undo never reaches destroy'
     }
 }

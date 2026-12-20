@@ -4,16 +4,22 @@ BeforeAll { . (Join-Path $PSScriptRoot 'Helpers.ps1') }
 Describe 'PowerShell array gotchas the wrapper guards against' {
     BeforeEach { $script:w = New-TestWorld; $script:c = New-FakeClients }
     It 'Remove-LeftoverStampRules returns a real array for zero, one and two removals' {
-        $fw = Get-StampData 'state-firewall'
-        @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample).Count | Should -Be 0
-        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ name = "$($fw.rule_name_prefix)a00000000000"; address = '198.51.100.7' }) }
-        $one = @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample)
+        $recDir = Join-Path $w.state 'firewall'
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        function Add-Leftover([string] $run, [string] $ip) {
+            @{ run_id = $run; account = 'ststampexample'; ip = $ip; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir "$run.json")
+        }
+        @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample -StateDir $w.state).Count | Should -Be 0
+        Add-Leftover 'a00000000000' '198.51.100.7'
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }) }
+        $one = @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample -StateDir $w.state)
         $one.Count | Should -Be 1
-        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ name = "$($fw.rule_name_prefix)b00000000000"; address = '198.51.100.7' }, @{ name = "$($fw.rule_name_prefix)c00000000000"; address = '198.51.100.8' }) }
-        @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample).Count | Should -Be 2
+        Add-Leftover 'b00000000000' '198.51.100.7'; Add-Leftover 'c00000000000' '198.51.100.8'
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }, @{ value = '198.51.100.8'; action = 'Allow' }) }
+        @(Remove-LeftoverStampRules -Storage $c.storage -Account ststampexample -StateDir $w.state).Count | Should -Be 2
     }
     It 'a fake storage with exactly one rule lists one rule, not a bare object' {
-        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ name = 'office-vpn'; address = '198.51.100.9' }) }
+        Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.9'; action = 'Allow' }) }
         @($c.storage.ListIpRules('ststampexample')).Count | Should -Be 1
     }
     It '@($null).Count is 1, so verify-clean filters nulls out of the object list' {

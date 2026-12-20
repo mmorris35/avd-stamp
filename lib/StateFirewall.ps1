@@ -1,24 +1,36 @@
 # Per-run state-account network rule (design v1k section 3.4, W2 and [K]).
+# Azure storage IP rules are {value, action} with no name, so the stamp owns a rule only through a write-once
+# run record in <state_dir>/firewall/<run_id>.json, written BEFORE the rule is added. Cleanup removes exactly the
+# addresses named in leftover records, and never an address the account already had before the run.
 Set-StrictMode -Version Latest
 
-function Get-StampRuleName {
-    param([Parameter(Mandatory)][string] $RunId)
-    $cfg = Get-StampData 'state-firewall'
-    return "$($cfg.rule_name_prefix)$RunId"
+function Get-FirewallRecordDir {
+    param([Parameter(Mandatory)][string] $StateDir)
+    return Join-Path $StateDir 'firewall'
+}
+
+function Get-RuleAddresses {
+    param([Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account)
+    return @(@($Storage.ListIpRules($Account)) | ForEach-Object { [string] $_.value })
 }
 
 function Remove-LeftoverStampRules {
-    # Removes only rules carrying the stamp's prefix (data). Anything else on the account is left alone [J2-1].
-    param([Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account)
-    $cfg = Get-StampData 'state-firewall'
-    $prefix = [string] $cfg.rule_name_prefix
+    # For each leftover run record of this account: remove its address (unless it was preexisting), then the record.
+    # An address named in no record is never touched [J2-1, B2].
+    param([Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
+    $dir = Get-FirewallRecordDir -StateDir $StateDir
     $removed = [System.Collections.Generic.List[string]]::new()
-    foreach ($rule in @($Storage.ListIpRules($Account))) {
-        if (([string] $rule.name).StartsWith($prefix, [System.StringComparison]::Ordinal)) {
-            $Storage.RemoveIpRule($Account, $rule.name)
-            $removed.Add([string] $rule.name)
-            Write-StampLog "removed leftover rule $($rule.name) (an earlier run did not finish cleanly)"
+    if (-not (Test-Path -LiteralPath $dir)) { return @() }
+    foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File)) {
+        $rec = Read-JsonFile $file.FullName
+        if ([string] $rec.account -ne $Account) { continue }
+        $ip = [string] $rec.ip
+        if (-not $rec.preexisting -and ((Get-RuleAddresses -Storage $Storage -Account $Account) -ccontains $ip)) {
+            $Storage.RemoveIpRule($Account, $ip)
+            $removed.Add($ip)
+            Write-StampLog "removed leftover rule for $ip (run $($rec.run_id) did not finish cleanly)"
         }
+        Remove-Item -LiteralPath $file.FullName -Force
     }
     return @($removed)   # callers wrap in @(): a one-item array unrolls through the pipeline
 }
@@ -30,20 +42,41 @@ function Invoke-WithStateFirewall {
         [Parameter(Mandatory)] $Network,
         [Parameter(Mandatory)][string] $Account,
         [Parameter(Mandatory)][string] $RunId,
+        [Parameter(Mandatory)][string] $StateDir,
         [Parameter(Mandatory)][scriptblock] $Body,
         [Parameter(Mandatory)] $Readback
     )
     $cfg = Get-StampData 'state-firewall'
-    $ruleName = Get-StampRuleName -RunId $RunId
-    $leftovers = @(Remove-LeftoverStampRules -Storage $Storage -Account $Account)
+    $leftovers = @(Remove-LeftoverStampRules -Storage $Storage -Account $Account -StateDir $StateDir)
     $Readback.state_network.leftover_rules_removed = $leftovers.Count
 
     $egress = [string] $Network.GetEgressAddress()
     if (-not ($egress -as [ipaddress])) { throw (New-Refusal 'egress-unreadable' "refused: could not read the operator's egress address ('$egress')") }
-    $Storage.SetPublicNetworkAccess($Account, [string] $cfg.public_network_access_during_run)
-    $Storage.AddIpRule($Account, $ruleName, $egress)
-    Write-StampLog "state account $Account open to the operator's egress address for run $RunId"
+    $preexisting = (Get-RuleAddresses -Storage $Storage -Account $Account) -ccontains $egress
+    $recordDir = Get-FirewallRecordDir -StateDir $StateDir
+    $recordPath = Join-Path $recordDir "$RunId.json"
+    $recorded = $false
+    $added = $false
     try {
+        # The record comes first: a process killed after the add still leaves the next run a record to clean up.
+        if (-not (Test-Path -LiteralPath $recordDir)) { New-Item -ItemType Directory -Path $recordDir -Force | Out-Null }
+        $stream = [System.IO.File]::Open($recordPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+        try {
+            $rec = [ordered]@{ run_id = $RunId; account = $Account; ip = $egress; preexisting = $preexisting; added_at = (Get-Date).ToUniversalTime().ToString('o') }
+            $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes(($rec | ConvertTo-Json) + "`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally { $stream.Dispose() }
+        $recorded = $true
+
+        # Inside the try [B3]: if either call throws, the finally still restores the between-runs setting.
+        $Storage.SetPublicNetworkAccess($Account, [string] $cfg.public_network_access_during_run)
+        if ($preexisting) {
+            Write-StampLog "the account already allows $egress; the stamp adds nothing and will not remove it"
+        } else {
+            $Storage.AddIpRule($Account, $egress)
+            $added = $true
+        }
+        Write-StampLog "state account $Account open to the operator's egress address for run $RunId"
         $probe = $Storage.ProbeBlob($Account, $egress)
         if ([int] $probe.status -ne 200) {
             throw (New-Refusal 'state-probe-failed' "refused: the state account answered $($probe.status) right after the rule was added")
@@ -56,12 +89,21 @@ function Invoke-WithStateFirewall {
         }
         return $result
     } finally {
-        try { $Storage.RemoveIpRule($Account, $ruleName) } catch { Write-StampLog "WARNING: could not remove rule $ruleName`: $($_.Exception.Message)" }
+        $removedOk = $true
+        if ($recorded -and -not $preexisting) {
+            try {
+                if ((Get-RuleAddresses -Storage $Storage -Account $Account) -ccontains $egress) { $Storage.RemoveIpRule($Account, $egress) }
+            } catch {
+                $removedOk = $false
+                Write-StampLog "WARNING: could not remove the rule for $egress (the run record stays, so the next run removes it): $($_.Exception.Message)"
+            }
+        }
         try { $Storage.SetPublicNetworkAccess($Account, [string] $cfg.public_network_access_between_runs) } catch { Write-StampLog "WARNING: could not restore public network access: $($_.Exception.Message)" }
-        $remaining = @($Storage.ListIpRules($Account) | Where-Object { ([string] $_.name).StartsWith([string] $cfg.rule_name_prefix) })
+        if ($recorded -and $removedOk) { Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue }
+        $ours = if ($preexisting) { 0 } else { @((Get-RuleAddresses -Storage $Storage -Account $Account) | Where-Object { $_ -ceq $egress }).Count }
         $Readback.state_network.public_network_access = [string] $Storage.GetPublicNetworkAccess($Account)
-        $Readback.state_network.stamp_rules_remaining = $remaining.Count
-        Write-StampLog "state account $Account closed (rule $ruleName removed, $($Readback.state_network.public_network_access))"
+        $Readback.state_network.stamp_rules_remaining = $ours
+        Write-StampLog "state account $Account closed (run $RunId, added: $added, $($Readback.state_network.public_network_access))"
     }
 }
 

@@ -1,6 +1,5 @@
 {
-  "comment": "Per-run state-account network rule (design v1k section 3.4). Every run first removes leftover rules whose name starts with rule_name_prefix (only the stamp's own rules), adds one rule for the operator's egress address, and removes it again on exit. public_network_access_between_runs is what the account is restored to.",
-  "rule_name_prefix": "stamp-run-",
+  "comment": "Per-run state-account network rule (design v1k section 3.4). Azure storage IP rules have no names, so the stamp owns a rule only through a write-once run record (<state_dir>/firewall/<run_id>.json) written before the add. Every run first removes the addresses named in leftover records (never an address the account had before the run), adds the operator's egress address, and removes it on exit. public_network_access_between_runs is what the account is restored to.",
   "public_network_access_between_runs": "Disabled",
   "public_network_access_during_run": "Enabled"
 }

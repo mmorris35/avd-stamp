@@ -24,7 +24,12 @@ foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'Stat
 if ($env:STAMP_FAKE_CLIENTS) {
     # Offline harness only: fake Graph, storage, network and Terraform. The read-back records clients = "fake".
     if (-not (Test-Path -LiteralPath $env:STAMP_FAKE_CLIENTS -PathType Leaf)) { Write-Error -Message "STAMP_FAKE_CLIENTS points at no file: $env:STAMP_FAKE_CLIENTS" -ErrorAction Continue; exit 2 }
-    . $env:STAMP_FAKE_CLIENTS
+    # S1: fakes load only from the repo's own tests/pester/fakes/, never from wherever a stray variable points.
+    $fakesDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'tests' 'pester' 'fakes')) + [System.IO.Path]::DirectorySeparatorChar
+    $fakeFile = [System.IO.Path]::GetFullPath($env:STAMP_FAKE_CLIENTS)
+    if (-not $fakeFile.StartsWith($fakesDir, [System.StringComparison]::Ordinal)) { Write-Error -Message "refused: STAMP_FAKE_CLIENTS must be a file under $fakesDir (got $fakeFile)" -ErrorAction Continue; exit 2 }
+    Write-Information -MessageData "[stamp] clients = fake ($fakeFile)" -InformationAction Continue
+    . $fakeFile
 }
 
 $Verbs = @{
@@ -76,7 +81,7 @@ function Invoke-StampVerb {
 
     switch ($Verb) {
         'plan' {
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
                 $plan = $Clients.terraform.Plan($V)
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
                 $from = if ($current) { [string] $current.mode } else { $null }
@@ -104,7 +109,7 @@ function Invoke-StampVerb {
                 throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
             }
             if ($plan.mode_change) { $Readback.mode_change = $plan.mode_change }
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
                 # W3: the prior record is written and read back before any change; a re-apply finds it and leaves it alone.
                 $sd = $Clients.graph.GetSecurityDefaults()
                 $sdId = [string] $sd.id
@@ -129,13 +134,14 @@ function Invoke-StampVerb {
                 Confirm-TypedPhrase -Name ([string] $profileRow.undo_extra_phrase) | Out-Null
             }
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is nothing to undo') }
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
                 # Every changed singleton needs its prior record before anything is destroyed.
                 $records = @{}
                 foreach ($id in @($current.changed_singletons)) { $records[$id] = Get-PriorRecord -Dir $priorDir -ObjectId $id }
                 foreach ($id in $records.Keys) {
-                    $Readback.objects += , ([ordered]@{ id = [string] $id; type = 'singleton'; state = 'restored' })
-                    $Readback.counts.prior_records_restored++
+                    # B4: J2 verifies the record exists and loads; the write-back and its read-back arrive with J6.
+                    $Readback.objects += , ([ordered]@{ id = [string] $id; type = 'singleton'; state = 'record-verified' })
+                    $Readback.counts.prior_records_verified++
                 }
                 $destroyed = $Clients.terraform.Destroy()
                 $Readback.counts.resources_changed = [int] $destroyed.resources_changed
@@ -143,7 +149,7 @@ function Invoke-StampVerb {
             } | Out-Null
         }
         'readback' {
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
                 if ($current) {
                     foreach ($id in @($current.changed_singletons)) {
                         $state = if (Test-Path -LiteralPath (Get-PriorRecordPath -Dir $priorDir -ObjectId $id)) { 'OK' } else { 'MISSING' }

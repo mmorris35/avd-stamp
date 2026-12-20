@@ -29,6 +29,10 @@ function Test-FreshnessRecord {
     }
     $reviewed = [datetime]::Parse([string] $record.reviewed_on, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal)
     $ageDays = ($Now - $reviewed).TotalDays
+    $skew = [int] $cfg.max_future_skew_days
+    if ($ageDays -lt -$skew) {
+        throw (New-Refusal 'freshness-future' ("refused: freshness record is dated in the future: reviewed {0} (more than {1} day(s) ahead of now)" -f $record.reviewed_on, $skew))
+    }
     if ($ageDays -gt $maxAge) {
         throw (New-Refusal 'freshness-stale' ("refused: freshness record is stale: reviewed {0} ({1:N0} days ago, limit {2} days)" -f $record.reviewed_on, [math]::Floor($ageDays), $maxAge))
     }

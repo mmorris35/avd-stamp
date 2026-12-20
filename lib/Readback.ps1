@@ -17,7 +17,7 @@ function New-Readback {
         mode_change    = $null
         tenant_id      = $null
         state_network  = [ordered]@{ public_network_access = 'unknown'; stamp_rules_remaining = 0; leftover_rules_removed = 0 }
-        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_restored = 0; objects_left = 0 }
+        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0 }
         objects        = @()
     }
 }

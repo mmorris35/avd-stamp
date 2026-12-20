@@ -35,6 +35,7 @@ function New-FakeState {
         egress              = $Egress
         egress_after_body   = $null
         apply_delay_seconds = 0
+        add_ip_rule_throws  = $false
         stamp_objects       = @()
         storage             = [ordered]@{ $Account = [ordered]@{ public_network_access = 'Disabled'; rules = @() } }
         calls               = @()
@@ -52,16 +53,19 @@ function New-FakeClients {
 
     $storage = [pscustomobject]@{ kind = 'fake'; name = 'Storage' }
     $storage | Add-Member ScriptMethod ListIpRules { param($account) $s = Read-FakeState; @($s.storage[$account].rules) }
-    $storage | Add-Member ScriptMethod AddIpRule { param($account, $name, $address)
-        $s = Read-FakeState; $s.storage[$account].rules = @($s.storage[$account].rules) + @(@{ name = $name; address = $address }); Save-FakeState $s }
-    $storage | Add-Member ScriptMethod RemoveIpRule { param($account, $name)
-        $s = Read-FakeState; $s.storage[$account].rules = @($s.storage[$account].rules | Where-Object { $_.name -ne $name }); Save-FakeState $s }
+    # Azure ipRules are {value, action}: no name. The fake models exactly that.
+    $storage | Add-Member ScriptMethod AddIpRule { param($account, $address)
+        $s = Read-FakeState
+        if ($s.add_ip_rule_throws) { throw 'fake: AddIpRule failed' }
+        $s.storage[$account].rules = @($s.storage[$account].rules) + @(@{ value = $address; action = 'Allow' }); Save-FakeState $s }
+    $storage | Add-Member ScriptMethod RemoveIpRule { param($account, $address)
+        $s = Read-FakeState; $s.storage[$account].rules = @($s.storage[$account].rules | Where-Object { $_.value -ne $address }); Save-FakeState $s }
     $storage | Add-Member ScriptMethod SetPublicNetworkAccess { param($account, $value)
         $s = Read-FakeState; $s.storage[$account].public_network_access = $value; Save-FakeState $s }
     $storage | Add-Member ScriptMethod GetPublicNetworkAccess { param($account) (Read-FakeState).storage[$account].public_network_access }
     $storage | Add-Member ScriptMethod ProbeBlob { param($account, $from)
         $s = Read-FakeState; $acct = $s.storage[$account]
-        $allowed = $acct.public_network_access -eq 'Enabled' -and @($acct.rules | Where-Object { $_.address -eq $from }).Count -gt 0
+        $allowed = $acct.public_network_access -eq 'Enabled' -and @($acct.rules | Where-Object { $_.value -eq $from }).Count -gt 0
         @{ status = $(if ($allowed) { 200 } else { 403 }) } }
 
     $network = [pscustomobject]@{ kind = 'fake'; name = 'Network' }
