@@ -3,9 +3,10 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:Module = Join-Path $RepoRoot 'modules' 'avd'
-    $script:Tf = (Get-ChildItem -LiteralPath $Module -Filter '*.tf' | Get-Content -Raw) -join "`n"
-    $script:Outputs = Get-Content (Join-Path $Module 'outputs.tf') -Raw
-    $script:Variables = Get-Content (Join-Path $Module 'variables.tf') -Raw
+    function Get-TfCode { param([string[]] $Paths) return (($Paths | ForEach-Object { Get-Content -LiteralPath $_ }) | Where-Object { $_ -notmatch '^\s*#' }) -join "`n" }   # code lines only, comments dropped
+    $script:Tf = Get-TfCode -Paths @(Get-ChildItem -LiteralPath $Module -Filter '*.tf' | ForEach-Object FullName)
+    $script:Outputs = Get-TfCode -Paths @(Join-Path $Module 'outputs.tf')
+    $script:Variables = Get-TfCode -Paths @(Join-Path $Module 'variables.tf')
     $script:Data = Get-Content (Join-Path $RepoRoot 'data' 'avd.json') -Raw | ConvertFrom-Json -AsHashtable
 }
 

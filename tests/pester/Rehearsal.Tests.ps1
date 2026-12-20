@@ -15,6 +15,7 @@ BeforeAll {
         New-Item -ItemType Directory -Path $stateDir | Out-Null
         if (-not $IsWindows) { [System.IO.File]::SetUnixFileMode($stateDir, [System.IO.UnixFileMode] 'UserRead, UserWrite, UserExecute') }
         $fakeDir = Join-Path $root 'fake'
+        $env:STAMP_REHEARSAL_FAKE_DIR = $fakeDir
         $scenario = New-RehearsalFakeScenario -Dir $fakeDir
         $values = [ordered]@{
             subscription_id     = $scenario.account.id
@@ -25,7 +26,6 @@ BeforeAll {
         }
         $valuesPath = Join-Path $root 'values.json'
         $values | ConvertTo-Json | Set-Content -LiteralPath $valuesPath -Encoding utf8
-        $env:STAMP_REHEARSAL_FAKE_DIR = $fakeDir
         $env:STAMP_REHEARSAL_FAKES = Join-Path $PSScriptRoot 'fakes' 'RehearsalClients.ps1'
         return [ordered]@{ root = $root; state = $stateDir; fake = $fakeDir; values = $valuesPath; valuesObject = $values; scenario = $scenario }
     }

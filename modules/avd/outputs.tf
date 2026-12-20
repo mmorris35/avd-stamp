@@ -1,5 +1,5 @@
-# Nothing secret: no output references the registration token (azurerm_virtual_desktop_host_pool_registration_info)
-# or the admin password (random_password); tests/pester/AvdModule.Tests.ps1 and tests/avd.tftest.hcl check that.
+# Nothing secret here: tests/pester/AvdModule.Tests.ps1 and tests/avd.tftest.hcl check that no output touches the
+# registration info or the generated password.
 
 output "host_pool_name" {
   description = "Name of the personal host pool."
@@ -37,7 +37,7 @@ output "session_host_name" {
 }
 
 output "entra_join_extension_count" {
-  description = "Number of Entra-join (AADLoginForWindows) extensions planned: 1 when entra_join is true, 0 when false."
+  description = "Number of Entra-join extensions planned: 1 when entra_join is true, 0 when false."
   value       = length(azurerm_virtual_machine_extension.entra_join)
 }
 
