@@ -48,14 +48,15 @@ Write-Host ("pester: {0} passed, {1} failed, {2} skipped" -f $result.PassedCount
 
 $analyzerFindings = 0
 if (-not $SkipAnalyzer) {
-    $targets = @((Join-Path $repo 'stamp.ps1')) + @(Get-ChildItem -Path (Join-Path $repo 'lib') -Filter '*.ps1' | ForEach-Object FullName) + @(Get-ChildItem -Path $PSScriptRoot -Recurse -Filter '*.ps1' | ForEach-Object FullName)
+    # Every script in the repo except saved tooling: wrapper, lib (recursively), signers and the tests themselves.
+    $targets = @(Get-ChildItem -Path $repo -Recurse -Filter '*.ps1' | Where-Object { $_.FullName -notlike (Join-Path $repo 'tools' '*') } | ForEach-Object FullName)
     $findings = @()
     foreach ($t in $targets) {
         $findings += @(Invoke-ScriptAnalyzer -Path $t -Severity Error, Warning -Settings (Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1'))
     }
     $analyzerFindings = $findings.Count
     if ($analyzerFindings -gt 0) { $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 200 | Write-Host }
-    Write-Host "psscriptanalyzer: $analyzerFindings finding(s)"
+    Write-Host "psscriptanalyzer: $analyzerFindings finding(s) in $($targets.Count) file(s)"
 }
 if ($failed -gt 0 -or $analyzerFindings -gt 0) { exit 1 }
 exit 0

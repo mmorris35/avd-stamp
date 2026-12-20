@@ -1,0 +1,91 @@
+{
+  "comment": "Identity as data (design v1k section 14, least privilege). Every Graph application permission and every Azure role the stamp identity holds is a row here, each with the Learn page that justifies it. lib/identity/IdentityPermissions.ps1 refuses a row without a citation, refuses any *.ReadWrite.All permission not named in readwrite_all_allow_list, and refuses Directory.ReadWrite.All and RoleManagement.ReadWrite.Directory always, in code: no row and no allow-list entry can add them [J3-1]. Azure roles are scoped to the stamp's resource group. Adding a permission is a reviewed data edit.",
+  "graph_resource_app_id": "00000003-0000-0000-c000-000000000000",
+  "readwrite_all_allow_list": [
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementApps.ReadWrite.All"
+  ],
+  "graph_application_permissions": [
+    {
+      "name": "Policy.Read.All",
+      "id": "246dd0d5-5bd0-4def-940b-0421030a5b68",
+      "scope": "tenant",
+      "reason": "Conditional Access POST and PATCH require Policy.Read.All alongside the ConditionalAccess write permission (Graph known issues).",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#policyreadall"
+    },
+    {
+      "name": "Policy.ReadWrite.ConditionalAccess",
+      "id": "01c0a623-fc9b-48e9-b794-0756f8e8f067",
+      "scope": "tenant",
+      "reason": "Create, update and delete Conditional Access policies, named locations and authentication strength policies (CA module, J4).",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#policyreadwriteconditionalaccess"
+    },
+    {
+      "name": "DeviceManagementConfiguration.ReadWrite.All",
+      "id": "9241abd9-d0e6-425a-bd4f-47ba86e767a4",
+      "scope": "tenant",
+      "reason": "Intune compliance and settings-catalog policies and their assignments (Intune module, J6).",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#devicemanagementconfigurationreadwriteall"
+    },
+    {
+      "name": "DeviceManagementApps.ReadWrite.All",
+      "id": "78145de6-330d-4800-a6ce-494ff2d33d07",
+      "scope": "tenant",
+      "reason": "The Win32 app object and its assignment (Intune module, J6).",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#devicemanagementappsreadwriteall"
+    },
+    {
+      "name": "Group.Read.All",
+      "id": "5b567255-7703-4780-807c-7be8301ae99b",
+      "scope": "tenant",
+      "reason": "Read the emergency-access and stamp-admin groups that policies and assignments target. Read only: groups are created by the operator, never by the stamp identity.",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#groupreadall"
+    }
+  ],
+  "azure_roles": [
+    {
+      "name": "Contributor",
+      "id": "b24988ac-6180-42a0-ab88-20f7382dd24c",
+      "scope": "resource-group",
+      "reason": "Create and manage the stamp's Azure resources (network, VM, AVD host pool, Log Analytics) inside its own resource group only.",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/general#contributor"
+    },
+    {
+      "name": "Role Based Access Control Administrator",
+      "id": "f58310d9-a9f6-439a-9e8d-f62e7b41a168",
+      "scope": "resource-group",
+      "reason": "Assign, inside the resource group only, the roles the AVD module gives users and the AVD service: constrained by condition to constrained_role_ids and nothing else.",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/general#role-based-access-control-administrator",
+      "constrained_role_ids": [
+        "1d18fff3-a72a-46b5-b4a9-0b38a3cd7e63",
+        "fb879df8-f326-4884-b1cf-06f3ad86be52",
+        "489581de-a3bd-480d-9518-53dea7416b33"
+      ]
+    }
+  ],
+  "constrained_roles": [
+    {
+      "name": "Desktop Virtualization User",
+      "id": "1d18fff3-a72a-46b5-b4a9-0b38a3cd7e63",
+      "reason": "Lets a user open the applications in the AVD application group.",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute#desktop-virtualization-user"
+    },
+    {
+      "name": "Virtual Machine User Login",
+      "id": "fb879df8-f326-4884-b1cf-06f3ad86be52",
+      "reason": "Lets a user sign in to the session host with their Entra identity.",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute#virtual-machine-user-login"
+    },
+    {
+      "name": "Desktop Virtualization Power On Contributor",
+      "id": "489581de-a3bd-480d-9518-53dea7416b33",
+      "reason": "Lets the Azure Virtual Desktop service start the VM on connect.",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute#desktop-virtualization-power-on-contributor"
+    }
+  ],
+  "rbac_condition": {
+    "version": "2.0",
+    "template": "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ROLE_IDS})) AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ROLE_IDS}))",
+    "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/delegate-role-assignments-examples"
+  }
+}
