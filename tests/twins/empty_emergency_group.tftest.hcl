@@ -1,0 +1,24 @@
+# TWIN: this run must FAIL. It plans the root with an empty emergency group and
+# does not declare expect_failures, so the variable validation makes the run red.
+
+mock_provider "azurerm" {}
+mock_provider "azuread" {}
+mock_provider "msgraph" {}
+mock_provider "azapi" {}
+
+variables {
+  tenant_id            = "00000000-0000-0000-0000-000000000000"
+  client_id            = "00000000-0000-0000-0000-000000000000"
+  subscription_id      = "00000000-0000-0000-0000-000000000000"
+  profile              = "personal-research"
+  emergency_group_id   = ""
+  stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
+  location             = "eastus"
+  resource_group_name  = "rg-stamp-test"
+  oidc_request_url     = "http://127.0.0.1:0/assertion"
+  oidc_request_token   = "test-token.example.invalid"
+}
+
+run "twin_empty_emergency_group_must_fail" {
+  command = plan
+}
