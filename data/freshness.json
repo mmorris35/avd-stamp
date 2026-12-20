@@ -1,0 +1,6 @@
+{
+  "comment": "Pre-run baseline-freshness gate (NEXT-BATCH 13:27 item 1). apply refuses unless the private review record named in the values file exists, is dated within max_age_days and no later than max_future_skew_days ahead of now (a future date is refused), and its catalog_sha256 equals the sha256 of the committed catalog at catalog_path.",
+  "max_age_days": 14,
+  "max_future_skew_days": 1,
+  "catalog_path": "data/catalog.json"
+}

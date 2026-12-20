@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/avd-stamp/readback.schema.json",
+  "title": "avd-stamp read-back",
+  "description": "What a stamp run reports: counts, ids and states only. No user principal names, no addresses, no tokens, no display names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "verb",
+    "clients",
+    "started_utc",
+    "finished_utc",
+    "result",
+    "profile",
+    "mode",
+    "state_network",
+    "counts",
+    "objects"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "verb": {
+      "type": "string",
+      "enum": [
+        "plan",
+        "apply",
+        "readback",
+        "undo",
+        "verify-clean",
+        "enforce",
+        "bootstrap",
+        "breakglass"
+      ]
+    },
+    "clients": {
+      "type": "string",
+      "enum": [
+        "live",
+        "fake"
+      ]
+    },
+    "started_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_utc": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "running",
+        "ok",
+        "refused",
+        "failed"
+      ]
+    },
+    "refusal": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9-]{1,64}$",
+      "description": "the refusal's reason tag, never its message"
+    },
+    "profile": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "personal-research",
+        "customer-enclave",
+        null
+      ]
+    },
+    "mode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "CMMC",
+        "SECURE",
+        null
+      ]
+    },
+    "mode_change": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "CMMC",
+            "SECURE",
+            null
+          ]
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "CMMC",
+            "SECURE"
+          ]
+        }
+      }
+    },
+    "tenant_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "state_network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "public_network_access",
+        "stamp_rules_remaining",
+        "leftover_rules_removed"
+      ],
+      "properties": {
+        "public_network_access": {
+          "type": "string",
+          "enum": [
+            "Disabled",
+            "Enabled",
+            "unknown"
+          ]
+        },
+        "stamp_rules_remaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leftover_rules_removed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resources_planned",
+        "resources_changed",
+        "prior_records_written",
+        "prior_records_verified",
+        "objects_left"
+      ],
+      "properties": {
+        "resources_planned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources_changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prior_records_written": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prior_records_verified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objects_left": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+          },
+          "type": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "MISSING",
+              "present-not-stamp",
+              "recorded",
+              "record-verified",
+              "left",
+              "planned",
+              "changed"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

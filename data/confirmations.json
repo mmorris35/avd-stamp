@@ -1,0 +1,15 @@
+{
+  "comment": "Typed confirmation phrases (design v1k sections 3.2, 3.3, 15.1). apply needs the tenant's default domain and tenant id typed exactly as Graph returns them; undo and enforce each need their own phrase below as well. Phrases are compared after trimming, case-sensitively.",
+  "phrases": {
+    "undo": "undo this stamp",
+    "enforce": "enforce",
+    "enforce_without_signin_evidence": "enforce without sign-in evidence",
+    "undo_customer_enclave": "destroy customer enclave",
+    "undo_leaves_no_mfa": "leave this tenant without MFA"
+  },
+  "prompts": {
+    "domain": "Type the tenant's default domain",
+    "tenant_id": "Type the tenant id",
+    "phrase": "Type the phrase"
+  }
+}

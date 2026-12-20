@@ -101,3 +101,18 @@ jobs:
           tflint --version
           tflint --init
           tflint --recursive --format compact
+  wrapper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Wrapper offline harness (Pester and PSScriptAnalyzer, exact versions from tests/pester/requirements.psd1)
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1
+      - name: Pester results
+        if: always()
+        shell: pwsh
+        run: if (Test-Path tools/pester-results.xml) { Get-Content tools/pester-results.xml | Select-Object -First 3 }
