@@ -10,3 +10,6 @@ crash.log
 # local operator files
 .stamp/
 __pycache__/
+
+# wrapper test tooling (pinned modules are saved here by tests/pester/Invoke-Tests.ps1)
+tools/

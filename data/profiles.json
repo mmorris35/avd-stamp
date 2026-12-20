@@ -1,0 +1,24 @@
+{
+  "comment": "Allowed profile and mode values (design v1k section 15, NEXT-BATCH mode toggle). The wrapper refuses any value not listed here. allowed_signers is read only by the signer selection (J3); J2 loads and records the profile and never reads that key. undo_extra_phrase names a second phrase in confirmations.json that undo also needs for that profile (section 15.1), or null.",
+  "profiles": {
+    "personal-research": {
+      "allowed_signers": [
+        "software",
+        "tpm"
+      ],
+      "lifecycle": "temporary",
+      "undo_extra_phrase": null
+    },
+    "customer-enclave": {
+      "allowed_signers": [
+        "tpm"
+      ],
+      "lifecycle": "long-lived",
+      "undo_extra_phrase": "undo_customer_enclave"
+    }
+  },
+  "modes": [
+    "CMMC",
+    "SECURE"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "comment": "Per-run state-account network rule (design v1k section 3.4). Every run first removes leftover rules whose name starts with rule_name_prefix (only the stamp's own rules), adds one rule for the operator's egress address, and removes it again on exit. public_network_access_between_runs is what the account is restored to.",
+  "rule_name_prefix": "stamp-run-",
+  "public_network_access_between_runs": "Disabled",
+  "public_network_access_during_run": "Enabled"
+}
