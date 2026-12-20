@@ -6,8 +6,7 @@ mock_provider "azapi" {}
 mock_provider "random" {}
 
 override_data {
-  target          = data.azapi_resource.desktop
-  override_during = plan
+  target = data.azapi_resource.desktop
   values = {
     output = { object_id = "33333333-3333-3333-3333-333333333333" }
   }
@@ -87,10 +86,10 @@ run "avd_plans_with_defaults" {
     error_message = "entra_join defaults to true and plans the AADLoginForWindows extension"
   }
 
-  # No output is sensitive-valued.
+  # No output known at plan is sensitive-valued (desktop_object_id is read after apply: see the apply run below).
   assert {
     condition = alltrue([
-      !issensitive(output.host_pool_name), !issensitive(output.host_pool_id), !issensitive(output.desktop_object_id),
+      !issensitive(output.host_pool_name), !issensitive(output.host_pool_id),
       !issensitive(output.workspace_id), !issensitive(output.resource_group_name), !issensitive(output.session_host_vm_id),
       !issensitive(output.session_host_name), !issensitive(output.entra_join_extension_count), !issensitive(output.log_analytics_workspace_id)
     ])
@@ -123,8 +122,8 @@ run "avd_applies_and_outputs_the_desktop_object_id" {
   }
 
   assert {
-    condition     = output.desktop_object_id == "33333333-3333-3333-3333-333333333333"
-    error_message = "the desktop object id output must be the desktop's objectId"
+    condition     = output.desktop_object_id == "33333333-3333-3333-3333-333333333333" && !issensitive(output.desktop_object_id)
+    error_message = "the desktop object id output must be the desktop's objectId, and not sensitive"
   }
 
   assert {
