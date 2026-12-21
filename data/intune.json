@@ -1,0 +1,112 @@
+{
+  "comment": "Intune policies the stamp creates (design v1m section 5 Intune, section 6). Every Graph value here is data: the module reads this file and writes no literal. Read on 2026-12-21. Each entry names the Learn page it was read from.",
+  "graph": {
+    "compliance": {
+      "url": "/deviceManagement/deviceCompliancePolicies",
+      "api_version": "beta",
+      "api_version_reason": "activeFirewallRequired, antivirusRequired, antiSpywareRequired, defenderEnabled, rtpEnabled and signatureOutOfDate exist on the beta windows10CompliancePolicy only; the v1.0 page lacks them",
+      "odata_type": "#microsoft.graph.windows10CompliancePolicy",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/resources/intune-deviceconfig-windows10compliancepolicy?view=graph-rest-beta",
+      "create_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-windows10compliancepolicy-create?view=graph-rest-beta",
+      "application_permission": "DeviceManagementConfiguration.ReadWrite.All"
+    },
+    "settings_catalog": {
+      "url": "/deviceManagement/configurationPolicies",
+      "api_version": "beta",
+      "api_version_reason": "deviceManagementConfigurationPolicy (the settings catalog) has no v1.0 endpoint",
+      "odata_type": "#microsoft.graph.deviceManagementConfigurationPolicy",
+      "platforms": "windows10",
+      "technologies": "mdm",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-create?view=graph-rest-beta",
+      "application_permission": "DeviceManagementConfiguration.ReadWrite.All",
+      "setting_odata_type": "#microsoft.graph.deviceManagementConfigurationSetting",
+      "instance_types": {
+        "choice": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance",
+        "integer": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance"
+      },
+      "integer_value_type": "#microsoft.graph.deviceManagementConfigurationIntegerSettingValue"
+    }
+  },
+  "assignment": {
+    "comment": "Intune has no report-only state, so every object is created UNASSIGNED by stamp apply (J6 check 6); enforce (J7) posts these assignments to the stamp's device group only.",
+    "state_until_enforce": "unassigned",
+    "action": "assign",
+    "target_type": "#microsoft.graph.groupAssignmentTarget",
+    "allowed_target_types": [
+      "#microsoft.graph.groupAssignmentTarget"
+    ],
+    "refused_target_types": [
+      "#microsoft.graph.allDevicesAssignmentTarget",
+      "#microsoft.graph.allLicensedUsersAssignmentTarget"
+    ],
+    "learn": "https://learn.microsoft.com/en-us/graph/api/resources/intune-shared-deviceandappmanagementassignmenttarget?view=graph-rest-beta"
+  },
+  "compliance": {
+    "display_name": "Windows compliance",
+    "description": "Stamped Windows compliance policy: password, BitLocker, Secure Boot, code integrity, firewall, antivirus.",
+    "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings",
+    "scheduled_action": {
+      "comment": "Required on create: 'Compliance policy must have one and only one block scheduled action'; ruleName 'is always set to default value PasswordRequired'.",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/resources/intune-deviceconfig-devicecompliancescheduledactionforrule?view=graph-rest-1.0",
+      "rule_odata_type": "#microsoft.graph.deviceComplianceScheduledActionForRule",
+      "rule_name": "PasswordRequired",
+      "item_odata_type": "#microsoft.graph.deviceComplianceActionItem",
+      "action_type": "block",
+      "grace_period_hours": 0
+    },
+    "settings": {
+      "passwordRequired": { "default": true, "setting": "Require a password to unlock mobile devices", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordBlockSimple": { "default": true, "setting": "Simple passwords: Block", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordRequiredType": { "default": "alphanumeric", "allowed": ["deviceDefault", "alphanumeric", "numeric"], "setting": "Password type", "learn": "https://learn.microsoft.com/en-us/graph/api/resources/intune-deviceconfig-requiredpasswordtype?view=graph-rest-beta" },
+      "passwordMinimumCharacterSetCount": { "default": 3, "setting": "Password complexity (character sets)", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordMinimumLength": { "default": 14, "setting": "Minimum password length", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordMinutesOfInactivityBeforeLock": { "default": 15, "setting": "Maximum minutes of inactivity before password is required", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordExpirationDays": { "default": 365, "setting": "Password expiration (days), 1-730", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordPreviousPasswordBlockCount": { "default": 24, "setting": "Number of previous passwords to prevent reuse", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "passwordRequiredToUnlockFromIdle": { "default": true, "setting": "Require password when device returns from idle state", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
+      "bitLockerEnabled": { "default": true, "setting": "Require BitLocker", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-health" },
+      "secureBootEnabled": { "default": true, "setting": "Require Secure Boot to be enabled on the device", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-health" },
+      "codeIntegrityEnabled": { "default": true, "setting": "Require code integrity", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-health" },
+      "storageRequireEncryption": { "default": true, "setting": "Encryption of data storage on a device", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#encryption" },
+      "tpmRequired": { "default": true, "setting": "Trusted Platform Module (TPM): Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-security" },
+      "activeFirewallRequired": { "default": true, "setting": "Firewall: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-security" },
+      "antivirusRequired": { "default": true, "setting": "Antivirus: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-security" },
+      "antiSpywareRequired": { "default": true, "setting": "Antispyware: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-security" },
+      "defenderEnabled": { "default": true, "setting": "Microsoft Defender Antimalware: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#defender" },
+      "rtpEnabled": { "default": true, "setting": "Real-time protection: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#defender" },
+      "signatureOutOfDate": { "default": true, "setting": "Microsoft Defender Antimalware security intelligence up-to-date: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#defender" }
+    }
+  },
+  "settings_catalog": {
+    "comment": "settingDefinitionId is the OMA-URI below ./Device/Vendor/MSFT/, lowercased, with '/' as '_' (the convention every settings-catalog example uses, read from the microsoft365wp provider docs through Context7 on 2026-12-21); a choice value is '<settingDefinitionId>_<n>' where n is the CSP value. The ids are confirmed against the live settingDefinitions endpoint at L1, before the first live apply.",
+    "policies": {
+      "local-administrator-disabled": {
+        "name": "Local administrator disabled",
+        "description": "Design section 5: the built-in local administrator, needed by the VM create step, is disabled after Entra join. CSP value 0 = Disable.",
+        "csp": "./Device/Vendor/MSFT/Policy/Config/LocalPoliciesSecurityOptions/Accounts_EnableAdministratorAccountStatus",
+        "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#accounts_enableadministratoraccountstatus",
+        "settings": [
+          { "kind": "choice", "setting_definition_id": "device_vendor_msft_policy_config_localpoliciessecurityoptions_accounts_enableadministratoraccountstatus", "value": "device_vendor_msft_policy_config_localpoliciessecurityoptions_accounts_enableadministratoraccountstatus_0" }
+        ]
+      },
+      "screen-lock-inactivity": {
+        "name": "Screen lock after inactivity",
+        "description": "Design section 5 (settings catalog: screen lock). Seconds of inactivity before the machine locks; range 0-599940.",
+        "csp": "./Device/Vendor/MSFT/Policy/Config/LocalPoliciesSecurityOptions/InteractiveLogon_MachineInactivityLimit",
+        "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#interactivelogon_machineinactivitylimit",
+        "settings": [
+          { "kind": "integer", "setting_definition_id": "device_vendor_msft_policy_config_localpoliciessecurityoptions_interactivelogon_machineinactivitylimit", "value": 900 }
+        ]
+      },
+      "block-microsoft-accounts": {
+        "name": "Block Microsoft accounts",
+        "description": "Only Entra accounts sign in to the session host. CSP value 3 = users can't add or log on with Microsoft accounts.",
+        "csp": "./Device/Vendor/MSFT/Policy/Config/LocalPoliciesSecurityOptions/Accounts_BlockMicrosoftAccounts",
+        "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#accounts_blockmicrosoftaccounts",
+        "settings": [
+          { "kind": "choice", "setting_definition_id": "device_vendor_msft_policy_config_localpoliciessecurityoptions_accounts_blockmicrosoftaccounts", "value": "device_vendor_msft_policy_config_localpoliciessecurityoptions_accounts_blockmicrosoftaccounts_3" }
+        ]
+      }
+    }
+  }
+}

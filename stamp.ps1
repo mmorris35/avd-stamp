@@ -21,7 +21,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'breakglass') {
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass') {
     . (Join-Path $PSScriptRoot 'lib' "$f.ps1")
 }
 if ($env:STAMP_FAKE_CONSOLE -and $env:STAMP_FAKE_CLIENTS) {
@@ -81,8 +81,10 @@ function Get-LatestPlanRecord {
 
 function Invoke-StampVerb {
     param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass)
-    $priorDir = Resolve-PriorRecordsDir -Dir $V.prior_records_dir
-    $stateDir = Resolve-PriorRecordsDir -Dir $V.state_dir   # the same rule: state never lives in the repo tree
+    # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
+    # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
+    Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
+    $stateDir = Resolve-PriorRecordsDir -Dir $V.state_dir
     $account = [string] $V.state_storage_account
     $current = Get-CurrentStampRecord -StateDir $stateDir
 
@@ -117,21 +119,23 @@ function Invoke-StampVerb {
             }
             if ($plan.mode_change) { $Readback.mode_change = $plan.mode_change }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                # W3: the prior record is written and read back before any change; a re-apply finds it and leaves it alone.
-                $sd = $Clients.graph.GetSecurityDefaults()
-                $sdId = [string] $sd.id
-                if (Test-Path -LiteralPath (Get-PriorRecordPath -Dir $priorDir -ObjectId $sdId)) {
-                    Write-StampLog "prior record for $sdId exists; left alone"
-                } else {
-                    Write-PriorRecord -Dir $priorDir -ObjectId $sdId -Value $sd | Out-Null
-                    $Readback.counts.prior_records_written++
+                # W3 / J6 check 5: every singleton's write-once prior record is written to the state storage account and read
+                # back before any change; a re-apply finds it (sha verified) and leaves it alone. apply never changes the value:
+                # the module holds what was recorded (both TF_VAR_ values equal); the switch is enforce's (J7).
+                $singletons = Get-StampData 'singletons'
+                $tfVars = [ordered]@{}
+                $singletonIds = @()
+                foreach ($key in @($singletons.singletons.Keys)) {
+                    $def = $singletons.singletons[$key]
+                    $held = Assert-SingletonRecorded -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $def -Readback $Readback
+                    foreach ($kv in (Get-SingletonTerraformVariables -Def $def -Held $held).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
+                    $singletonIds += [string] $def.object_id
                 }
-                $Readback.objects += , ([ordered]@{ id = $sdId; type = 'singleton'; state = 'recorded' })
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
                 $stages = @(Get-TerraformApplyStages)
-                $applied = $Clients.terraform.Apply($plan.run_id, $stages)
+                $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars)
                 $Readback.counts.resources_changed = [int] $applied.resources_changed
-                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value ([ordered]@{ profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($sdId); applied_at = (Get-Date).ToUniversalTime().ToString('o') })
+                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value ([ordered]@{ profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o') })
             } | Out-Null
         }
         'undo' {
@@ -144,13 +148,14 @@ function Invoke-StampVerb {
             }
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is nothing to undo') }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                # Every changed singleton needs its prior record before anything is destroyed.
-                $records = @{}
-                foreach ($id in @($current.changed_singletons)) { $records[$id] = Get-PriorRecord -Dir $priorDir -ObjectId $id }
-                foreach ($id in $records.Keys) {
-                    # B4: J2 verifies the record exists and loads; the write-back and its read-back arrive with J6.
-                    $Readback.objects += , ([ordered]@{ id = [string] $id; type = 'singleton'; state = 'record-verified' })
-                    $Readback.counts.prior_records_verified++
+                # Restore-before-destroy (J6 check 5): every held singleton is PATCHed back to its recorded value and read back
+                # BEFORE terraform destroy (destroy of msgraph_update_resource is a state-only drop). A missing record, a bad
+                # sha or a read-back that differs refuses by name, and nothing is destroyed.
+                $singletons = Get-StampData 'singletons'
+                foreach ($id in @($current.changed_singletons)) {
+                    $defs = @($singletons.singletons.Values | Where-Object { [string] $_.object_id -eq [string] $id })
+                    if ($defs.Count -ne 1) { throw (New-Refusal 'singleton-unknown' "refused: current.json names singleton '$id' but data/singletons.json has $($defs.Count) definition(s) for it") }
+                    Restore-Singleton -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $defs[0] -Readback $Readback
                 }
                 $destroyed = $Clients.terraform.Destroy()
                 $Readback.counts.resources_changed = [int] $destroyed.resources_changed
@@ -159,15 +164,14 @@ function Invoke-StampVerb {
         }
         'readback' {
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                if ($current) {
-                    foreach ($id in @($current.changed_singletons)) {
-                        $state = if (Test-Path -LiteralPath (Get-PriorRecordPath -Dir $priorDir -ObjectId $id)) { 'OK' } else { 'MISSING' }
-                        $Readback.objects += , ([ordered]@{ id = [string] $id; type = 'singleton'; state = $state })
-                    }
-                }
+                # J6 check 7: per singleton, the current value and whether its prior record exists (only once something is stamped).
+                if ($current) { Invoke-SingletonReadback -Graph $Clients.graph -Storage $Clients.storage -Account $account -Readback $Readback }
                 # J4 check 12: every stamped policy report-only with the emergency group excluded; the strength equal to data.
                 $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
                 Invoke-CaReadback -Graph $Clients.graph -Readback $Readback -AllowDeviceBasedPush $allowPush
+                # J6 check 7: per Intune policy, the setting values equal data and nothing is assigned until enforce.
+                $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
+                Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides $overrides
             } | Out-Null
             if (@($Readback.objects | Where-Object { $_.state -eq 'MISSING' }).Count -gt 0) {
                 throw (New-Refusal 'readback-missing' 'read-back found MISSING entries (design section 9)')

@@ -52,6 +52,34 @@ variable "stamp_admin_group_id" {
   type        = string
 }
 
+variable "device_group_id" {
+  description = "Object id of the group holding only the stamped session host device(s): the ONLY target the Intune policies are ever assigned to (at enforce; stamp apply assigns nothing)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.device_group_id))
+    error_message = "device_group_id must be a lowercase GUID: a group object id, never 'All' or an empty value."
+  }
+}
+
+variable "intune_compliance_values" {
+  description = "Optional overrides of the Windows compliance settings, keyed by Graph property name; every default and its Learn citation is in data/intune.json. An unknown key fails the plan by name."
+  type        = map(any)
+  default     = {}
+}
+
+variable "security_defaults_current" {
+  description = "Set by the wrapper only (TF_VAR_security_defaults_current): Security Defaults isEnabled as read from Graph this run, after the prior record was written. null skips the singleton, named."
+  type        = bool
+  default     = null
+}
+
+variable "security_defaults_is_enabled" {
+  description = "Set by the wrapper only (TF_VAR_security_defaults_is_enabled): the Security Defaults value to hold. stamp apply passes the recorded prior value; a value different from the current one is refused outside enforce."
+  type        = bool
+  default     = null
+}
+
 variable "vm_device_ids" {
   description = "Entra device id(s) of the stamped session host VM: the device-class block-all policy excludes them by filter (design section 13)."
   type        = list(string)

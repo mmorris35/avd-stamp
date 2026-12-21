@@ -1,5 +1,4 @@
-# Root composition. Each module is a stub until its own job lands:
-# identity (J3), state (J2), authstrength and ca (J4), avd (J5), intune (J6).
+# Root composition: state (J2), identity (J3), authstrength and ca (J4), avd (J5), intune and tenant-singletons (J6).
 
 module "state" {
   source = "./modules/state"
@@ -43,5 +42,15 @@ module "avd" {
 module "intune" {
   source = "./modules/intune"
 
-  assignment_group_id = var.stamp_admin_group_id
+  assignment_group_id = var.device_group_id
+  compliance_values   = var.intune_compliance_values
+}
+
+# The wrapper reads Security Defaults, records it in the state storage account and passes the recorded value as both
+# inputs, so apply holds the value as it is (lib/Singletons.ps1). Without the wrapper the singleton is skipped and named.
+module "tenant_singletons" {
+  source = "./modules/tenant-singletons"
+
+  security_defaults_current    = var.security_defaults_current
+  security_defaults_is_enabled = var.security_defaults_is_enabled
 }

@@ -1,12 +1,125 @@
-terraform {
-  required_version = "~> 1.15.0"
+# Intune module (design v1m sections 5 and 6; job J6). One Windows compliance policy and the settings-catalog policies
+# from data/intune.json, each a microsoft/msgraph 0.6.0 msgraph_resource (docs/resources/resource.md: url, api_version,
+# body, response_export_values; exports id and output). Every Graph value comes from data; nothing is a literal here.
+#
+# Intune has no report-only state, so every object is created UNASSIGNED (check 6). The assignment bodies enforce (J7)
+# will post are computed here, from the device-group input only, and guarded: a target that is not the data target type
+# (All Devices, All Users) fails the plan by name (check 4). Guards are lifecycle preconditions, as in modules/ca.
+
+locals {
+  intune_data = jsondecode(file("${path.module}/../../data/intune.json"))
+  twin        = var.twins_file == null ? {} : jsondecode(file("${path.module}/../../${var.twins_file}"))
+
+  graph      = local.intune_data.graph
+  assignment = merge(local.intune_data.assignment, lookup(local.twin, "assignment", {}))
+  compliance = merge(local.intune_data.compliance, lookup(local.twin, "compliance", {}))
+  catalog    = merge(local.intune_data.settings_catalog, lookup(local.twin, "settings_catalog", {}))
+
+  # Check 2: every compliance value is an input with its default in data. Unknown override keys are refused by name.
+  compliance_defaults = { for k, s in local.compliance.settings : k => s.default }
+  compliance_unknown  = [for k in keys(var.compliance_values) : k if !contains(keys(local.compliance.settings), k)]
+  compliance_values   = merge(local.compliance_defaults, { for k, v in var.compliance_values : k => v if contains(keys(local.compliance.settings), k) })
+  compliance_bad_enum = [for k, s in local.compliance.settings : k if contains(keys(s), "allowed") && !contains(s.allowed, tostring(local.compliance_values[k]))]
+
+  sched = local.compliance.scheduled_action
+  compliance_body = merge(
+    {
+      "@odata.type" = local.graph.compliance.odata_type
+      displayName   = "${var.policy_prefix}: ${local.compliance.display_name}"
+      description   = local.compliance.description
+      scheduledActionsForRule = [{
+        "@odata.type" = local.sched.rule_odata_type
+        ruleName      = local.sched.rule_name
+        scheduledActionConfigurations = [{
+          "@odata.type"    = local.sched.item_odata_type
+          actionType       = local.sched.action_type
+          gracePeriodHours = local.sched.grace_period_hours
+        }]
+      }]
+    },
+    local.compliance_values,
+  )
+
+  # Check 3: settings-catalog policies, one deviceManagementConfigurationPolicy each; the settings and their ids are data.
+  catalog_kinds = keys(local.graph.settings_catalog.instance_types)
+  catalog_bad_kinds = { for k, p in local.catalog.policies : k => [for s in p.settings : s.kind if !contains(local.catalog_kinds, s.kind)] }
+  catalog_bodies = { for k, p in local.catalog.policies : k => {
+    "@odata.type" = local.graph.settings_catalog.odata_type
+    name          = "${var.policy_prefix}: ${p.name}"
+    description   = p.description
+    platforms     = local.graph.settings_catalog.platforms
+    technologies  = local.graph.settings_catalog.technologies
+    settings = [for s in p.settings : {
+      "@odata.type" = local.graph.settings_catalog.setting_odata_type
+      settingInstance = s.kind == "choice" ? {
+        "@odata.type"       = local.graph.settings_catalog.instance_types.choice
+        settingDefinitionId = s.setting_definition_id
+        choiceSettingValue  = { value = s.value, children = [] }
+        } : {
+        "@odata.type"       = local.graph.settings_catalog.instance_types.integer
+        settingDefinitionId = s.setting_definition_id
+        simpleSettingValue  = { "@odata.type" = local.graph.settings_catalog.integer_value_type, value = s.value }
+      }
+    }]
+  } }
+
+  # Check 4: the one assignment target, from the input. Deny by default: the type must be on the allow list and off the
+  # refused list, and the id must be the device group given.
+  target_type_ok = contains(local.assignment.allowed_target_types, local.assignment.target_type) && !contains(local.assignment.refused_target_types, local.assignment.target_type)
+  assignment_body = {
+    assignments = [{
+      target = {
+        "@odata.type" = local.assignment.target_type
+        groupId       = var.assignment_group_id
+      }
+    }]
+  }
 }
 
-# Stub: no resources. Records the Intune inputs for plan and validate.
-resource "terraform_data" "policies" {
-  input = {
-    assignment_group_id    = var.assignment_group_id
-    compliance_policy_name = var.compliance_policy_name
-    installer_sha256       = var.installer_sha256
+resource "msgraph_resource" "compliance" {
+  url         = local.graph.compliance.url
+  api_version = local.graph.compliance.api_version
+  body        = local.compliance_body
+
+  response_export_values = {
+    display_name = "displayName"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(local.compliance_unknown) == 0
+      error_message = "compliance policy refused: override key(s) not in data/intune.json compliance.settings: ${join(", ", local.compliance_unknown)}"
+    }
+    precondition {
+      condition     = length(local.compliance_bad_enum) == 0
+      error_message = "compliance policy refused: value(s) outside the allowed list in data/intune.json: ${join(", ", local.compliance_bad_enum)}"
+    }
+    precondition {
+      condition     = local.target_type_ok
+      error_message = "assignment refused: target type '${local.assignment.target_type}' is not the device-group target (allowed: ${join(", ", local.assignment.allowed_target_types)}); All Devices and All Users are never a stamp target."
+    }
+  }
+}
+
+resource "msgraph_resource" "catalog" {
+  for_each = local.catalog_bodies
+
+  url         = local.graph.settings_catalog.url
+  api_version = local.graph.settings_catalog.api_version
+  body        = each.value
+
+  response_export_values = {
+    name = "name"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(local.catalog_bad_kinds[each.key]) == 0
+      error_message = "settings-catalog policy ${each.key}: setting kind(s) not in data/intune.json graph.settings_catalog.instance_types: ${join(", ", local.catalog_bad_kinds[each.key])}"
+    }
+    precondition {
+      condition     = local.target_type_ok
+      error_message = "assignment refused: target type '${local.assignment.target_type}' is not the device-group target (allowed: ${join(", ", local.assignment.allowed_target_types)}); All Devices and All Users are never a stamp target."
+    }
   }
 }

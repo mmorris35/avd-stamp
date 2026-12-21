@@ -175,7 +175,9 @@
         "ca_policies_not_report_only",
         "ca_policies_without_emergency_exclusion",
         "breakglass_members",
-        "breakglass_accounts_created"
+        "breakglass_accounts_created",
+        "intune_policies_ok",
+        "intune_policies_not_ok"
       ],
       "properties": {
         "resources_planned": {
@@ -217,6 +219,14 @@
         "breakglass_accounts_created": {
           "type": "integer",
           "minimum": 0
+        },
+        "intune_policies_ok": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "intune_policies_not_ok": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -246,6 +256,7 @@
               "present-not-stamp",
               "recorded",
               "record-verified",
+              "restored",
               "left",
               "planned",
               "changed",

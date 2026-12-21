@@ -21,6 +21,7 @@ variables {
   profile              = "personal-research"
   emergency_group_id   = "11111111-1111-1111-1111-111111111111"
   stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
+  device_group_id      = "33333333-3333-3333-3333-333333333333"
   vm_device_ids        = ["55555555-5555-5555-5555-555555555555"]
   location             = "eastus"
   resource_group_name  = "rg-stamp-test"
@@ -50,6 +51,44 @@ run "root_plans" {
     condition     = module.identity.location_fence_enabled == false
     error_message = "no IP ranges were given, so no location fence is expected yet"
   }
+
+  # J6: the Intune objects plan unassigned, their one assignment body targets the device group, and without the
+  # wrapper's values the Security Defaults singleton is skipped and named (never defaulted).
+  assert {
+    condition     = module.intune.assigned_count == 0 && module.intune.assignment_body.assignments[0].target.groupId == var.device_group_id
+    error_message = "Intune objects are unassigned at apply and the enforce body targets the device group"
+  }
+  assert {
+    condition     = module.tenant_singletons.skipped_singletons == tolist(["securityDefaults"])
+    error_message = "without the wrapper's current value the singleton is skipped and named"
+  }
+}
+
+# J6: with the wrapper's values (equal by construction) the singleton is held, unchanged.
+run "root_holds_security_defaults_as_recorded" {
+  command = plan
+
+  variables {
+    security_defaults_current    = true
+    security_defaults_is_enabled = true
+  }
+
+  assert {
+    condition     = module.tenant_singletons.security_defaults_is_enabled == true && length(module.tenant_singletons.skipped_singletons) == 0
+    error_message = "the singleton holds the recorded value"
+  }
+}
+
+# Twin (J6 check 5, review B1): a root plan that would turn Security Defaults off is refused by name.
+run "root_refuses_turning_security_defaults_off" {
+  command = plan
+
+  variables {
+    security_defaults_current    = true
+    security_defaults_is_enabled = false
+  }
+
+  expect_failures = [module.tenant_singletons.msgraph_update_resource.security_defaults]
 }
 
 run "customer_enclave_profile_plans" {

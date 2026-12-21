@@ -31,13 +31,18 @@ function New-FakeState {
     if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
     $state = [ordered]@{
         organization        = [ordered]@{ tenant_id = $TenantId; default_domain = $DefaultDomain }
-        security_defaults   = [ordered]@{ id = 'securityDefaults'; is_enabled = $true }
+        # singletons: Graph objects keyed by their item URL, with the Graph field names. The Security Defaults policy
+        # (GET/PATCH /policies/identitySecurityDefaultsEnforcementPolicy) carries isEnabled; a fresh tenant has it on.
+        singletons          = [ordered]@{ '/policies/identitySecurityDefaultsEnforcementPolicy' = [ordered]@{ isEnabled = $true } }
+        update_singleton_ignored = $false
+        put_blob_throws     = $false
         egress              = $Egress
         egress_after_body   = $null
         apply_delay_seconds = 0
         add_ip_rule_throws  = $false
         stamp_objects       = @()
-        storage             = [ordered]@{ $Account = [ordered]@{ public_network_access = 'Disabled'; rules = @() } }
+        # storage[<account>].blobs: '<container>/<name>' -> content; the prior records live here (data/singletons.json record).
+        storage             = [ordered]@{ $Account = [ordered]@{ public_network_access = 'Disabled'; rules = @(); blobs = [ordered]@{} } }
         calls               = @()
         # Graph-shaped objects for J4. groups: /groups rows (id, displayName, mailNickname, securityEnabled) plus the ids
         # /groups/{id}/members returns. users: /users rows (id, displayName, mailNickname, userPrincipalName) plus the
@@ -49,6 +54,11 @@ function New-FakeState {
         users               = @()
         ca_policies         = @()
         auth_strengths      = @()
+        # compliance_policies: /deviceManagement/deviceCompliancePolicies rows (id, displayName, the windows10CompliancePolicy
+        # properties, assignments[].target{@odata.type, groupId}). configuration_policies: /deviceManagement/configurationPolicies
+        # rows (id, name, settings[].settingInstance{settingDefinitionId, choiceSettingValue.value | simpleSettingValue.value}, assignments).
+        compliance_policies = @()
+        configuration_policies = @()
         operator_scopes     = @('Group.Read.All', 'User.Create', 'Group.ReadWrite.All', 'GroupMember.ReadWrite.All', 'UserAuthenticationMethod.Read.All', 'RoleManagement.ReadWrite.Directory', 'RoleAssignmentSchedule.Read.Directory', 'RoleEligibilitySchedule.Read.Directory')
         operator_object_id  = '77777777-7777-7777-7777-777777777777'
         # role_assignments: /roleManagement/directory/roleAssignmentScheduleInstances rows (principalId, roleDefinitionId,
@@ -66,7 +76,22 @@ function New-FakeState {
 function New-FakeClients {
     $graph = [pscustomobject]@{ kind = 'fake'; name = 'Graph' }
     $graph | Add-Member ScriptMethod GetOrganization { (Read-FakeState).organization }
-    $graph | Add-Member ScriptMethod GetSecurityDefaults { (Read-FakeState).security_defaults }
+    # GET <item url> for a tenant singleton (for example /policies/identitySecurityDefaultsEnforcementPolicy): the object.
+    $graph | Add-Member ScriptMethod GetSingleton { param($url)
+        $s = Read-FakeState
+        if (-not $s.singletons.Contains($url)) { throw "fake: no singleton at $url" }
+        $s.singletons[$url] }
+    # PATCH <item url> with a body: 204, no content. update_singleton_ignored models a write that did not take (the restore read-back twin).
+    $graph | Add-Member ScriptMethod UpdateSingleton { param($url, $body)
+        $s = Read-FakeState
+        if (-not $s.singletons.Contains($url)) { throw "fake: no singleton at $url" }
+        $s.calls += @("PATCH $url $(@($body.Keys | ForEach-Object { "$_=$($body[$_])" }) -join ' ')")
+        if (-not $s.update_singleton_ignored) { foreach ($k in @($body.Keys)) { $s.singletons[$url][$k] = $body[$k] } }
+        Save-FakeState $s }
+    # GET /deviceManagement/deviceCompliancePolicies?$expand=assignments : the value array.
+    $graph | Add-Member ScriptMethod ListCompliancePolicies { @((Read-FakeState).compliance_policies) }
+    # GET /deviceManagement/configurationPolicies?$expand=assignments,settings : the value array.
+    $graph | Add-Member ScriptMethod ListConfigurationPolicies { @((Read-FakeState).configuration_policies) }
     $graph | Add-Member ScriptMethod ListStampObjects { @((Read-FakeState).stamp_objects) }
     # GET /groups?$filter=displayName eq '<name>' : the value array.
     $graph | Add-Member ScriptMethod FindGroupByDisplayName { param($name) @((Read-FakeState).groups | Where-Object { $_.displayName -eq $name }) }
@@ -131,6 +156,18 @@ function New-FakeClients {
     $storage | Add-Member ScriptMethod SetPublicNetworkAccess { param($account, $value)
         $s = Read-FakeState; $s.storage[$account].public_network_access = $value; Save-FakeState $s }
     $storage | Add-Member ScriptMethod GetPublicNetworkAccess { param($account) (Read-FakeState).storage[$account].public_network_access }
+    # PUT blob with If-None-Match: * (create only): 201, or 409 BlobAlreadyExists, modelled as a throw. put_blob_throws models a storage failure.
+    $storage | Add-Member ScriptMethod PutBlobIfAbsent { param($account, $container, $name, $content)
+        $s = Read-FakeState
+        if ($s.put_blob_throws) { throw 'fake: PutBlob failed (403)' }
+        $key = "$container/$name"
+        if ($s.storage[$account].blobs.Contains($key)) { throw "fake: BlobAlreadyExists $key" }
+        $s.storage[$account].blobs[$key] = [string] $content
+        $s.calls += @("PUT blob $account/$key"); Save-FakeState $s }
+    # GET blob: the content, or $null when it does not exist (404).
+    $storage | Add-Member ScriptMethod GetBlob { param($account, $container, $name)
+        $s = Read-FakeState; $key = "$container/$name"
+        if ($s.storage[$account].blobs.Contains($key)) { [string] $s.storage[$account].blobs[$key] } else { $null } }
     $storage | Add-Member ScriptMethod ProbeBlob { param($account, $from)
         $s = Read-FakeState; $acct = $s.storage[$account]
         $allowed = $acct.public_network_access -eq 'Enabled' -and @($acct.rules | Where-Object { $_.value -eq $from }).Count -gt 0
@@ -141,13 +178,15 @@ function New-FakeClients {
 
     $terraform = [pscustomobject]@{ kind = 'fake'; name = 'Terraform' }
     $terraform | Add-Member ScriptMethod Plan { param($values) $s = Read-FakeState; $s.calls += @("plan:$($values.mode)"); Save-FakeState $s; @{ resources_planned = 7 } }
-    $terraform | Add-Member ScriptMethod Apply { param($planId, $stages)
+    $terraform | Add-Member ScriptMethod Apply { param($planId, $stages, $variables)
         $s = Read-FakeState
         $delay = [int] $s.apply_delay_seconds
         if ($delay -gt 0) { Start-Sleep -Seconds $delay }
         $s = Read-FakeState; $s.calls += @("apply:$planId")
         # The staged argument lists the wrapper passed (J4 check 10), recorded as the real client would run them.
         foreach ($st in @($stages | Where-Object { $null -ne $_ })) { $s.calls += @("terraform $($st.name): $(@($st.arguments) -join ' ')") }
+        # The TF_VAR_ values the wrapper passed (J6: the singleton's held and current values, equal by construction).
+        if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("tfvar $k=$($variables[$k])") } }
         if ($s.egress_after_body) { $s.egress = $s.egress_after_body }
         Save-FakeState $s; @{ resources_changed = 7 } }
     $terraform | Add-Member ScriptMethod Destroy { $s = Read-FakeState; $s.calls += @('destroy'); Save-FakeState $s; @{ resources_changed = 7 } }

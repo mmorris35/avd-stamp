@@ -1,0 +1,26 @@
+{
+  "comment": "Tenant-wide settings that exist before the stamp and must be left as found by undo (design v1m section 3.6). The wrapper records each one's current value, write-once, in the private state storage account BEFORE any change (W3), and undo restores the recorded value BEFORE terraform destroy (restore-before-destroy). Read on 2026-12-21.",
+  "record": {
+    "comment": "ONE location on the live path (review N1): the private state storage account (design section 5), container 'prior', blob '<object_id>.json'. Offline, the fake storage client stands for it. Content hash: sha256 over the record's fields in the order written, excluding content_sha256 itself.",
+    "container": "prior",
+    "sha_algorithm": "sha256",
+    "source": "graph"
+  },
+  "singletons": {
+    "securityDefaults": {
+      "object_id": "securityDefaults",
+      "graph_url": "/policies/identitySecurityDefaultsEnforcementPolicy",
+      "api_version": "v1.0",
+      "property": "isEnabled",
+      "documented_default": true,
+      "default_learn": "https://learn.microsoft.com/en-us/entra/fundamentals/security-defaults ('security defaults are being rolled out to all new tenants at creation'; 'While security defaults is enabled on all new tenants by default')",
+      "read_learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-get?view=graph-rest-1.0",
+      "update_learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-update?view=graph-rest-1.0 (PATCH, body {isEnabled}, 204; application permission Policy.Read.All and Policy.ReadWrite.ConditionalAccess)",
+      "terraform_variables": {
+        "value": "security_defaults_is_enabled",
+        "current": "security_defaults_current"
+      },
+      "change_owner": "enforce (J7): stamp apply never changes isEnabled; every Conditional Access policy is report-only until enforce, so turning Security Defaults off at apply would leave the tenant with no MFA (review B1)"
+    }
+  }
+}

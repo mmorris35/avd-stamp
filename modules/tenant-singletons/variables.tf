@@ -1,0 +1,20 @@
+# Inputs of the tenant-singletons module. The wrapper (stamp.ps1, lib/Singletons.ps1) sets both values from what it read
+# and recorded: 'current' is Graph's value at this run, 'is_enabled' is the value to hold. Until enforce they are equal.
+
+variable "security_defaults_current" {
+  description = "isEnabled of /policies/identitySecurityDefaultsEnforcementPolicy as the wrapper read it from Graph this run (after the write-once prior record was written and read back). null means the wrapper did not run: the singleton is skipped and named."
+  type        = bool
+  default     = null
+}
+
+variable "security_defaults_is_enabled" {
+  description = "The isEnabled value this stamp holds. stamp apply passes the recorded prior value (never a change); enforce (J7) is the only verb allowed to pass a different value, with allow_change."
+  type        = bool
+  default     = null
+}
+
+variable "allow_change" {
+  description = "enforce (J7) only: permit is_enabled to differ from current. Off for every other verb, so a stamp plan never changes isEnabled (review B1)."
+  type        = bool
+  default     = false
+}
