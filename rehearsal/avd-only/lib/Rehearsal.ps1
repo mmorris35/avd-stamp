@@ -47,7 +47,18 @@ function Read-RehearsalValues {
     if (-not $v.ContainsKey('location')) { $v.location = [string] $Rules.default_location }
     $regions = @((Read-JsonFile (Join-Path $script:RehearsalRepoRoot 'data' 'avd.json')).regions.allowed)
     if ($regions -cnotcontains [string] $v.location) { throw (New-Refusal 'location-not-allowed' "refused: location '$($v.location)' is not on data/avd.json regions.allowed") }
+    if ($v.ContainsKey('use_existing_group') -and $v.use_existing_group -isnot [bool]) {
+        throw (New-Refusal 'values-use-existing-group' 'refused: use_existing_group must be true or false (JSON boolean)')
+    }
     return $v
+}
+
+function Test-RehearsalExistingGroup {
+    # Fleet identity design v2 section 6: existing-group mode. The group was made (and is owned) by someone else, for
+    # example the fleet-test identity's bootstrap, which holds its only role assignment there: the rehearsal deploys
+    # into it and Stop KEEPS it. Default false.
+    param([Parameter(Mandatory)][hashtable] $Values)
+    return ($Values.ContainsKey('use_existing_group') -and $Values.use_existing_group -eq $true)
 }
 
 function Test-PrivateDirectory {
@@ -117,6 +128,7 @@ function Write-RehearsalVarFile {
         location            = [string] $Values.location
     }
     if ($Values.ContainsKey('vm_size')) { $tf.vm_size = [string] $Values.vm_size }
+    if ($Values.ContainsKey('use_existing_group')) { $tf.use_existing_group = [bool] $Values.use_existing_group }
     Write-JsonFile -Path $Path -Value $tf
     return $Path
 }
@@ -263,10 +275,16 @@ function Test-RehearsalClean {
     # Stop's VERIFY: the rehearsal group is gone (`az group exists --name`, a bare true/false), no resource anywhere in
     # the subscription still carries the rehearsal tag (`az resource list --tag <key>=<group>`, fields id/type), and
     # [S2] NetworkWatcherRG / NetworkWatcher_<region> are named as Azure's own, left in place. Counts only.
-    param([Parameter(Mandatory)] $Az, [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $Location, [Parameter(Mandatory)] $Rules)
+    # -KeepGroup (existing-group mode, design v2 section 6): the group is not the rehearsal's to delete, so its presence
+    # is expected and not verified away; the tagged-leftover check below is the whole verify. No path here deletes a group.
+    param([Parameter(Mandatory)] $Az, [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $Location, [Parameter(Mandatory)] $Rules, [switch] $KeepGroup)
     $exists = [bool] $Az.GroupExists($ResourceGroup)
-    if ($exists) { throw (New-Refusal 'rehearsal-group-still-exists' "refused: resource group '$ResourceGroup' still exists after destroy; state kept") }
-    Write-StampLog "verify: resource group '$ResourceGroup' exists: false"
+    if ($KeepGroup) {
+        Write-StampLog "verify: existing-group mode: resource group '$ResourceGroup' kept (exists: $($exists.ToString().ToLowerInvariant()))"
+    } else {
+        if ($exists) { throw (New-Refusal 'rehearsal-group-still-exists' "refused: resource group '$ResourceGroup' still exists after destroy; state kept") }
+        Write-StampLog "verify: resource group '$ResourceGroup' exists: false"
+    }
     $leftovers = @($Az.ResourceListByTag([string] $Rules.tag_key, $ResourceGroup))
     Write-StampLog "verify: resources tagged $($Rules.tag_key)=$ResourceGroup : $($leftovers.Count)"
     if ($leftovers.Count -gt 0) {
@@ -280,7 +298,7 @@ function Test-RehearsalClean {
         $watchers = @($Az.NetworkWatcherList() | Where-Object { $_.resourceGroup -eq $nwRg -and $_.name -eq $nwName }).Count
         Write-StampLog "note: $nwRg present with $watchers $nwName : created by Azure automatically, not by the rehearsal; left in place"
     }
-    return [ordered]@{ group_exists = $false; leftovers = 0; network_watchers = $watchers }
+    return [ordered]@{ group_exists = $exists; leftovers = 0; network_watchers = $watchers }
 }
 
 function Remove-RehearsalState {

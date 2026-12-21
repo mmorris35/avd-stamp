@@ -1,0 +1,40 @@
+{
+  "comment": "Rules for the fleet-test identity tools (ops/fleet-identity, fleet identity design v2 sections 4 and 5). No tenant value lives here: the tenant id, subscription id, resource group, display names and egress address are the operator's private values file, outside the repository (shape: ops/fleet-identity/values.example.json), passed with -Values. values_keys lists exactly the keys that file holds. The resource group tag key and name prefix are the rehearsal's own (data/avd.json rehearsal.tag_key, rehearsal.resource_group_prefix), so Stop-Rehearsal and the remover agree on what 'ours' means.",
+  "values_keys": [
+    "tenant_id",
+    "subscription_id",
+    "resource_group_name",
+    "location",
+    "display_name",
+    "named_location_name",
+    "egress_cidr",
+    "ca_policy_display_name"
+  ],
+  "name_pattern": "^[A-Za-z0-9 ._:-]{1,120}$",
+  "egress_prefix_length": 32,
+  "permission_profile": "fleet-test",
+  "expected_device_code_app": "Microsoft Azure CLI",
+  "workload_identity_licence": {
+    "sku_part_numbers": [
+      "Workload_Identities_P2",
+      "Workload_Identities_Premium_CN"
+    ],
+    "capability_status": "Enabled",
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference",
+    "source": "String IDs (skuPartNumber) of the Microsoft Entra Workload ID rows in the licensing CSV linked from the Learn page, read 2026-12-21: Workload_Identities_P2 (52cdf00e-8303-4223-a749-ff69a13e2dd0) and Workload_Identities_Premium_CN (73fa80b5-689f-4db9-bbe4-bd414bc41e44). Conditional Access for workload identities needs this licence: https://learn.microsoft.com/en-us/entra/identity/conditional-access/workload-identity"
+  },
+  "conditional_access": {
+    "initial_state": "enabledForReportingButNotEnforced",
+    "enabled_state": "enabled",
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/workload-identity"
+  },
+  "arm_api_versions": {
+    "resource_groups": "2021-04-01",
+    "resources": "2021-04-01",
+    "role_assignments": "2022-04-01",
+    "role_definitions": "2022-04-01"
+  },
+  "resource_group_delete_wait_minutes": 30,
+  "deleted_items_wait_minutes": 5,
+  "poll_seconds": 30
+}

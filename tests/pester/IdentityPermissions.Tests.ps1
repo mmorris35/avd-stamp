@@ -139,3 +139,82 @@ Describe 'ReadWrite.All classifier (property, 400 generated names, seed 20261220
         $acceptedCount | Should -BeGreaterThan 20
     }
 }
+
+Describe 'permission profiles (fleet identity design v2 sections 1 and 2)' {
+    It 'product is exactly the five rows it held before profiles, in file order, with both Azure roles and no custom role' {
+        $p = Get-IdentityProfile -Name product
+        @($p.Graph | ForEach-Object name) | Should -Be @('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess', 'DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementApps.ReadWrite.All', 'Group.Read.All')
+        @($p.AzureRoles | ForEach-Object name) | Should -Be @('Contributor', 'Role Based Access Control Administrator')
+        @($p.CustomRoles).Count | Should -Be 0
+    }
+    It 'fleet-test resolves to four read permissions, Contributor, and the custom reader with four read actions' {
+        $p = Get-IdentityProfile -Name fleet-test
+        @($p.Graph | ForEach-Object name) | Should -Be @('Policy.Read.All', 'Group.Read.All', 'Organization.Read.All', 'DeviceManagementConfiguration.Read.All')
+        @($p.Graph | Where-Object { $_.name -like '*ReadWrite*' }).Count | Should -Be 0
+        @($p.AzureRoles | ForEach-Object name) | Should -Be @('Contributor')
+        @($p.CustomRoles).Count | Should -Be 1
+        $p.CustomRoles[0].scope | Should -BeExactly 'subscription'
+        @($p.CustomRoles[0].actions) | Should -Be @('Microsoft.Resources/subscriptions/read', 'Microsoft.Resources/subscriptions/providers/read', 'Microsoft.Resources/subscriptions/resourceGroups/read', 'Microsoft.Network/networkWatchers/read')
+        $p.CustomRoles[0].learn | Should -Match '^https://learn\.microsoft\.com/'
+    }
+    It 'the two new Graph rows carry the ids read from the permissions reference' {
+        $d = Get-IdentityPermissions
+        @($d.graph_application_permissions | Where-Object name -eq 'Organization.Read.All')[0].id | Should -Be '498476ce-e0fe-48b0-b801-37ba7e2685c6'
+        @($d.graph_application_permissions | Where-Object name -eq 'DeviceManagementConfiguration.Read.All')[0].id | Should -Be 'dc377aa6-52d8-4e23-b271-2a7ae04cedf3'
+    }
+    It 'refuses an unknown profile name, by name' {
+        { Get-IdentityProfile -Name 'fleet-prod' } | Should -Throw "*identity-profile-unknown*'fleet-prod'*"
+        { Get-IdentityProfile -Name 'Product' } | Should -Throw '*identity-profile-unknown*'
+    }
+    It 'twin: fleet-test naming a ReadWrite Graph row is refused, in code (<name>)' -ForEach @(
+        @{ name = 'Policy.ReadWrite.ConditionalAccess' }
+        @{ name = 'DeviceManagementConfiguration.ReadWrite.All' }
+    ) {
+        $p = Save-Variant { param($d) $d.profiles.'fleet-test'.graph += $name }
+        { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-fleet-test-readwrite*'$name'*"
+    }
+    It 'twin: the same ReadWrite row in a profile with another name is allowed (the rule is fleet-test only)' {
+        $p = Save-Variant { param($d) $d.profiles | Add-Member -NotePropertyName 'other' -NotePropertyValue ([pscustomobject]@{ graph = @('Policy.ReadWrite.ConditionalAccess'); azure_roles = @(); custom_roles = @() }) }
+        { Get-IdentityPermissions -Path $p } | Should -Not -Throw
+    }
+    It 'twin: fleet-test naming an Azure role other than Contributor is refused' {
+        $p = Save-Variant { param($d) $d.profiles.'fleet-test'.azure_roles += 'Role Based Access Control Administrator' }
+        { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-fleet-test-role*'Role Based Access Control Administrator'*"
+    }
+    It 'refuses a profile naming a row that does not exist, or a row of the wrong kind' {
+        $p = Save-Variant { param($d) $d.profiles.'fleet-test'.graph += 'User.Read.All' }
+        { Get-IdentityPermissions -Path $p } | Should -Throw "*identity-profile-unknown-row*'User.Read.All'*"
+        $p2 = Save-Variant { param($d) $d.profiles.product.custom_roles += 'Contributor' }
+        { Get-IdentityPermissions -Path $p2 } | Should -Throw '*identity-profile-unknown-row*custom role*'
+    }
+    It 'refuses a profile without one of its three lists' {
+        $p = Save-Variant { param($d) $d.profiles.'fleet-test'.PSObject.Properties.Remove('custom_roles') }
+        { Get-IdentityPermissions -Path $p } | Should -Throw '*identity-profile-incomplete*'
+    }
+    It 'twin: a custom role with a non-read action is refused' {
+        $p = Save-Variant { param($d) $d.custom_roles[0].actions += 'Microsoft.Resources/subscriptions/resourceGroups/write' }
+        { Get-IdentityPermissions -Path $p } | Should -Throw '*identity-custom-role-action-not-read*resourceGroups/write*'
+    }
+    It 'twin: a custom role at a scope other than the subscription is refused (<scope>)' -ForEach @(
+        @{ scope = 'resource-group' }
+        @{ scope = 'tenant' }
+        @{ scope = 'Subscription' }
+    ) {
+        $p = Save-Variant { param($d) $d.custom_roles[0].scope = $scope }
+        { Get-IdentityPermissions -Path $p } | Should -Throw '*identity-custom-role-scope*'
+    }
+    It 'refuses a custom role with no actions, a wildcard read, or no citation' {
+        $p = Save-Variant { param($d) $d.custom_roles[0].actions = @() }
+        { Get-IdentityPermissions -Path $p } | Should -Throw '*identity-custom-role-actions-empty*'
+        $p2 = Save-Variant { param($d) $d.custom_roles[0].actions += '*/read' }
+        { Get-IdentityPermissions -Path $p2 } | Should -Throw '*identity-custom-role-action-wildcard*'
+        $p3 = Save-Variant { param($d) $d.custom_roles[0].learn = 'https://example.invalid/x' }
+        { Get-IdentityPermissions -Path $p3 } | Should -Throw '*identity-row-uncited*'
+    }
+    It 'the fleet-test rules are code, not data' {
+        $raw = Get-Content -LiteralPath (Join-Path (Get-RepoRoot) 'lib' 'identity' 'IdentityPermissions.ps1') -Raw
+        $raw | Should -Match "\`$script:FleetTestGraphRefusedPattern = '\*ReadWrite\*'"
+        $raw | Should -Match "\`$script:FleetTestAzureRolesAllowed = @\('Contributor'\)"
+        $raw | Should -Match "\`$script:CustomRoleActionSuffix = '/read'"
+    }
+}

@@ -26,6 +26,9 @@ function New-FakeIdentityClient {
         if ($Method -eq 'POST' -and $Url -like '*/appRoleAssignments') {
             return [pscustomobject]@{ id = [guid]::NewGuid().ToString(); appRoleId = $body.appRoleId; principalId = $body.principalId; resourceId = $body.resourceId }
         }
+        if ($Method -eq 'PUT' -and $Url -like '*/providers/Microsoft.Authorization/roleDefinitions/*') {
+            return [pscustomobject]@{ id = ($Url -split '\?')[0]; name = (($Url -split '\?')[0] -split '/')[-1]; properties = $body.properties }
+        }
         if ($Method -eq 'PUT' -and $Url -like '*/providers/Microsoft.Authorization/roleAssignments/*') {
             return [pscustomobject]@{ id = ($Url -split '\?')[0]; properties = $body.properties }
         }

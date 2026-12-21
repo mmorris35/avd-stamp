@@ -1,5 +1,5 @@
 {
-  "comment": "Identity as data (design v1k section 14, least privilege). Every Graph application permission and every Azure role the stamp identity holds is a row here, each with the Learn page that justifies it. lib/identity/IdentityPermissions.ps1 refuses a row without a citation, refuses any *.ReadWrite.All permission not named in readwrite_all_allow_list, and refuses Directory.ReadWrite.All and RoleManagement.ReadWrite.Directory always, in code: no row and no allow-list entry can add them [J3-1]. Azure roles are scoped to the stamp's resource group. Adding a permission is a reviewed data edit.",
+  "comment": "Identity as data (design v1k section 14, least privilege). Every Graph application permission and every Azure role the stamp identity holds is a row here, each with the Learn page that justifies it. lib/identity/IdentityPermissions.ps1 refuses a row without a citation, refuses any *.ReadWrite.All permission not named in readwrite_all_allow_list, and refuses Directory.ReadWrite.All and RoleManagement.ReadWrite.Directory always, in code: no row and no allow-list entry can add them [J3-1]. Azure roles are scoped to the stamp's resource group. Adding a permission is a reviewed data edit. Profiles (fleet identity design v2 section 1): 'profiles' names, per profile, which rows the bootstrap plan uses: 'graph' (graph_application_permissions names), 'azure_roles' (azure_roles names, assigned on the resource group) and 'custom_roles' (custom_roles names, created and assigned at subscription scope). 'product' is the product identity and holds exactly the rows it held before profiles existed; 'fleet-test' is the read-only test identity. Every name must resolve to a row of its kind, and the row rules above apply to every profile. In code, not data: a profile named fleet-test can never name a Graph permission containing ReadWrite nor an Azure role other than Contributor, and a custom role must be scoped to the subscription with read-only actions.",
   "graph_resource_app_id": "00000003-0000-0000-c000-000000000000",
   "readwrite_all_allow_list": [
     "DeviceManagementConfiguration.ReadWrite.All",
@@ -40,6 +40,20 @@
       "scope": "tenant",
       "reason": "Read the emergency-access and stamp-admin groups that policies and assignments target. Read only: groups are created by the operator, never by the stamp identity.",
       "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#groupreadall"
+    },
+    {
+      "name": "Organization.Read.All",
+      "id": "498476ce-e0fe-48b0-b801-37ba7e2685c6",
+      "scope": "tenant",
+      "reason": "Read subscribedSkus for the Workload ID licence pre-check (fleet-test profile only).",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#organizationreadall"
+    },
+    {
+      "name": "DeviceManagementConfiguration.Read.All",
+      "id": "dc377aa6-52d8-4e23-b271-2a7ae04cedf3",
+      "scope": "tenant",
+      "reason": "Read back Intune compliance and settings-catalog policies without the right to change them (fleet-test profile only).",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#devicemanagementconfigurationreadall"
     }
   ],
   "azure_roles": [
@@ -83,9 +97,54 @@
       "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute#desktop-virtualization-power-on-contributor"
     }
   ],
+  "custom_roles": [
+    {
+      "name": "stamp fleet-test reader",
+      "id": "87b9c35e-e353-4d34-9ccf-f5dfe2d8e95e",
+      "scope": "subscription",
+      "actions": [
+        "Microsoft.Resources/subscriptions/read",
+        "Microsoft.Resources/subscriptions/providers/read",
+        "Microsoft.Resources/subscriptions/resourceGroups/read",
+        "Microsoft.Network/networkWatchers/read"
+      ],
+      "reason": "Pre-checks only for the fleet-test identity: the subscription, its provider registrations, resource group names and network watchers. No */read: it cannot see the resources inside other groups (fleet identity design v2 section 2, S1).",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/custom-roles"
+    }
+  ],
   "rbac_condition": {
     "version": "2.0",
     "template": "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ROLE_IDS})) AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ROLE_IDS}))",
     "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/delegate-role-assignments-examples"
+  },
+  "profiles": {
+    "product": {
+      "graph": [
+        "Policy.Read.All",
+        "Policy.ReadWrite.ConditionalAccess",
+        "DeviceManagementConfiguration.ReadWrite.All",
+        "DeviceManagementApps.ReadWrite.All",
+        "Group.Read.All"
+      ],
+      "azure_roles": [
+        "Contributor",
+        "Role Based Access Control Administrator"
+      ],
+      "custom_roles": []
+    },
+    "fleet-test": {
+      "graph": [
+        "Policy.Read.All",
+        "Group.Read.All",
+        "Organization.Read.All",
+        "DeviceManagementConfiguration.Read.All"
+      ],
+      "azure_roles": [
+        "Contributor"
+      ],
+      "custom_roles": [
+        "stamp fleet-test reader"
+      ]
+    }
   }
 }
