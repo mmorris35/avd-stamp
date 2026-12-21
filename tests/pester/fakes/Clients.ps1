@@ -67,6 +67,27 @@ function New-FakeState {
         role_assignments    = @(@{ principalId = '77777777-7777-7777-7777-777777777777'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; directoryScopeId = '/'; assignmentType = 'Assigned'; endDateTime = $null })
         role_eligibility    = @()
         assign_role_throws  = $false
+        # J7. account: what `az account show` returns (tenantId, id) for the signed-in operator (design 18.1 D1 guard).
+        account             = [ordered]@{ tenantId = $TenantId; id = '44444444-4444-4444-4444-444444444444' }
+        # subscribed_skus: GET /subscribedSkus rows (skuPartNumber, capabilityStatus, prepaidUnits.enabled, servicePlans[].servicePlanName/provisioningStatus).
+        subscribed_skus     = @()
+        # sign_ins: GET /auditLogs/signIns rows (id, createdDateTime, userId, status.errorCode, appliedConditionalAccessPolicies[].id/displayName/result).
+        # The fake applies the Prefer header the way Graph does: without include-unknown-enum-members every reportOnly* result
+        # is returned as unknownFutureValue. signin_result_default is the result the fake apply seeds per stamped policy.
+        sign_ins            = @()
+        sign_ins_throw      = $false
+        signin_result_default = 'reportOnlySuccess'
+        signin_rows_per_policy = 2
+        # azure_resources: GET /subscriptions/{id}/resourceGroups/{rg}/resources rows (id, type, tags) the fake apply creates.
+        azure_resources     = @()
+        list_resources_throws = $false
+        list_stamp_objects_throws = $false
+        # listing_lag_polls: after destroy, ListStampObjects keeps returning the destroyed list for this many calls (eventual consistency, the L0 lesson).
+        listing_lag_polls   = 0
+        stale_objects       = @()
+        stale_polls_left    = 0
+        # the fake clock (verify-clean polling and the sign-in window): a fixed base plus these seconds.
+        clock_seconds       = 0
     }
     $env:STAMP_FAKE_STATE_DIR = $Dir
     [System.IO.File]::WriteAllText((Join-Path $Dir 'fake-state.json'), ($state | ConvertTo-Json -Depth 16))
@@ -92,13 +113,67 @@ function New-FakeClients {
     $graph | Add-Member ScriptMethod ListCompliancePolicies { @((Read-FakeState).compliance_policies) }
     # GET /deviceManagement/configurationPolicies?$expand=assignments,settings : the value array.
     $graph | Add-Member ScriptMethod ListConfigurationPolicies { @((Read-FakeState).configuration_policies) }
-    $graph | Add-Member ScriptMethod ListStampObjects { @((Read-FakeState).stamp_objects) }
+    # The stamp's Graph objects (by name prefix), as a listing that is eventually consistent after destroy (listing_lag_polls).
+    $graph | Add-Member ScriptMethod ListStampObjects {
+        $s = Read-FakeState
+        if ($s.list_stamp_objects_throws) { throw 'fake: listing failed (503 ServiceUnavailable)' }
+        if ([int] $s.stale_polls_left -gt 0) { $s.stale_polls_left = [int] $s.stale_polls_left - 1; Save-FakeState $s; return @($s.stale_objects) }
+        @($s.stamp_objects) }
     # GET /groups?$filter=displayName eq '<name>' : the value array.
     $graph | Add-Member ScriptMethod FindGroupByDisplayName { param($name) @((Read-FakeState).groups | Where-Object { $_.displayName -eq $name }) }
     # GET /identity/conditionalAccess/policies : the value array (id, displayName, state, conditions.users.excludeGroups).
     $graph | Add-Member ScriptMethod ListConditionalAccessPolicies { @((Read-FakeState).ca_policies) }
     # GET /policies/authenticationStrengthPolicies : the value array (id, displayName, allowedCombinations).
     $graph | Add-Member ScriptMethod ListAuthenticationStrengthPolicies { @((Read-FakeState).auth_strengths) }
+    # GET /groups/{id} : the group, or $null (404).
+    $graph | Add-Member ScriptMethod GetGroup { param($id) $g = @((Read-FakeState).groups | Where-Object { $_.id -eq $id }); if ($g.Count -eq 1) { $g[0] } else { $null } }
+    # GET /groups/{id}/members : directoryObject rows (id); a missing group is an error (404), never an empty list.
+    $graph | Add-Member ScriptMethod ListGroupMembers { param($groupId)
+        $s = Read-FakeState; $g = @($s.groups | Where-Object { $_.id -eq $groupId })
+        if ($g.Count -ne 1) { throw "fake: group $groupId not found" }
+        @(@($g[0].members) | ForEach-Object { @{ id = $_ } }) }
+    # GET /subscribedSkus : the value array.
+    $graph | Add-Member ScriptMethod ListSubscribedSkus { @((Read-FakeState).subscribed_skus) }
+    # GET /auditLogs/signIns?$filter=userId eq '<id>' and createdDateTime ge <from> and createdDateTime le <to>, with request headers.
+    # Models Graph's evolvable enum: without Prefer: include-unknown-enum-members the reportOnly* results read unknownFutureValue.
+    $graph | Add-Member ScriptMethod ListSignIns { param($userId, $fromUtc, $toUtc, $headers)
+        $s = Read-FakeState
+        if ($s.sign_ins_throw) { throw 'fake: GET auditLogs/signIns failed (403 Authorization_RequestDenied)' }
+        $prefer = if ($null -ne $headers -and $headers.Contains('Prefer')) { [string] $headers['Prefer'] } else { '' }
+        $s.calls += @("GET auditLogs/signIns user=$userId from=$(([datetime] $fromUtc).ToUniversalTime().ToString('o')) to=$(([datetime] $toUtc).ToUniversalTime().ToString('o')) Prefer=$prefer")
+        Save-FakeState $s
+        $rows = @($s.sign_ins | Where-Object { [string] $_.userId -eq [string] $userId -and ([datetime] $_.createdDateTime).ToUniversalTime() -ge ([datetime] $fromUtc).ToUniversalTime() -and ([datetime] $_.createdDateTime).ToUniversalTime() -le ([datetime] $toUtc).ToUniversalTime() })
+        if ($prefer -ne 'include-unknown-enum-members') {
+            $rows = @(foreach ($r in $rows) {
+                    $copy = [ordered]@{}; foreach ($k in $r.Keys) { $copy[$k] = $r[$k] }
+                    $copy.appliedConditionalAccessPolicies = @(foreach ($p in @($r.appliedConditionalAccessPolicies)) { $q = [ordered]@{}; foreach ($k in $p.Keys) { $q[$k] = $p[$k] }; if (([string] $q.result).StartsWith('reportOnly')) { $q.result = 'unknownFutureValue' }; $q })
+                    $copy })
+        }
+        @($rows) }
+    # PATCH /identity/conditionalAccess/policies/{id} with a body (state): 204.
+    $graph | Add-Member ScriptMethod UpdateConditionalAccessPolicy { param($id, $body)
+        $s = Read-FakeState
+        $hit = @($s.ca_policies | Where-Object { $_.id -eq $id })
+        if ($hit.Count -ne 1) { throw "fake: conditional access policy $id not found" }
+        foreach ($k in @($body.Keys)) { $hit[0][$k] = $body[$k] }
+        $s.calls += @("PATCH identity/conditionalAccess/policies/$id $(@($body.Keys | ForEach-Object { "$_=$($body[$_])" }) -join ' ')")
+        Save-FakeState $s }
+    # POST /deviceManagement/deviceCompliancePolicies/{id}/assign {assignments:[...]} : 200, the assignment collection.
+    $graph | Add-Member ScriptMethod AssignCompliancePolicy { param($id, $body)
+        $s = Read-FakeState
+        $hit = @($s.compliance_policies | Where-Object { $_.id -eq $id })
+        if ($hit.Count -ne 1) { throw "fake: compliance policy $id not found" }
+        $hit[0].assignments = @($body.assignments)
+        $s.calls += @("POST deviceManagement/deviceCompliancePolicies/$id/assign $(@($body.assignments).Count)")
+        Save-FakeState $s; @{ value = @($body.assignments) } }
+    # POST /deviceManagement/configurationPolicies/{id}/assign {assignments:[...]} : 200.
+    $graph | Add-Member ScriptMethod AssignConfigurationPolicy { param($id, $body)
+        $s = Read-FakeState
+        $hit = @($s.configuration_policies | Where-Object { $_.id -eq $id })
+        if ($hit.Count -ne 1) { throw "fake: configuration policy $id not found" }
+        $hit[0].assignments = @($body.assignments)
+        $s.calls += @("POST deviceManagement/configurationPolicies/$id/assign $(@($body.assignments).Count)")
+        Save-FakeState $s; @{ value = @($body.assignments) } }
 
     # The operator's DELEGATED Graph client (break-glass). It has no delete method at all: the stamp never deletes these.
     $operator = [pscustomobject]@{ kind = 'fake'; name = 'OperatorGraph' }
@@ -178,18 +253,201 @@ function New-FakeClients {
 
     $terraform = [pscustomobject]@{ kind = 'fake'; name = 'Terraform' }
     $terraform | Add-Member ScriptMethod Plan { param($values) $s = Read-FakeState; $s.calls += @("plan:$($values.mode)"); Save-FakeState $s; @{ resources_planned = 7 } }
+    # Apply models what the providers would do to the tenant: the stamped Conditional Access policies (report-only, emergency
+    # group excluded), the strength, the Intune objects (unassigned) and the tagged Azure resources appear in the fake Graph and
+    # ARM listings (idempotent by name), and operator sign-ins land for each policy. The TF_VAR_ singleton values are applied as
+    # modules/tenant-singletons would: equal values hold; a change needs allow_change AND (N1) the CA MFA policy enabled.
     $terraform | Add-Member ScriptMethod Apply { param($planId, $stages, $variables)
         $s = Read-FakeState
         $delay = [int] $s.apply_delay_seconds
         if ($delay -gt 0) { Start-Sleep -Seconds $delay }
         $s = Read-FakeState; $s.calls += @("apply:$planId")
         # The staged argument lists the wrapper passed (J4 check 10), recorded as the real client would run them.
-        foreach ($st in @($stages | Where-Object { $null -ne $_ })) { $s.calls += @("terraform $($st.name): $(@($st.arguments) -join ' ')") }
-        # The TF_VAR_ values the wrapper passed (J6: the singleton's held and current values, equal by construction).
-        if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("tfvar $k=$($variables[$k])") } }
+        $stageNames = @()
+        foreach ($st in @($stages | Where-Object { $null -ne $_ })) { $s.calls += @("terraform $($st.name): $(@($st.arguments) -join ' ')"); $stageNames += [string] $st.name }
+        # The TF_VAR_ values the wrapper passed (J6: the singleton's held and current values, equal by construction at apply).
+        $vars = @{}
+        if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("tfvar $k=$($variables[$k])"); $vars[[string] $k] = [string] $variables[$k] } }
+        $touchesIdentity = ($stageNames -contains 'ca') -or ($stageNames -contains 'all')
+        $touchesAll = $stageNames -contains 'all'
+        $touchesSingletons = ($stageNames -contains 'singletons') -or ($stageNames -contains 'all')
+        if ($touchesIdentity) { Add-FakeStampIdentityObjects -State $s }
+        if ($touchesAll) { Add-FakeStampDeviceObjects -State $s }
+        if ($touchesSingletons -and $vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and $vars.ContainsKey('TF_VAR_security_defaults_current')) {
+            $want = [string] $vars['TF_VAR_security_defaults_is_enabled']; $cur = [string] $vars['TF_VAR_security_defaults_current']
+            $allow = $vars.ContainsKey('TF_VAR_allow_change') -and ([string] $vars['TF_VAR_allow_change']) -eq 'true'
+            if ($want -ne $cur) {
+                if (-not $allow) { throw "fake terraform: precondition failed: singleton securityDefaults: a stamp plan never changes isEnabled (current $cur, requested $want)" }
+                $mfaName = "stamp: $((Get-StampData 'ca-templates').templates[(Get-StampData 'gates').enforce.ca_mfa_template].display_name)"
+                $mfa = @($s.ca_policies | Where-Object { $_.displayName -eq $mfaName })
+                $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
+                if ($want -eq 'false' -and $mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: allow_change would turn isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (N1)" }
+                $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = ($want -eq 'true')
+                $s.calls += @("PATCH /policies/identitySecurityDefaultsEnforcementPolicy isEnabled=$($want -eq 'true') (terraform)")
+            }
+        }
         if ($s.egress_after_body) { $s.egress = $s.egress_after_body }
         Save-FakeState $s; @{ resources_changed = 7 } }
-    $terraform | Add-Member ScriptMethod Destroy { $s = Read-FakeState; $s.calls += @('destroy'); Save-FakeState $s; @{ resources_changed = 7 } }
+    # Destroy in stages (identity objects first, Azure resources last). The destroyed Graph listing stays stale for listing_lag_polls calls.
+    $terraform | Add-Member ScriptMethod Destroy { param($stages)
+        $s = Read-FakeState
+        $names = @()
+        foreach ($st in @($stages | Where-Object { $null -ne $_ })) { $s.calls += @("terraform destroy $($st.name): $(@($st.arguments) -join ' ')"); $names += [string] $st.name }
+        if ($names.Count -eq 0) { $names = @('all') }
+        $before = @($s.stamp_objects)
+        if ($names -contains 'identity' -or $names -contains 'all') { Remove-FakeStampIdentityObjects -State $s }
+        if ($names -contains 'all') { Remove-FakeStampDeviceObjects -State $s; $s.azure_resources = @() }
+        if ([int] $s.listing_lag_polls -gt 0 -and $before.Count -gt 0) { $s.stale_objects = $before; $s.stale_polls_left = [int] $s.listing_lag_polls }
+        $s.calls += @('destroy'); Save-FakeState $s; @{ resources_changed = 7 } }
 
-    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform }
+    # ARM (az) side: the signed-in account and the resource-group listing.
+    $arm = [pscustomobject]@{ kind = 'fake'; name = 'Arm' }
+    # az account show : { tenantId, id }.
+    $arm | Add-Member ScriptMethod GetAccount { (Read-FakeState).account }
+    # GET /subscriptions/{id}/resourceGroups/{rg}/resources?$filter=tagName eq '<tag>' : the value array (id, type, tags).
+    $arm | Add-Member ScriptMethod ListStampResources { param($resourceGroup, $tagKey)
+        $s = Read-FakeState
+        if ($s.list_resources_throws) { throw 'fake: GET resources failed (429 TooManyRequests)' }
+        @($s.azure_resources | Where-Object { $_.resourceGroup -eq $resourceGroup -and $null -ne $_.tags -and $_.tags.Contains($tagKey) }) }
+
+    # The clock: a fixed base plus clock_seconds, so polls and windows are deterministic. Sleep advances it and records the call.
+    $clock = [pscustomobject]@{ kind = 'fake'; name = 'Clock' }
+    $clock | Add-Member ScriptMethod Now { return (Get-FakeClockBase).AddSeconds([int] (Read-FakeState).clock_seconds) }
+    $clock | Add-Member ScriptMethod Sleep { param([int] $Seconds) $s = Read-FakeState; $s.calls += @("sleep $Seconds"); $s.clock_seconds = [int] $s.clock_seconds + $Seconds; Save-FakeState $s }
+
+    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; clock = $clock }
+}
+
+function Get-FakeClockBase { return [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc) }
+
+function Get-FakeStampNames {
+    # The display names the stamp creates, from data (the same names modules/ca, modules/authstrength and modules/intune render).
+    $ca = Get-StampData 'ca-templates'; $strength = Get-StampData 'auth-strength'; $intune = Get-StampData 'intune'
+    $prefix = "$((Get-StampData 'gates').name_conflicts.policy_prefix): "
+    $policies = [ordered]@{}
+    $n = 0
+    foreach ($k in ($ca.templates.Keys | Sort-Object)) {
+        $t = $ca.templates[$k]; $n++
+        if ($t.ContainsKey('requires_terms_of_use_id') -and $t.requires_terms_of_use_id) { continue }   # skipped without an agreement id, as the module does
+        $policies[$k] = [ordered]@{ id = ('cccccccc-0000-0000-0000-{0:d12}' -f $n); displayName = "$prefix$($t.display_name)" }
+    }
+    $catalog = [ordered]@{}
+    $m = 0
+    foreach ($k in ($intune.settings_catalog.policies.Keys | Sort-Object)) { $m++; $catalog[$k] = [ordered]@{ id = ('bbbbbbbb-2222-2222-2222-{0:d12}' -f $m); name = "$prefix$($intune.settings_catalog.policies[$k].name)" } }
+    return [ordered]@{
+        prefix     = $prefix
+        policies   = $policies
+        strength   = [ordered]@{ id = 'dddddddd-0000-0000-0000-000000000001'; displayName = [string] $strength.display_name }
+        compliance = [ordered]@{ id = 'aaaaaaaa-1111-1111-1111-111111111111'; displayName = "$prefix$($intune.compliance.display_name)" }
+        catalog    = $catalog
+    }
+}
+
+function Add-FakeStampIdentityObjects {
+    # What modules/ca and modules/authstrength create: every policy report-only with the emergency group excluded; the strength from data.
+    param([Parameter(Mandatory)] $State)
+    $names = Get-FakeStampNames
+    $ca = Get-StampData 'ca-templates'; $bg = Get-StampData 'breakglass'; $strength = Get-StampData 'auth-strength'
+    $emergency = @($State.groups | Where-Object { $_.displayName -eq $bg.group_display_name })
+    $excludes = @(if ($emergency.Count -eq 1) { [string] $emergency[0].id })
+    $created = @()
+    foreach ($k in $names.policies.Keys) {
+        $p = $names.policies[$k]
+        if (@($State.ca_policies | Where-Object { $_.displayName -eq $p.displayName }).Count -gt 0) { continue }
+        $State.ca_policies = @($State.ca_policies) + @([ordered]@{ id = $p.id; displayName = $p.displayName; state = [string] $ca.state.report_only; conditions = @{ users = @{ excludeGroups = $excludes } }; grantControls = @{ builtInControls = @(); authenticationStrength = $(if ($k -eq (Get-StampData 'gates').enforce.ca_mfa_template) { @{ id = $names.strength.id } } else { $null }) } })
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $p.id; type = 'conditionalAccessPolicy' })
+        $created += $p
+    }
+    if (@($State.auth_strengths | Where-Object { $_.displayName -eq $names.strength.displayName }).Count -eq 0) {
+        $State.auth_strengths = @($State.auth_strengths) + @([ordered]@{ id = $names.strength.id; displayName = $names.strength.displayName; allowedCombinations = @($strength.combinations) })
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $names.strength.id; type = 'authenticationStrengthPolicy' })
+    }
+    # The operator's sign-ins after a report-only apply: signin_rows_per_policy rows per new policy, inside the window, with the default result.
+    $now = (Get-FakeClockBase).AddSeconds([int] $State.clock_seconds)
+    $perPolicy = [int] $State.signin_rows_per_policy
+    foreach ($p in $created) {
+        for ($i = 1; $i -le $perPolicy; $i++) {
+            $State.sign_ins = @($State.sign_ins) + @([ordered]@{ id = [guid]::NewGuid().ToString(); createdDateTime = $now.AddMinutes(-10 * $i).ToString('o'); userId = [string] $State.operator_object_id; status = @{ errorCode = 0 }; appliedConditionalAccessPolicies = @(@{ id = $p.id; displayName = $p.displayName; result = [string] $State.signin_result_default }) })
+        }
+    }
+}
+
+function Remove-FakeStampIdentityObjects {
+    param([Parameter(Mandatory)] $State)
+    $names = Get-FakeStampNames
+    $State.ca_policies = @($State.ca_policies | Where-Object { -not ([string] $_.displayName).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.auth_strengths = @($State.auth_strengths | Where-Object { $_.displayName -ne $names.strength.displayName })
+    $State.compliance_policies = @($State.compliance_policies | Where-Object { -not ([string] $_.displayName).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.configuration_policies = @($State.configuration_policies | Where-Object { -not ([string] $_.name).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('conditionalAccessPolicy', 'authenticationStrengthPolicy', 'deviceCompliancePolicy', 'configurationPolicy') })
+}
+
+function Add-FakeStampDeviceObjects {
+    # What modules/intune and modules/avd create: the compliance policy and the catalog policies equal to data, UNASSIGNED; tagged Azure resources.
+    param([Parameter(Mandatory)] $State)
+    $names = Get-FakeStampNames
+    $d = Get-StampData 'intune'
+    if (@($State.compliance_policies | Where-Object { $_.displayName -eq $names.compliance.displayName }).Count -eq 0) {
+        $row = [ordered]@{ id = $names.compliance.id; '@odata.type' = $d.graph.compliance.odata_type; displayName = $names.compliance.displayName; assignments = @() }
+        foreach ($k in $d.compliance.settings.Keys) { $row[$k] = $d.compliance.settings[$k].default }
+        $State.compliance_policies = @($State.compliance_policies) + @($row)
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $names.compliance.id; type = 'deviceCompliancePolicy' })
+    }
+    foreach ($k in $names.catalog.Keys) {
+        $c = $names.catalog[$k]
+        if (@($State.configuration_policies | Where-Object { $_.name -eq $c.name }).Count -gt 0) { continue }
+        $p = $d.settings_catalog.policies[$k]
+        $settings = @(foreach ($st in $p.settings) {
+                $inst = [ordered]@{ settingDefinitionId = $st.setting_definition_id }
+                if ($st.kind -eq 'choice') { $inst.choiceSettingValue = @{ value = $st.value } } else { $inst.simpleSettingValue = @{ value = $st.value } }
+                [ordered]@{ settingInstance = $inst }
+            })
+        $State.configuration_policies = @($State.configuration_policies) + @([ordered]@{ id = $c.id; name = $c.name; settings = $settings; assignments = @() })
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $c.id; type = 'configurationPolicy' })
+    }
+    $tag = [string] (Get-StampData 'gates').verify_clean.tag_key
+    if (@($State.azure_resources).Count -eq 0) {
+        $rg = 'rg-stamp-example'
+        $State.azure_resources = @(
+            [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/hostPools/hp-stamp"; type = 'Microsoft.DesktopVirtualization/hostPools'; resourceGroup = $rg; tags = @{ $tag = 'true' } },
+            [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/vm-stamp-01"; type = 'Microsoft.Compute/virtualMachines'; resourceGroup = $rg; tags = @{ $tag = 'true' } }
+        )
+    }
+}
+
+function Remove-FakeStampDeviceObjects {
+    param([Parameter(Mandatory)] $State)
+    $names = Get-FakeStampNames
+    $State.compliance_policies = @($State.compliance_policies | Where-Object { -not ([string] $_.displayName).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.configuration_policies = @($State.configuration_policies | Where-Object { -not ([string] $_.name).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('deviceCompliancePolicy', 'configurationPolicy') })
+}
+
+function Add-FakeStampTenant {
+    # A tenant that passes every plan-time gate (J7 check 1): the emergency group with two members holding permanent Global
+    # Administrator and a sign-in test inside the cadence, the stamp-admin group with the operator in it, the device group, the
+    # licences from data/gates.json as service plans of one enabled SKU, and the signed-in account equal to the values file.
+    param(
+        [string] $EmergencyGroupId = '12121212-1212-1212-1212-121212121212',
+        [string] $StampAdminGroupId = '22222222-2222-2222-2222-222222222222',
+        [string] $DeviceGroupId = '33333333-3333-3333-3333-333333333333',
+        [string[]] $EmergencyMembers = @('66666666-6666-6666-6666-666666666661', '66666666-6666-6666-6666-666666666662')
+    )
+    $bg = Get-StampData 'breakglass'; $gates = Get-StampData 'gates'
+    $s = Read-FakeState
+    $gaId = [string] $bg.global_administrator.role_definition_id
+    $members = @($EmergencyMembers)
+    $s.groups = @(
+        [ordered]@{ id = $EmergencyGroupId; displayName = [string] $bg.group_display_name; mailNickname = [string] $bg.group_mail_nickname; securityEnabled = $true; members = $members },
+        [ordered]@{ id = $StampAdminGroupId; displayName = 'Stamp admins'; mailNickname = 'stampadmins'; securityEnabled = $true; members = @([string] $s.operator_object_id) },
+        [ordered]@{ id = $DeviceGroupId; displayName = 'Stamp devices'; mailNickname = 'stampdevices'; securityEnabled = $true; members = @() }
+    )
+    $s.users = @($members | ForEach-Object { [ordered]@{ id = $_; displayName = 'Emergency Access x'; mailNickname = "ea-$_"; userPrincipalName = "ea-$_@example.onmicrosoft.com"; methods = @('#microsoft.graph.passwordAuthenticationMethod', '#microsoft.graph.hardwareOathAuthenticationMethod') } })
+    $s.role_assignments = @($s.role_assignments) + @($members | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId; directoryScopeId = '/'; assignmentType = 'Assigned'; endDateTime = $null } })
+    $plans = @($gates.licences.required_service_plans.Keys) + @($gates.licences.any_of_service_plans.plans.Keys)
+    $s.subscribed_skus = @([ordered]@{ skuId = 'e0000000-0000-0000-0000-000000000001'; skuPartNumber = 'EXAMPLE_E5'; capabilityStatus = [string] $gates.licences.capability_status; prepaidUnits = @{ enabled = 5; suspended = 0; warning = 0 }; consumedUnits = 1; servicePlans = @($plans | ForEach-Object { @{ servicePlanName = $_; servicePlanId = [string] $(if ($gates.licences.required_service_plans.ContainsKey($_)) { $gates.licences.required_service_plans[$_].service_plan_id } else { $gates.licences.any_of_service_plans.plans[$_].service_plan_id }); provisioningStatus = [string] $gates.licences.provisioning_status; appliesTo = 'User' } }) })
+    # A break-glass sign-in test one day ago for each member (inside the data cadence), with no Conditional Access evaluated (excluded).
+    $now = (Get-FakeClockBase).AddSeconds([int] $s.clock_seconds)
+    $s.sign_ins = @($s.sign_ins) + @($members | ForEach-Object { [ordered]@{ id = [guid]::NewGuid().ToString(); createdDateTime = $now.AddDays(-1).ToString('o'); userId = $_; status = @{ errorCode = 0 }; appliedConditionalAccessPolicies = @() } })
+    Save-FakeState $s
 }

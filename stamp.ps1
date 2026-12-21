@@ -1,14 +1,14 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1k.md sections 3, 9, 15 and 16.
+  avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
   stamp.ps1 <verb> [-Values <path>] [-Create]
   verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass
   breakglass discovers the emergency-access group and its members under the OPERATOR's delegated sign-in and reports
   counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
-  rule-name prefix) is read from data/*.json. The operator's own inputs come from the values file, which is never
+  rule-name prefix, the J7 gates, the enforce evidence rules, the undo order, the verify-clean cap) is read from data/*.json. The operator's own inputs come from the values file, which is never
   committed. Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb, 69 verb not built yet.
 #>
 [CmdletBinding()]
@@ -21,9 +21,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass') {
-    . (Join-Path $PSScriptRoot 'lib' "$f.ps1")
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo') {
+    $libPath = Join-Path $PSScriptRoot 'lib'
+    foreach ($part in ($f -split '/')) { $libPath = Join-Path $libPath $part }
+    . "$libPath.ps1"
 }
+Start-StampLogCapture   # every log line also goes to the run bundle (lib/readback/Assemble.ps1)
 if ($env:STAMP_FAKE_CONSOLE -and $env:STAMP_FAKE_CLIENTS) {
     # Offline harness only (fakes active): the one-time break-glass display goes to standard output instead of the terminal device.
     $script:BreakGlassSecretWriter = [Console]::Out
@@ -45,7 +48,7 @@ $Verbs = @{
     'readback'     = 'built'
     'undo'         = 'built'
     'verify-clean' = 'built'
-    'enforce'      = 'not built yet: enforce (the evidence gate is J7)'
+    'enforce'      = 'built'
     'bootstrap'    = 'not built yet: bootstrap (J3)'
     'breakglass'   = 'built'
 }
@@ -90,6 +93,8 @@ function Invoke-StampVerb {
 
     switch ($Verb) {
         'plan' {
+            # J7 check 1: the plan-time preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
+            Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
                 $plan = $Clients.terraform.Plan($V)
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
@@ -106,6 +111,7 @@ function Invoke-StampVerb {
             } | Out-Null
         }
         'apply' {
+            Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
             $tenant = Confirm-TypedTenant -Graph $Clients.graph
             $Readback.tenant_id = $tenant.tenant_id
             Test-FreshnessRecord -RecordPath ([string] $V['freshness_record']) | Out-Null
@@ -139,39 +145,20 @@ function Invoke-StampVerb {
             } | Out-Null
         }
         'undo' {
+            Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
             $tenant = Confirm-TypedTenant -Graph $Clients.graph
             $Readback.tenant_id = $tenant.tenant_id
-            Confirm-TypedPhrase -Name 'undo' | Out-Null
-            $profileRow = Get-ProfileSettings -ProfileName $V.profile
-            if ($profileRow.ContainsKey('undo_extra_phrase') -and $profileRow.undo_extra_phrase) {
-                Confirm-TypedPhrase -Name ([string] $profileRow.undo_extra_phrase) | Out-Null
-            }
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is nothing to undo') }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                # Restore-before-destroy (J6 check 5): every held singleton is PATCHed back to its recorded value and read back
-                # BEFORE terraform destroy (destroy of msgraph_update_resource is a state-only drop). A missing record, a bad
-                # sha or a read-back that differs refuses by name, and nothing is destroyed.
-                $singletons = Get-StampData 'singletons'
-                foreach ($id in @($current.changed_singletons)) {
-                    $defs = @($singletons.singletons.Values | Where-Object { [string] $_.object_id -eq [string] $id })
-                    if ($defs.Count -ne 1) { throw (New-Refusal 'singleton-unknown' "refused: current.json names singleton '$id' but data/singletons.json has $($defs.Count) definition(s) for it") }
-                    Restore-Singleton -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $defs[0] -Readback $Readback
-                }
-                $destroyed = $Clients.terraform.Destroy()
-                $Readback.counts.resources_changed = [int] $destroyed.resources_changed
-                Remove-Item -LiteralPath (Join-Path $stateDir 'current.json') -Force
+                # J7 checks 4, 4b, 6 (lib/undo/Undo.ps1): the protection print, the phrases, CA report-only, the singleton restore,
+                # the Intune unassignment, the staged destroy, the print again.
+                Invoke-Undo -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
             } | Out-Null
         }
         'readback' {
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                # J6 check 7: per singleton, the current value and whether its prior record exists (only once something is stamped).
-                if ($current) { Invoke-SingletonReadback -Graph $Clients.graph -Storage $Clients.storage -Account $account -Readback $Readback }
-                # J4 check 12: every stamped policy report-only with the emergency group excluded; the strength equal to data.
-                $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
-                Invoke-CaReadback -Graph $Clients.graph -Readback $Readback -AllowDeviceBasedPush $allowPush
-                # J6 check 7: per Intune policy, the setting values equal data and nothing is assigned until enforce.
-                $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
-                Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides $overrides
+                # J7 check 2 (lib/readback/Assemble.ps1): singletons, Conditional Access and the strength, Intune, break-glass, AVD.
+                Invoke-FullReadback -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account
             } | Out-Null
             if (@($Readback.objects | Where-Object { $_.state -eq 'MISSING' }).Count -gt 0) {
                 throw (New-Refusal 'readback-missing' 'read-back found MISSING entries (design section 9)')
@@ -182,10 +169,24 @@ function Invoke-StampVerb {
             Invoke-BreakGlass -Operator $Clients.operator -Readback $Readback -Create:$CreateBreakGlass
         }
         'verify-clean' {
-            $left = @($Clients.graph.ListStampObjects())
-            foreach ($o in $left) { $Readback.objects += , ([ordered]@{ id = [string] $o.id; type = [string] $o.type; state = 'left' }) }
-            $Readback.counts.objects_left = $left.Count
-            if ($left.Count -gt 0) { throw (New-Refusal 'objects-left' "refused: $($left.Count) stamp object(s) still exist") }
+            # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.
+            Invoke-VerifyClean -Clients $Clients -V $V -Readback $Readback
+        }
+        'enforce' {
+            # J7 check 3 (lib/gates/Enforce.ps1): the only path that changes Conditional Access state and the only place
+            # Security Defaults goes off. Account guard, typed tenant pair and the enforce phrase first.
+            Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
+            $tenant = Confirm-TypedTenant -Graph $Clients.graph
+            $Readback.tenant_id = $tenant.tenant_id
+            Confirm-TypedPhrase -Name 'enforce' | Out-Null
+            if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record); run stamp plan and stamp apply first') }
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
+                Invoke-Enforce -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account
+                $current['enforced'] = $true
+                $current['enforced_run_id'] = $RunId
+                $current['enforced_at'] = (Get-Date).ToUniversalTime().ToString('o')
+                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $current
+            } | Out-Null
         }
     }
 }
@@ -206,17 +207,19 @@ try {
     Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
+    $bundle = Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $path
+    Write-StampLog "bundle $bundle"
 } catch {
     # A refusal thrown inside a client method arrives wrapped (MethodInvocationException): walk to the root cause.
     $ex = $_.Exception
     while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
     if ($ex -is [StampRefusal]) {
         Write-Error -Message $ex.Message -ErrorAction Continue
-        if ($readbackDir) { try { Write-Readback -Readback $readback -Dir $readbackDir -Result 'refused' -Refusal $ex.Reason | Out-Null } catch { Write-StampLog "WARNING: read-back not written: $($_.Exception.Message)" } }
+        if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'refused' -Refusal $ex.Reason; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 2
     } else {
         Write-Error -Message "error: $($_.Exception.Message)" -ErrorAction Continue
-        if ($readbackDir) { try { Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed' | Out-Null } catch { Write-StampLog "WARNING: read-back not written: $($_.Exception.Message)" } }
+        if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed'; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 1
     }
 }

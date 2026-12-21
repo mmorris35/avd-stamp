@@ -1,0 +1,129 @@
+# Read-back assembly (design v1m section 9; job J7 checks 2, 6 and 8): one read-back document from every module's read-back
+# (singletons, Conditional Access and the strength, Intune, break-glass, the AVD resources), the "what protection remains"
+# print from reads only, and the run bundle (logs plus the read-back JSON, counts only). Validated by Write-Readback.
+#
+# What this file reads, and who can edit it (rule 7):
+#   data/gates.json, data/breakglass.json, data/singletons.json   reviewed pull request only
+#   the operator's values file (resource_group_name, device_group_id)   the operator
+#   Graph and ARM listings through the stamp identity; the prior record in the state storage account
+Set-StrictMode -Version Latest
+
+function Invoke-BreakGlassReadback {
+    # Under the stamp identity (Group.Read.All): the emergency group and its member count, never a name or a secret.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback)
+    $bg = Get-StampData 'breakglass'
+    $minimum = [int] $bg.minimum_members
+    $groups = @($Graph.FindGroupByDisplayName([string] $bg.group_display_name) | Where-Object { $null -ne $_ })
+    if ($groups.Count -ne 1) {
+        Write-StampLog "read-back break-glass: group '$($bg.group_display_name)' $(if ($groups.Count -eq 0) { 'ABSENT' } else { "ambiguous ($($groups.Count))" })"
+        $Readback.counts.breakglass_members = 0
+        return 0
+    }
+    $id = [string] (Get-ReadbackField -Object $groups[0] -Name 'id')
+    $members = @($Graph.ListGroupMembers($id) | Where-Object { $null -ne $_ })
+    $Readback.counts.breakglass_members = $members.Count
+    $Readback.objects += , ([ordered]@{ id = $id; type = 'breakglass-group'; state = $(if ($members.Count -ge $minimum) { 'OK' } else { 'MISSING' }) })
+    Write-StampLog "read-back break-glass: group present, $($members.Count) member(s) (minimum $minimum)"
+    return $members.Count
+}
+
+function Invoke-AvdReadback {
+    # The stamp-tagged Azure resources in the resource group (ARM listing through the stamp identity's Contributor role).
+    param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
+    $rg = Get-RequiredValue -V $V -Key 'resource_group_name'
+    $tag = [string] (Get-GateRules).verify_clean.tag_key
+    $resources = @($Arm.ListStampResources($rg, $tag) | Where-Object { $null -ne $_ })
+    foreach ($r in $resources) {
+        $full = [string] (Get-ReadbackField -Object $r -Name 'id')
+        $Readback.objects += , ([ordered]@{ id = ($full -split '/')[-1]; type = ([string] (Get-ReadbackField -Object $r -Name 'type')); state = 'OK' })
+    }
+    $Readback.counts.azure_resources = $resources.Count
+    Write-StampLog "read-back AVD: $($resources.Count) resource(s) tagged $tag in $rg"
+    return $resources.Count
+}
+
+function Invoke-FullReadback {
+    # Check 2: every module's read-back into the one document. After enforce the policies are expected enabled and the Intune
+    # objects assigned; before it, report-only and unassigned.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account)
+    $enforced = $null -ne $Current -and $Current.ContainsKey('enforced') -and [bool] $Current.enforced
+    if ($null -ne $Current) { Invoke-SingletonReadback -Graph $Clients.graph -Storage $Clients.storage -Account $Account -Readback $Readback }
+    $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
+    $expectedState = if ($enforced) { [string] (Get-GateRules).enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
+    Invoke-CaReadback -Graph $Clients.graph -Readback $Readback -AllowDeviceBasedPush $allowPush -ExpectedState $expectedState
+    $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
+    $assigned = if ($enforced) { Get-RequiredValue -V $V -Key 'device_group_id' } else { '' }
+    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides $overrides -AssignedGroupId $assigned
+    Invoke-BreakGlassReadback -Graph $Clients.graph -Readback $Readback | Out-Null
+    if ($V.ContainsKey('resource_group_name')) { Invoke-AvdReadback -Arm $Clients.arm -V $V -Readback $Readback | Out-Null }
+}
+
+function Test-MfaGrant {
+    # A policy grants MFA when its built-in controls hold a data MFA control or it names an authentication strength.
+    param([Parameter(Mandatory)] $Policy)
+    $controls = @((Get-GateRules).undo.protection.mfa_grant_controls)
+    $grant = Get-ReadbackField -Object $Policy -Name 'grantControls'
+    if ($null -eq $grant) { return $false }
+    $builtIn = @(Get-ReadbackField -Object $grant -Name 'builtInControls' | Where-Object { $null -ne $_ })
+    if (@($builtIn | Where-Object { [string] $_ -in $controls }).Count -gt 0) { return $true }
+    return ($null -ne (Get-ReadbackField -Object $grant -Name 'authenticationStrength'))
+}
+
+function Get-ProtectionRemaining {
+    # Check 6 / W4: what protection remains, from reads, never a guess. Before undo, Security Defaults is the value the record
+    # will restore (a missing record refuses here, before anything changes); after undo it is the current value.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)] $Readback, [switch] $AfterUndo)
+    $singletons = Get-StampData 'singletons'
+    $def = $singletons.singletons.securityDefaults
+    if ($AfterUndo) {
+        $sd = Get-SingletonCurrentValue -Graph $Graph -Def $def
+        $sdSource = 'read back'
+    } else {
+        $record = Read-SingletonRecord -Storage $Storage -Account $Account -Container ([string] $singletons.record.container) -Def $def
+        if ($null -eq $record) { throw (New-Refusal 'prior-record-missing' "refused: no prior record for '$($def.object_id)' in storage account $Account container $($singletons.record.container); undo cannot restore a value it never recorded, and nothing is destroyed") }
+        $sd = $record.prior_value
+        $sdSource = 'restored from the record'
+    }
+    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
+    $enabled = [string] (Get-GateRules).enforce.ca_enabled_state
+    $outside = @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and -not ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) -and [string] (Get-ReadbackField -Object $_ -Name 'state') -eq $enabled -and (Test-MfaGrant -Policy $_) })
+    $bg = Get-StampData 'breakglass'
+    $groups = @($Graph.FindGroupByDisplayName([string] $bg.group_display_name) | Where-Object { $null -ne $_ })
+    $members = if ($groups.Count -eq 1) { @($Graph.ListGroupMembers([string] (Get-ReadbackField -Object $groups[0] -Name 'id')) | Where-Object { $null -ne $_ }).Count } else { 0 }
+    $sdOn = [bool] $sd
+    $summary = [ordered]@{ security_defaults_enabled = $sdOn; ca_mfa_outside_stamp = $outside.Count; breakglass_members = $members; mfa_remains = ($sdOn -or $outside.Count -gt 0) }
+    $Readback.protection = $summary
+    $when = if ($AfterUndo) { 'after undo' } else { 'after this undo' }
+    Write-StampLog "what protection remains $when`: Security Defaults $(if ($sdOn) { 'ON' } else { 'OFF' }) ($sdSource); Conditional Access MFA policies outside the stamp, enabled: $($outside.Count); break-glass accounts (never touched): $members; $(if ($summary.mfa_remains) { 'MFA remains' } else { 'NO MFA WOULD REMAIN' })"
+    return $summary
+}
+
+function Test-RunBundle {
+    # Check 8: every file in the bundle is scanned for the data patterns (password, bearer, JWT, PEM, client secret). Returns the hit count.
+    param([Parameter(Mandatory)][string] $Dir)
+    $patterns = @((Get-GateRules).bundle.forbidden_patterns)
+    $hits = 0
+    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Recurse -File)) {
+        $text = Get-Content -LiteralPath $f.FullName -Raw
+        if ($null -eq $text) { continue }
+        foreach ($p in $patterns) { $hits += ([regex]::Matches($text, $p)).Count }
+    }
+    return $hits
+}
+
+function Write-RunBundle {
+    # <state_dir>/<bundle dir>/<run id>/: the captured log lines and the read-back JSON. Refuses by name if a forbidden pattern is found.
+    param([Parameter(Mandatory)][string] $StateDir, [Parameter(Mandatory)][string] $RunId, [string] $ReadbackPath)
+    $rules = (Get-GateRules).bundle
+    $dir = Join-Path $StateDir ([string] $rules.dir) $RunId
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $lines = @(Get-StampLogLines)
+    [System.IO.File]::WriteAllText((Join-Path $dir ([string] $rules.log_file)), (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+    if ($ReadbackPath -and (Test-Path -LiteralPath $ReadbackPath -PathType Leaf)) { Copy-Item -LiteralPath $ReadbackPath -Destination (Join-Path $dir (Split-Path -Leaf $ReadbackPath)) -Force }
+    $hits = Test-RunBundle -Dir $dir
+    if ($hits -gt 0) {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+        throw (New-Refusal 'bundle-secret' "refused: the run bundle matched $hits forbidden pattern(s) (data/gates.json bundle.forbidden_patterns); the bundle was deleted, not written")
+    }
+    return $dir
+}

@@ -1,4 +1,9 @@
-# Root composition: state (J2), identity (J3), authstrength and ca (J4), avd (J5), intune and tenant-singletons (J6).
+# Root composition: state (J2), identity (J3), authstrength and ca (J4), avd (J5), intune and tenant-singletons (J6),
+# the enforce wiring (J7).
+
+locals {
+  gates = jsondecode(file("${path.module}/data/gates.json"))
+}
 
 module "state" {
   source = "./modules/state"
@@ -48,9 +53,13 @@ module "intune" {
 
 # The wrapper reads Security Defaults, records it in the state storage account and passes the recorded value as both
 # inputs, so apply holds the value as it is (lib/Singletons.ps1). Without the wrapper the singleton is skipped and named.
+# allow_change is set by enforce only (TF_VAR_allow_change); even then the module refuses to turn Security Defaults off
+# unless the Conditional Access MFA policy (its id from the CA module) reads back enabled (review N1).
 module "tenant_singletons" {
   source = "./modules/tenant-singletons"
 
   security_defaults_current    = var.security_defaults_current
   security_defaults_is_enabled = var.security_defaults_is_enabled
+  allow_change                 = var.allow_change
+  ca_mfa_policy_id             = module.ca.policy_ids[local.gates.enforce.ca_mfa_template]
 }

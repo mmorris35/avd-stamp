@@ -13,7 +13,7 @@ Describe 'stamp.ps1 dispatch' {
         $r.output | Should -Match 'no verb given'
     }
     It 'refuses <verb> with "not built yet: <verb>" and a non-zero exit' -ForEach @(
-        @{ verb = 'bootstrap' }, @{ verb = 'enforce' }
+        @{ verb = 'bootstrap' }
     ) {
         $r = Invoke-Stamp -Verb $verb
         $r.exit | Should -Be 69
@@ -21,7 +21,7 @@ Describe 'stamp.ps1 dispatch' {
     }
     It 'never silently succeeds for a not-built verb even with a valid values file' {
         $w = New-TestWorld
-        $r = Invoke-Stamp -Verb 'enforce' -Values $w.values
+        $r = Invoke-Stamp -Verb 'bootstrap' -Values $w.values
         $r.exit | Should -Be 69
         Get-LatestReadback $w | Should -BeNullOrEmpty
     }

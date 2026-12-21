@@ -16,6 +16,10 @@ BeforeAll {
         Edit-FakeState {
             param($s)
             $kind = @{ permanent = @('Assigned', $null); activated = @('Activated', '2026-12-21T12:00:00Z'); timebound = @('Assigned', '2027-01-01T00:00:00Z') }
+            # The seeded tenant (New-TestWorld) already gives two members permanent GA: this helper defines the whole emergency
+            # world, so every role row except the operator's is replaced.
+            $s.role_assignments = @($s.role_assignments | Where-Object { $_.principalId -eq $s.operator_object_id })
+            $s.role_eligibility = @()
             if ($kind.ContainsKey($gaMode)) { $s.role_assignments = @($s.role_assignments) + @($memberIds | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId; directoryScopeId = '/'; assignmentType = $kind[$gaMode][0]; endDateTime = $kind[$gaMode][1] } }) }
             if ($gaMode -eq 'eligible-only') { $s.role_eligibility = @($memberIds | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId } }) }
             $s.groups = @(@{ id = '12121212-1212-1212-1212-121212121212'; displayName = $name; mailNickname = 'emergencyaccess'; securityEnabled = $true; members = $memberIds })
@@ -41,6 +45,7 @@ Describe 'stamp breakglass discovers and reports (end-to-end)' {
         ($rb | ConvertTo-Json -Depth 8) | Should -Not -Match '@'
     }
     It 'with no group: refuses by name (exit 2) and creates nothing without -Create' {
+        $script:w = New-TestWorld -Bare
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 2
         $r.output | Should -Match "no group named '$($Rules.group_display_name)'"
@@ -111,6 +116,7 @@ Describe 'stamp breakglass -Create (end-to-end, the display on standard output t
         $rb.counts.breakglass_members | Should -Be 2
     }
     It 'with no group at all, -Create makes the group and two accounts' {
+        $script:w = New-TestWorld -Bare
         $rc = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
         $rc.exit | Should -Be 0
         $out = $rc.output
@@ -229,6 +235,27 @@ Describe 'break-glass accounts hold a PERMANENT Global Administrator assignment 
         $r2.exit | Should -Be 0 -Because $r2.output
         $r2.output | Should -Match 'permanent Global Administrator assigned \(repair\)'
         ([regex]::Matches($r2.output, 'Global Administrator: permanent')).Count | Should -Be 2
+    }
+    It 'NB12 twin: the role POST fails on account 1; the re-run repairs account 1 AND creates account 2 with permanent GA' {
+        $script:w = New-TestWorld -Bare
+        Edit-FakeState { param($s) $s.assign_role_throws = $true }
+        $r1 = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
+        $r1.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'ga-assign-failed'
+        $s1 = Read-FakeState
+        @($s1.groups).Count | Should -Be 1
+        @($s1.groups[0].members).Count | Should -Be 1   # account 1 exists, without the role
+        Edit-FakeState { param($s) $s.assign_role_throws = $false }
+        $r2 = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
+        $r2.exit | Should -Be 0 -Because $r2.output
+        $r2.output | Should -Match 'permanent Global Administrator assigned \(repair\)'
+        $s2 = Read-FakeState
+        @($s2.groups[0].members).Count | Should -Be 2
+        @($s2.role_assignments | Where-Object { $_.principalId -in @($s2.groups[0].members) -and $_.assignmentType -eq 'Assigned' -and $null -eq $_.endDateTime }).Count | Should -Be 2
+        $rb = Get-LatestReadback $w
+        $rb.counts.breakglass_accounts_created | Should -Be 1
+        $rb.counts.breakglass_members | Should -Be 2
+        @($rb.objects | Where-Object { $_.type -eq 'breakglass-role' -and $_.state -eq 'permanent' }).Count | Should -Be 2
     }
     It 'N2: an operator without an active GA or Privileged Role Administrator role is refused before anything is created' {
         Add-FakeEmergencyGroup -Members @($MemberA) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')

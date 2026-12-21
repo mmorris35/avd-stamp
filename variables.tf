@@ -85,6 +85,12 @@ variable "security_defaults_is_enabled" {
   default     = null
 }
 
+variable "allow_change" {
+  description = "Set by enforce only (TF_VAR_allow_change): permit security_defaults_is_enabled to differ from security_defaults_current. Off for every other verb. Even when set, modules/tenant-singletons refuses to turn Security Defaults off unless the Conditional Access MFA policy reads back enabled (review N1)."
+  type        = bool
+  default     = false
+}
+
 variable "vm_device_ids" {
   description = "Entra device id(s) of the stamped session host VM: the device-class block-all policy excludes them by filter (design section 13)."
   type        = list(string)

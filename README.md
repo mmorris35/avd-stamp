@@ -105,6 +105,17 @@ sequenceDiagram
     S-->>O: read-back, EXCEPTIONS (n), mode, profile
 ```
 
+### The gates, enforce, undo and the cycle (J7)
+
+Every rule below is data (`data/gates.json`): the window, the accepted sign-in results, the licence plans, the stages, the cap.
+
+- **Plan-time gates** (`stamp plan`, each a named refusal, `lib/gates/Gates.ps1`): the signed-in tenant id AND subscription id equal the values file; every required licence service plan is on an enabled SKU, plus Entra ID P2 or ID Governance for the break-glass role reads (NB13); the emergency group exists with the data minimum of members; the operator is in the stamp-admin group; no existing object carries a name the stamp would create. `apply`, `undo` and `enforce` run the account guard before the typed confirmation.
+- **Enforce** (`stamp enforce`, typed tenant pair plus the phrase, `lib/gates/Enforce.ps1`): the only path that changes Conditional Access state and the only place Security Defaults goes off. Every stamped policy must be report-only; the operator's sign-ins over the data window are read with `Prefer: include-unknown-enum-members` and, for every policy, must exist and hold only `reportOnlySuccess` or `reportOnlyNotApplied` (anything else, including zero sign-ins, refuses by name); each break-glass account must have a sign-in test inside the cadence. Then, in order: policies enabled and read back, Intune objects assigned to the device group and read back, Security Defaults off through the singletons module with `allow_change` (its own precondition refuses unless the MFA policy reads enabled, review N1) and read back.
+- **Undo** (`lib/undo/Undo.ps1`): the reverse. Before the confirmation it prints what protection remains (Security Defaults as the record will restore it, enabled MFA policies outside the stamp, break-glass accounts); if neither CA MFA nor Security Defaults would remain, the phrase `leave this tenant without MFA` is required. Then policies back to report-only, Security Defaults restored from its record, Intune unassigned, destroy in two stages (identity, then everything with AVD last). Break-glass is never touched. The print repeats after undo from the read-back.
+- **verify-clean**: polls the Graph and ARM listings to the data cap (eventually consistent), names the break-glass objects as kept, and never reads an error as empty.
+- **Run bundle**: every run writes `<state_dir>/bundles/<run_id>/` with the log and the read-back JSON, scanned for secret shapes.
+- **cycle.ps1 -Offline**: plan, apply, readback, undo, verify-clean, re-apply, one refused enforce, a passing enforce, readback, undo, verify-clean, against the fakes; every step's exit code is asserted.
+
 ## Undo
 
 ```mermaid

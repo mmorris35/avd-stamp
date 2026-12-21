@@ -1,0 +1,87 @@
+{
+  "comment": "Rules for the plan-time gates, the enforce gate, undo, verify-clean and the run bundle (design v1m sections 3.2(c), 3.3, 9, 18.1, 18.4 NB1; job J7). Every threshold, window, accepted value, header and stage here is data: the wrapper (lib/gates, lib/undo, lib/readback) and the root module read this file and hold no literal of their own. Read on 2026-12-21.",
+  "schema_version": 1,
+  "values_keys": {
+    "comment": "Keys the gates read from the operator's values file, by gate. A missing key is a named refusal (values-missing-key).",
+    "account_guard": ["tenant_id", "subscription_id"],
+    "operator": ["stamp_admin_group_id", "operator_user_object_id"],
+    "enforce": ["device_group_id"],
+    "verify_clean": ["resource_group_name"]
+  },
+  "account_guard": {
+    "comment": "Design 18.1 D1 (the J-carry): before the typed confirmation, the signed-in account (az account show: tenantId and id) must equal the values file's tenant_id AND subscription_id, or the run refuses naming both.",
+    "learn": "https://learn.microsoft.com/en-us/cli/azure/account?view=azure-cli-latest#az-account-show"
+  },
+  "licences": {
+    "comment": "Design 9: a missing licence plan is a named refusal. Read from GET /subscribedSkus (application permission Organization.Read.All, already in data/identity-permissions.json). A plan counts only when a SKU with capabilityStatus 'Enabled' and prepaidUnits.enabled > 0 carries it with provisioningStatus 'Success'. Service plan names (String IDs) from the licensing CSV linked from the Learn page, read 2026-12-21.",
+    "learn": "https://learn.microsoft.com/en-us/graph/api/subscribedsku-list?view=graph-rest-1.0",
+    "plan_names_learn": "https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference",
+    "capability_status": "Enabled",
+    "provisioning_status": "Success",
+    "required_service_plans": {
+      "AAD_PREMIUM": { "name": "Microsoft Entra ID P1", "service_plan_id": "41781fb2-bc02-4b7c-bd55-b576c07bb09d", "why": "Conditional Access (security-defaults Learn table: 'Required licenses: At least Microsoft Entra ID P1')" },
+      "INTUNE_A": { "name": "Microsoft Intune Plan 1", "service_plan_id": "c1ec4a95-1f05-45b3-a911-aa3fa01094f5", "why": "Intune compliance and settings-catalog policies (modules/intune)" },
+      "WIN10_PRO_ENT_SUB": { "name": "Windows 10/11 Enterprise", "service_plan_id": "21b439ba-a0ca-424f-a6cc-52f954a5b111", "why": "the AVD session host image is Windows 11 Enterprise (data/avd.json images)" }
+    },
+    "any_of_service_plans": {
+      "comment": "NB13 (design 18 precondition, J7 brief review N1): the break-glass permanent-GA read uses the PIM APIs roleAssignmentScheduleInstances and roleEligibilitySchedules. Learn id-governance/licensing-fundamentals: 'You need either Microsoft Entra ID Governance licenses or Microsoft Entra ID P2 licenses to use PIM and all of its settings.' One of these plans must be present, or the plan refuses by name.",
+      "learn": "https://learn.microsoft.com/en-us/entra/id-governance/licensing-fundamentals#valid-licenses-for-pim",
+      "plans": {
+        "AAD_PREMIUM_P2": { "name": "Microsoft Entra ID P2", "service_plan_id": "eec0eb4f-6444-4f95-aba0-50c24d67f998" },
+        "Entra_Identity_Governance": { "name": "Microsoft Entra ID Governance", "service_plan_id": "e866a266-3cff-43a3-acca-0c90a7e00c8b" }
+      }
+    }
+  },
+  "name_conflicts": {
+    "comment": "Design 3.5: before the first apply, an existing object carrying a name the stamp would create is a named refusal (never imported). Once something is stamped (current record present) the stamp's own objects are expected and the check is skipped, logged.",
+    "policy_prefix": "stamp"
+  },
+  "enforce": {
+    "comment": "Design 3.2(c), 18.4 NB1 (deny by default, review B2), review B1 (order). The operator's sign-ins over the window are read from GET /auditLogs/signIns with the Prefer header (without it the report-only results collapse to unknownFutureValue); for EVERY stamped policy, every appliedConditionalAccessPolicies result must be on the accepted list and there must be at least one row (zero rows is no evidence, not a pass).",
+    "signins_learn": "https://learn.microsoft.com/en-us/graph/api/signin-list?view=graph-rest-1.0 (GET /auditLogs/signIns; $filter on createdDateTime; application permission AuditLog.Read.All; appliedConditionalAccessPolicies needs Policy.Read.All or Policy.Read.ConditionalAccess)",
+    "result_values_learn": "https://learn.microsoft.com/en-us/graph/api/resources/appliedconditionalaccesspolicy?view=graph-rest-1.0 (result: success, failure, notApplied, notEnabled, unknown, unknownFutureValue, reportOnlySuccess, reportOnlyFailure, reportOnlyNotApplied, reportOnlyInterrupted; 'Use the Prefer: include-unknown-enum-members request header to get' the reportOnly values)",
+    "prefer_header": { "Prefer": "include-unknown-enum-members" },
+    "signin_window_hours": 72,
+    "accepted_results": ["reportOnlySuccess", "reportOnlyNotApplied"],
+    "refused_results_named_in_design": ["reportOnlyFailure", "reportOnlyInterrupted", "notEnabled", "unknownFutureValue"],
+    "breakglass_signin_test_cadence_days": 90,
+    "breakglass_signin_test_why": "Design 3.2 and README: a break-glass sign-in test must exist inside the cadence (Learn security-emergency-access: validate the accounts regularly), or enforce refuses.",
+    "ca_mfa_template": "mfa-all-users",
+    "ca_enabled_state": "enabled",
+    "ca_update_learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-update?view=graph-rest-1.0 (PATCH /identity/conditionalAccess/policies/{id}, 204; application Policy.Read.All and Policy.ReadWrite.ConditionalAccess)",
+    "intune_assign_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicy-assign?view=graph-rest-beta (POST /deviceManagement/deviceCompliancePolicies/{id}/assign {assignments:[{target}]}, 200; application DeviceManagementConfiguration.ReadWrite.All); settings catalog: POST /deviceManagement/configurationPolicies/{id}/assign (same body and permission)",
+    "security_defaults_stage": {
+      "comment": "The ONE place Security Defaults goes off: a terraform apply targeted at the singletons module with allow_change, after the CA MFA policy read back enabled. The module's own precondition (N1) refuses the switch unless the policy reads enabled through Graph.",
+      "name": "singletons",
+      "targets": ["module.tenant_singletons"],
+      "allow_change_variable": "allow_change",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-update?view=graph-rest-1.0"
+    }
+  },
+  "undo": {
+    "comment": "Design 3.3 and review B1: the reverse of enforce. Learn security-defaults: 'Organizations that choose to implement Conditional Access policies that replace security defaults must disable security defaults', so the two are exclusive: CA policies return to report-only FIRST, then Security Defaults is restored to its record (no window where both are off longer than the two calls), then the Intune assignments are removed, then terraform destroy runs in stages with AVD last. Break-glass is never touched. Whether Graph refuses isEnabled=true while a CA policy is enabled is not stated on Learn (unverified); this order is safe either way.",
+    "learn": "https://learn.microsoft.com/en-us/entra/fundamentals/security-defaults#disabling-security-defaults",
+    "destroy_stages": [
+      { "name": "identity", "targets": ["module.tenant_singletons", "module.intune", "module.ca", "module.authstrength"], "reason": "identity policies and the held singleton leave state first" },
+      { "name": "all", "targets": [], "reason": "everything else, the AVD resources last" }
+    ],
+    "protection": {
+      "comment": "W4 (review B3): what protection remains after undo is printed BEFORE the destroy confirmation from reads, never a guess: the Security Defaults value the record will restore, enabled MFA-granting Conditional Access policies outside the stamp, and the break-glass members. If neither CA MFA outside the stamp nor Security Defaults would remain, the extra phrase (data/confirmations.json undo_leaves_no_mfa) is required or nothing is destroyed. The print repeats after undo from the read-back.",
+      "no_mfa_phrase": "undo_leaves_no_mfa",
+      "mfa_grant_controls": ["mfa"],
+      "mfa_grant_learn": "https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessgrantcontrols?view=graph-rest-1.0 (builtInControls mfa; authenticationStrength)"
+    }
+  },
+  "verify_clean": {
+    "comment": "Design 9 and the L0 lesson (PR #12): Graph and ARM listings are eventually consistent, so the listing is polled until it is empty or the cap, then refused by name with the count. A listing error is an error (exit 1), never read as empty. The break-glass group and its accounts are excluded and named as kept.",
+    "wait_minutes": 5,
+    "poll_seconds": 15,
+    "tag_key": "stamp"
+  },
+  "bundle": {
+    "comment": "Check 8: every run writes <state_dir>/bundles/<run_id>/ with the log lines and the read-back JSON (counts, ids, states only; never a password, token or certificate). cycle.ps1 collects every step there.",
+    "dir": "bundles",
+    "log_file": "log.txt",
+    "forbidden_patterns": ["(?i)password", "(?i)\\bbearer\\b", "eyJ[A-Za-z0-9_-]{8,}\\.", "BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)", "(?i)client_secret"]
+  }
+}

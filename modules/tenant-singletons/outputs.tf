@@ -12,3 +12,8 @@ output "skipped_singletons" {
   description = "Singletons not held because the wrapper did not supply their current value (named, never silent)."
   value       = local.skipped
 }
+
+output "ca_mfa_policy_state" {
+  description = "The live state of the Conditional Access MFA policy as read for the N1 precondition ('unread' when the data source gave none)."
+  value       = local.ca_mfa_state
+}

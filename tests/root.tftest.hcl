@@ -14,6 +14,14 @@ override_data {
   }
 }
 
+# J7: the singletons module reads the MFA policy's live state for the N1 precondition; the mock returns report-only.
+override_data {
+  target = module.tenant_singletons.data.msgraph_resource.ca_mfa_policy
+  values = {
+    output = { state = "enabledForReportingButNotEnforced" }
+  }
+}
+
 variables {
   tenant_id            = "00000000-0000-0000-0000-000000000000"
   client_id            = "00000000-0000-0000-0000-000000000000"

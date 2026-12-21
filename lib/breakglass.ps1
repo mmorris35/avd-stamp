@@ -107,17 +107,18 @@ function Invoke-BreakGlass {
         # checked before any of it.
         $missing = @(Get-MissingDelegatedScopes -Operator $Operator -Required @(@($rules.delegated_scopes.create) + @($rules.delegated_scopes.role_read) | ForEach-Object { $_.scope }))
         if ($missing.Count -gt 0) { throw (New-Refusal 'scope-missing' "refused: -Create needs delegated scope(s) $($missing -join ', ') (data/breakglass.json delegated_scopes.create and role_read)") }
+        # Review N1 and NB12: repair an existing member that lacks a PERMANENT Global Administrator assignment (a half-done
+        # earlier -Create whose role POST failed) in BOTH branches, BEFORE anything is created, so a re-run that still has
+        # accounts to add repairs account 1 and then creates account 2.
+        foreach ($m in $members) {
+            if ((Get-BreakGlassGaState -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)) -ne 'permanent') {
+                Set-BreakGlassPermanentGa -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)
+                Write-StampLog "break-glass account $($m.id): permanent Global Administrator assigned (repair)"
+            }
+        }
         $need = $minimum - $members.Count
         if ($group -and $need -le 0) {
             Write-StampLog 'break-glass: nothing to create (the group exists with enough members)'
-            # Review N1: repair an existing member that lacks a PERMANENT Global Administrator assignment (for example a
-            # half-done earlier -Create whose role POST failed), so a re-run can fix it without the portal.
-            foreach ($m in $members) {
-                if ((Get-BreakGlassGaState -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)) -ne 'permanent') {
-                    Set-BreakGlassPermanentGa -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)
-                    Write-StampLog "break-glass account $($m.id): permanent Global Administrator assigned (repair)"
-                }
-            }
         } else {
             # Review N2: the operator must ACTIVELY hold a role that may assign Global Administrator, or the role POST would
             # fail after the account and its password already exist. Checked before anything is written.
