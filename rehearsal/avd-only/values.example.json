@@ -1,0 +1,7 @@
+{
+  "subscription_id": "00000000-0000-0000-0000-000000000000",
+  "resource_group_name": "stamp-rehearsal-01",
+  "location": "eastus",
+  "vm_size": "Standard_D4as_v5",
+  "state_dir": "/home/example/stamp-rehearsal-state"
+}

@@ -84,9 +84,8 @@ run "avd_plans" {
   }
 
   variables {
-    resource_group_name  = "rg-stamp-test"
-    location             = "eastus"
-    stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
+    resource_group_name = "rg-stamp-test"
+    location            = "eastus"
   }
 
   assert {

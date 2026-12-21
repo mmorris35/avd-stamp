@@ -54,6 +54,7 @@ Describe 'provider environment (end-to-end)' {
         Copy-Item (Join-Path $script:Root '*.tf') $work
         Copy-Item (Join-Path $script:Root '.terraform.lock.hcl') $work
         Copy-Item (Join-Path $script:Root 'modules') $work -Recurse
+        Copy-Item (Join-Path $script:Root 'data') $work -Recurse   # J5: modules/avd reads its lists from data/avd.json
         New-Item -ItemType Directory -Path (Join-Path $work 'tests') | Out-Null
         # The copied root test loses its own oidc_request_* values, so the environment is their only source.
         $rootTest = Get-Content -LiteralPath (Join-Path $script:Root 'tests' 'root.tftest.hcl') | Where-Object { $_ -notmatch '^\s*oidc_request_(url|token)\s*=' }

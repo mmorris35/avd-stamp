@@ -62,6 +62,11 @@ jobs:
           done
       - name: Offline tests (mock providers)
         run: terraform test
+      - name: Rehearsal root (J5) offline tests (mock providers, no CLI sign-in)
+        run: |
+          terraform -chdir=rehearsal/avd-only init -backend=false -lockfile=readonly >/dev/null
+          terraform -chdir=rehearsal/avd-only validate
+          terraform -chdir=rehearsal/avd-only test
       - name: Twin must fail (a plan with an empty emergency group)
         run: |
           set +e
