@@ -334,7 +334,19 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
         $Code | Should -Contain '    terraform) tool="$TF_BIN" ;;'
         $Code | Should -Contain "readonly PWSH_BIN='/usr/bin/pwsh'"
         $Code | Should -Contain '    pwsh) tool="$PWSH_BIN" ;;'
-        @($Code | Where-Object { $_ -match '^\s+[a-z-]+\) (tool|mode)=' }).Count | Should -Be 4   # az, terraform, pwsh, --whoami: nothing else
+        # NB8: pin the WHOLE case block (between 'case "$requested" in' and 'esac') to its exact 5 lines, so no extra arm
+        # of any shape (e.g. 'bash|sh) tool=/bin/bash ;;') can be added without failing here.
+        $start = [array]::IndexOf($Code, 'case "$requested" in')
+        $end = [array]::IndexOf($Code, 'esac')
+        $start | Should -BeGreaterThan 0
+        $block = @($Code[($start + 1)..($end - 1)])
+        $block | Should -Be @(
+            '    az) tool="$AZ_BIN" ;;'
+            '    terraform) tool="$TF_BIN" ;;'
+            '    pwsh) tool="$PWSH_BIN" ;;'
+            '    --whoami) mode=''whoami''; tool="$ID_BIN" ;;'
+            '    *) refuse "tool-not-allowed: $(printf ''%q'' "$requested") (only az, terraform, pwsh or --whoami)" ;;'
+        )
         ($Code -match '^\s*\*\) refuse "tool-not-allowed').Count | Should -Be 1
     }
     It 'every line that passes "$@" is the one runuser drop line, the call into it, or the agent-side readonly script: root never runs the arguments' {
@@ -368,8 +380,9 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
         @($pem | Where-Object { $_ -match '^\s*key_lines="\$\("\$AWK_BIN" ' }).Count | Should -Be 1
         ($Code -match '--certificate').Count | Should -Be 0
         # az only ever runs agent-side, as "$FLEET_AZ": "$AZ_BIN" appears only in the tool map and as FLEET_AZ on the drop line
-        @($Code | Where-Object { $_ -match '"\$AZ_BIN"' -and $_ -notmatch '^\s+az\) tool="\$AZ_BIN" ;;$' -and $_ -notmatch 'FLEET_AZ="\$AZ_BIN"' }).Count | Should -Be 0
-        @($Code | Where-Object { $_ -match '"\$pem"' }).Count | Should -Be 2       # build_assertion: x509 -outform der, dgst -sign
+        $drop = '    "$RUNUSER_BIN" -u "$AGENT_USER" -- "$ENV_BIN" -i HOME="$AGENT_HOME" PATH="$AGENT_PATH" AZURE_CONFIG_DIR="$dir" CHECKPOINT_DISABLE=1 AZURE_CORE_COLLECT_TELEMETRY=0 POWERSHELL_TELEMETRY_OPTOUT=1 FLEET_AZ="$AZ_BIN" FLEET_APP_ID="$APP_ID" FLEET_TENANT_ID="$TENANT_ID" "$BASH_BIN" -c "$script" fleet-az "$@"'
+        @($Code | Where-Object { $_ -match '"\$AZ_BIN"' -and $_ -ne '    az) tool="$AZ_BIN" ;;' -and $_ -ne $drop }).Count | Should -Be 0   # exact lines only (review note on 805e4ef)
+        @($Code | Where-Object { $_ -match '"\$pem"' }).Count | Should -Be 3       # build_assertion: x509 -noout (NB11 parse check), x509 -outform der, dgst -sign
     }
     It 'C1: after the assertion is written and before the chown, scans for PRIVATE KEY and the PEM key lines; a hit or scan error deletes the dir and refuses' {
         $iWrite = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match '^\s*printf ''%s'' "\$assertion" > "\$work_dir/assertion"' })[0])
@@ -413,6 +426,20 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
             $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeTrue
             # twin: one changed claim byte no longer verifies
             $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])x"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeFalse
+        } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'NB11: a PEM with no certificate block is refused by name before signing (x5t not 43 characters)' -Skip:$IsWindows {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("fa-" + [guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        try {
+            $k = Join-Path $tmp 'k.pem'
+            & openssl genrsa -out $k 2048 2>$null
+            $LASTEXITCODE | Should -Be 0
+            $env:FLEET_AZ_LIB = '1'
+            $out = (& bash -c 'source "$1"; build_assertion "$2" t a 600 1700000000 j || echo "rc=$?"' _ $WrapperPath $k 2>&1) -join "`n"
+            Remove-Item Env:FLEET_AZ_LIB
+            $out | Should -Match 'x5t-unreadable: no certificate could be read'   # the length check alone would pass: sha256 of empty input is also 43 chars
+            $out | Should -Match 'rc=1'
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'the assertion reaches az only as @<file>, never as a value on a command line (B1: /proc shows argv)' {
