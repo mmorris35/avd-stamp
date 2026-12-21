@@ -20,6 +20,8 @@
         "value": "security_defaults_is_enabled",
         "current": "security_defaults_current"
       },
+      "enforced_value": false,
+      "enforced_value_why": "Review B1 (fix round): enforce turns Security Defaults to this value once the CA MFA policy reads enabled, and while the stamp's current record says enforced EVERY stamp apply holds this value, not the recorded prior (which undo restores). Otherwise a plain apply after enforce would ask the module to turn Security Defaults back on and be refused (requested differs from current without allow_change), so no re-apply would be possible after enforce.",
       "change_owner": "enforce (J7): stamp apply never changes isEnabled; every Conditional Access policy is report-only until enforce, so turning Security Defaults off at apply would leave the tenant with no MFA (review B1)"
     }
   }

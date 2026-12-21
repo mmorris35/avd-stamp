@@ -227,6 +227,10 @@ Describe 'review B1: a plain apply after enforce keeps Conditional Access enable
         $calls = @($s.calls | Select-Object -Skip $n)
         @($calls | Where-Object { $_ -like 'plan tfvar TF_VAR_ca_enforced=true' }).Count | Should -Be 1
         @($calls | Where-Object { $_ -like 'tfvar TF_VAR_ca_enforced=true' }).Count | Should -Be 1
+        # and the singleton is held at the enforced value (off), equal to current: no change, no allow_change (data enforced_value)
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_security_defaults_is_enabled=false' }).Count | Should -Be 1
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_security_defaults_current=false' }).Count | Should -Be 1
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_allow_change=*' }).Count | Should -Be 0
         @($calls | Where-Object { $_ -like 'terraform ca-policy *' }).Count | Should -Be 0
         @($calls | Where-Object { $_ -like 'PATCH /policies/identitySecurityDefaultsEnforcementPolicy*' }).Count | Should -Be 0
         $current = Get-Content (Join-Path $w.state 'current.json') -Raw | ConvertFrom-Json -AsHashtable

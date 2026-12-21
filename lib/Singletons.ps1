@@ -116,10 +116,13 @@ function Assert-SingletonRecorded {
 }
 
 function Get-SingletonTerraformVariables {
-    # apply passes the recorded value as the held value AND the current value, so modules/tenant-singletons holds what is there.
-    param([Parameter(Mandatory)] $Def, [Parameter(Mandatory)] $Held)
+    # apply passes the held value AND the current value, so modules/tenant-singletons holds what is there: the recorded prior
+    # value, or (review B1) the data enforced_value while the stamp's current record says enforced, because enforce set it
+    # and undo (not apply) restores the prior. A held value that differs from the current one is refused by the module.
+    param([Parameter(Mandatory)] $Def, [Parameter(Mandatory)] $Held, [bool] $Enforced = $false)
     $vars = [ordered]@{}
-    $vars["TF_VAR_$($Def.terraform_variables.value)"] = ([string] $Held.prior).ToLowerInvariant()
+    $heldValue = if ($Enforced) { $Def.enforced_value } else { $Held.prior }
+    $vars["TF_VAR_$($Def.terraform_variables.value)"] = ([string] $heldValue).ToLowerInvariant()
     $vars["TF_VAR_$($Def.terraform_variables.current)"] = ([string] $Held.current).ToLowerInvariant()
     return $vars
 }

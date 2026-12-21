@@ -141,7 +141,7 @@ function Invoke-StampVerb {
                 foreach ($key in @($singletons.singletons.Keys)) {
                     $def = $singletons.singletons[$key]
                     $held = Assert-SingletonRecorded -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $def -Readback $Readback
-                    foreach ($kv in (Get-SingletonTerraformVariables -Def $def -Held $held).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
+                    foreach ($kv in (Get-SingletonTerraformVariables -Def $def -Held $held -Enforced $enforced).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
                     $singletonIds += [string] $def.object_id
                 }
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.

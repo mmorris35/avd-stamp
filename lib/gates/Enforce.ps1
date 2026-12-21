@@ -170,7 +170,8 @@ function Invoke-Enforce {
     $Readback.counts.prior_records_verified++
     $stage = $rules.security_defaults_stage
     $tfVars = [ordered]@{}
-    $tfVars["TF_VAR_$($def.terraform_variables.value)"] = 'false'
+    $enforcedValue = [bool] $def.enforced_value   # data/singletons.json: the value enforce holds, and every later apply holds
+    $tfVars["TF_VAR_$($def.terraform_variables.value)"] = ([string] $enforcedValue).ToLowerInvariant()
     $tfVars["TF_VAR_$($def.terraform_variables.current)"] = ([string] $currentSd).ToLowerInvariant()
     $tfVars["TF_VAR_$($stage.allow_change_variable)"] = 'true'
     foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $true).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }   # the target pulls module.ca in: the flag rides along
@@ -178,7 +179,7 @@ function Invoke-Enforce {
     $applied = $Clients.terraform.Apply([string] $Current.applied_run_id, $stages, $tfVars)
     $Readback.counts.resources_changed += [int] $applied.resources_changed
     $back = Get-SingletonCurrentValue -Graph $graph -Def $def
-    if ($back -ne $false) { throw (New-Refusal 'sd-off-readback' "refused: Security Defaults reads back isEnabled=$back after the switch; the Conditional Access policies ARE enabled, so MFA is enforced; investigate before running enforce again") }
+    if ($back -ne $enforcedValue) { throw (New-Refusal 'sd-off-readback' "refused: Security Defaults reads back isEnabled=$back after the switch to $enforcedValue; the Conditional Access policies ARE enabled, so MFA is enforced; investigate before running enforce again") }
     $Readback.objects += , ([ordered]@{ id = [string] $def.object_id; type = 'singleton'; state = 'changed' })
-    Write-StampLog "enforce: Security Defaults isEnabled $currentSd -> False, read back (record of the prior value verified; undo restores it)"
+    Write-StampLog "enforce: Security Defaults isEnabled $currentSd -> $enforcedValue, read back (record of the prior value verified; undo restores it; every apply holds $enforcedValue while the record says enforced)"
 }
