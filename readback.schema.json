@@ -252,7 +252,10 @@
               "created",
               "mfa-registered",
               "mfa-none",
-              "not-read"
+              "not-read",
+              "active",
+              "eligible-only",
+              "none"
             ]
           },
           "method": {

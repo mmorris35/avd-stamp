@@ -54,6 +54,7 @@ function New-FakeState {
         # role_eligibility: /roleManagement/directory/roleEligibilitySchedules rows (principalId, roleDefinitionId).
         role_assignments    = @()
         role_eligibility    = @()
+        assign_role_throws  = $false
     }
     $env:STAMP_FAKE_STATE_DIR = $Dir
     [System.IO.File]::WriteAllText((Join-Path $Dir 'fake-state.json'), ($state | ConvertTo-Json -Depth 16))

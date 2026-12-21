@@ -192,7 +192,7 @@ Describe 'break-glass accounts hold an ACTIVE Global Administrator assignment (r
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 2
         ([regex]::Matches($r.output, 'Global Administrator: eligible-only')).Count | Should -Be 2
-        $r.output | Should -Match 'breakglass-no-active-ga'
+        $r.output | Should -Match 'hold no ACTIVE Global Administrator assignment'
     }
     It 'twin: members with no role at all fail the read-back' {
         Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'none'
