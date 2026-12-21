@@ -29,6 +29,7 @@ function New-RehearsalFakeScenario {
         session_host_statuses = @('Unavailable')                                                                                                                                    # ARM sessionHosts value[].properties.status per poll (last repeats)
         session_host_checks  = @(@{ healthCheckName = 'DomainJoinedCheck'; healthCheckResult = 'HealthCheckFailed' }, @{ healthCheckName = 'DomainTrustCheck'; healthCheckResult = 'HealthCheckFailed' }, @{ healthCheckName = 'SxSStackListenerCheck'; healthCheckResult = 'HealthCheckSucceeded' }, @{ healthCheckName = 'MonitoringAgentCheck'; healthCheckResult = 'HealthCheckSucceeded' }, @{ healthCheckName = 'MetaDataServiceCheck'; healthCheckResult = 'HealthCheckSucceeded' })   # ARM properties.sessionHostHealthCheckResults[] (healthCheckName, healthCheckResult)
         checks_from_poll     = 1                                                                                                                                                    # polls before this index report no checks yet (agent just registered)
+        heartbeat_at_seconds = $null                                                                                                                                                # ARM properties.lastHeartBeat FIXED at this fake-clock second (an unjoined host's registration heartbeat never advances); $null = advancing, see the offset
         heartbeat_offset_seconds = 0                                                                                                                                                # ARM properties.lastHeartBeat = the fake clock plus this (negative = stale)
         session_host_count   = 1                                                                                                                                                    # ARM sessionHosts value[] length
         leftovers            = @()                                                                                                                                                  # az resource list --tag: id, name, type, resourceGroup
@@ -41,6 +42,9 @@ function New-RehearsalFakeScenario {
         destroy_leaves_group = $false
         state_path           = ''
         clock_seconds        = 0
+        apply_clock_seconds  = 0                                                                                                                                                    # seconds the fake clock advances during apply (a real apply takes minutes; the registration heartbeat falls inside it)
+        leftovers_clear_after_polls = 0                                                                                                                                             # az resource list --tag returns `leftovers` for this many polls, then nothing (the eventually consistent listing); 0 = always
+        leftover_polls       = 0                                                                                                                                                    # counter: resource list --tag calls so far
     }
     Save-RehearsalFakeScenario $s
     $calls = Join-Path $Dir 'calls.jsonl'
@@ -73,12 +77,21 @@ function New-RehearsalClients {
         $statuses = @($s.session_host_statuses)
         $i = [int] [math]::Floor(([int] $s.clock_seconds) / 30)   # one status per 30-second poll; the last one repeats
         $status = if ($statuses.Count -eq 0) { 'Unavailable' } elseif ($i -lt $statuses.Count) { $statuses[$i] } else { $statuses[-1] }
-        $now = [datetime]::new(2026, 12, 20, 12, 0, 0, [System.DateTimeKind]::Utc).AddSeconds([int] $s.clock_seconds + [int] $s.heartbeat_offset_seconds)
+        $beatSeconds = if ($s.ContainsKey('heartbeat_at_seconds') -and $null -ne $s.heartbeat_at_seconds) { [int] $s.heartbeat_at_seconds } else { [int] $s.clock_seconds + [int] $s.heartbeat_offset_seconds }
+        $now = [datetime]::new(2026, 12, 20, 12, 0, 0, [System.DateTimeKind]::Utc).AddSeconds($beatSeconds)
         $checks = if ($i -ge [int] $s.checks_from_poll) { @($s.session_host_checks) } else { @() }
         $hosts = @(for ($n = 0; $n -lt [int] $s.session_host_count; $n++) { @{ name = "stamp-sh-$n"; properties = @{ status = $status; lastHeartBeat = $now.ToString('o'); sessionHostHealthCheckResults = $checks } } })
         return @{ value = $hosts }
     }
-    $az | Add-Member -MemberType ScriptMethod -Name ResourceListByTag -Value { param($Key, $Value) Add-RehearsalFakeCall 'az' @('resource', 'list', '--tag', "$Key=$Value"); return @((Read-RehearsalFakeScenario).leftovers) }
+    $az | Add-Member -MemberType ScriptMethod -Name ResourceListByTag -Value {
+        param($Key, $Value)
+        Add-RehearsalFakeCall 'az' @('resource', 'list', '--tag', "$Key=$Value")
+        $s = Read-RehearsalFakeScenario
+        $s.leftover_polls = [int] $s.leftover_polls + 1; Save-RehearsalFakeScenario $s
+        $clearAfter = [int] $s.leftovers_clear_after_polls
+        if ($clearAfter -gt 0 -and [int] $s.leftover_polls -gt $clearAfter) { return @() }   # the listing caught up
+        return @($s.leftovers)
+    }
     $az | Add-Member -MemberType ScriptMethod -Name NetworkWatcherList -Value { Add-RehearsalFakeCall 'az' @('network', 'watcher', 'list'); return @((Read-RehearsalFakeScenario).network_watchers) }
 
     $tf = [pscustomobject]@{ WorkingDirectory = $WorkingDirectory }
@@ -98,7 +111,9 @@ function New-RehearsalClients {
                 # Real state holds the sensitive values in clear: model that, so the log twin has something to catch.
                 $state = @{ version = 4; outputs = @{ admin_password = @{ value = $s.outputs.admin_password; sensitive = $true } }; resources = @(@{ type = 'azurerm_virtual_desktop_host_pool_registration_info'; instances = @(@{ attributes = @{ token = $s.registration_token } }) }) }
                 $state | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $s.state_path -Encoding utf8
-                $s.group_exists = $true; Save-RehearsalFakeScenario $s
+                $s.group_exists = $true
+                $s.clock_seconds = [int] $s.clock_seconds + [int] $s.apply_clock_seconds   # the apply takes time; the clock moves
+                Save-RehearsalFakeScenario $s
                 return [ordered]@{ exit = 0; lines = @('Apply complete! Resources: 17 added, 0 changed, 0 destroyed.', '', 'Outputs:', '', "host_pool_name = `"$($s.outputs.host_pool_name)`"", 'admin_password = (sensitive value)') }
             }
             'destroy' {
