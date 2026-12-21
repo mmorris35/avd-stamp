@@ -300,7 +300,7 @@ Describe 'the scripts and lib never sign in or touch a token' {
     }
 }
 
-Describe 'the sudo wrapper fleet-az (static: design v2 section 3, C1)' {
+Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 delta, C1)' {
     BeforeAll {
         $script:WrapperPath = Join-Path $Ops 'fleet-az'
         $script:Wrapper = @(Get-Content -LiteralPath $WrapperPath | ForEach-Object { $_.TrimEnd("`r") })
@@ -337,41 +337,80 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3, C1)' {
         @($Code | Where-Object { $_ -match '^\s+[a-z-]+\) (tool|mode)=' }).Count | Should -Be 4   # az, terraform, pwsh, --whoami: nothing else
         ($Code -match '^\s*\*\) refuse "tool-not-allowed').Count | Should -Be 1
     }
-    It 'every line that passes "$@" is the one runuser drop line or the call into it: root never runs the arguments' {
+    It 'every line that passes "$@" is the one runuser drop line, the call into it, or the agent-side readonly script: root never runs the arguments' {
         $withArgs = @($Code | Where-Object { $_.Contains('"$@"') })
-        $withArgs.Count | Should -Be 2
-        @($withArgs | Where-Object { $_ -match '^\s*"\$RUNUSER_BIN" -u "\$AGENT_USER" -- "\$ENV_BIN" -i HOME="\$AGENT_HOME" PATH="\$AGENT_PATH" AZURE_CONFIG_DIR="\$dir" CHECKPOINT_DISABLE=1 "\$@"$' }).Count | Should -Be 1
-        @($withArgs | Where-Object { $_ -match '^drop_to_agent "\$work_dir" "\$tool" "\$@"' }).Count | Should -Be 1
+        $withArgs.Count | Should -Be 4
+        @($withArgs | Where-Object { $_ -match '^\s*"\$RUNUSER_BIN" -u "\$AGENT_USER" -- "\$ENV_BIN" -i HOME="\$AGENT_HOME" PATH="\$AGENT_PATH" AZURE_CONFIG_DIR="\$dir" CHECKPOINT_DISABLE=1 AZURE_CORE_COLLECT_TELEMETRY=0 POWERSHELL_TELEMETRY_OPTOUT=1 FLEET_AZ="\$AZ_BIN" FLEET_APP_ID="\$APP_ID" FLEET_TENANT_ID="\$TENANT_ID" "\$BASH_BIN" -c "\$script" fleet-az "\$@"$' }).Count | Should -Be 1
+        @($withArgs | Where-Object { $_ -match '^\s*drop_to_agent "\$work_dir" "\$AGENT_LOGIN_SCRIPT" "\$tool" "\$@"' }).Count | Should -Be 1
+        # the two agent-side scripts are readonly single-quoted strings that end in exec "$@" (argv only, as the agent)
+        @($withArgs | Where-Object { $_ -match "^readonly AGENT_(LOGIN|PLAIN)_SCRIPT='set -euo pipefail; .*exec ""\`$@""'$" }).Count | Should -Be 2
         ($Code -match '^\s*(eval|exec|source|\.)\s').Count | Should -Be 0
         ($Code -match '\$\*').Count | Should -Be 0
     }
     It '--whoami runs id -u through the same drop function' {
         $Code | Should -Contain '    --whoami) mode=''whoami''; tool="$ID_BIN" ;;'
-        ($Code -match 'drop_to_agent ').Count | Should -Be 1
+        ($Code -match '^\s*drop_to_agent "\$work_dir" ').Count | Should -Be 2   # whoami (plain script) and tool (login script), one function
     }
-    It 'the private dir is mktemp -d, 0700, removed by a trap on EXIT, INT and TERM' {
+    It 'the private dir is mktemp -d, 0700, removed by a trap on EXIT, INT, TERM, HUP, QUIT and PIPE (v3 change 2)' {
         ($Code -match '^work_dir="\$\("\$MKTEMP_BIN" -d ').Count | Should -Be 1
         $Code | Should -Contain 'chmod 0700 "$work_dir"'
         $Code | Should -Contain 'trap cleanup EXIT'
         $Code | Should -Contain "trap 'exit 130' INT"
         $Code | Should -Contain "trap 'exit 143' TERM"
+        $Code | Should -Contain "trap 'exit 129' HUP"
+        $Code | Should -Contain "trap 'exit 131' QUIT"
+        $Code | Should -Contain "trap 'exit 141' PIPE"
     }
-    It 'root uses the PEM only for az login --service-principal --certificate' {
+    It 'root uses the PEM only to sign one assertion and for the C1 key lines; no az runs as root (v3 change 1)' {
         $pem = @($Code | Where-Object { $_.Contains('$PEM_PATH') -and $_ -notmatch '^readonly|^for v in' })
         $pem.Count | Should -Be 2
-        @($pem | Where-Object { $_ -match 'login --service-principal --certificate "\$PEM_PATH"' }).Count | Should -Be 1
+        @($pem | Where-Object { $_ -match '^\s*assertion="\$\(build_assertion "\$PEM_PATH" ' }).Count | Should -Be 1
         @($pem | Where-Object { $_ -match '^\s*key_lines="\$\("\$AWK_BIN" ' }).Count | Should -Be 1
+        ($Code -match '--certificate').Count | Should -Be 0
+        @($Code | Where-Object { $_ -match '"\$AZ_BIN"' }).Count | Should -Be 0   # az only ever runs agent-side, as "$FLEET_AZ"
+        @($Code | Where-Object { $_ -match '"\$pem"' }).Count | Should -Be 2       # build_assertion: x509 -outform der, dgst -sign
     }
-    It 'C1: after the login and before the chown, scans for PRIVATE KEY and the PEM key lines; a hit or scan error deletes the dir and refuses' {
-        $iLogin = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match 'login --service-principal' })[0])
+    It 'C1: after the assertion is written and before the chown, scans for PRIVATE KEY and the PEM key lines; a hit or scan error deletes the dir and refuses' {
+        $iWrite = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match '^\s*printf ''%s'' "\$assertion" > "\$work_dir/assertion"' })[0])
         $iScan1 = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match "GREP_BIN.*-e 'PRIVATE KEY'" })[0])
         $iScan2 = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match 'GREP_BIN.*-rqsF -f' })[0])
         $iChown = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match '^chown -R "\$AGENT_USER:\$AGENT_USER" "\$work_dir"' })[0])
-        $iLogin | Should -BeGreaterThan 0
-        $iScan1 | Should -BeGreaterThan $iLogin
+        $iWrite | Should -BeGreaterThan 0
+        $iScan1 | Should -BeGreaterThan $iWrite
         $iScan2 | Should -BeGreaterThan $iScan1
         $iChown | Should -BeGreaterThan $iScan2
         @($Code | Where-Object { $_ -match 'scan_rc" -ne 1 \]\]; then rm -rf -- "\$work_dir"; refuse "c1-key-material' }).Count | Should -Be 2
+    }
+    It 'builds an RS256 client assertion with x5t#S256 that verifies against the certificate (throwaway key)' -Skip:$IsWindows {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("fa-" + [guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        try {
+            $k = Join-Path $tmp 'k.pem'; $c = Join-Path $tmp 'c.pem'; $both = Join-Path $tmp 'both.pem'
+            & openssl req -x509 -newkey rsa:2048 -nodes -keyout $k -out $c -days 1 -subj '/CN=t' 2>$null
+            $LASTEXITCODE | Should -Be 0
+            Set-Content -LiteralPath $both -Value ((Get-Content -Raw $k) + (Get-Content -Raw $c)) -NoNewline
+            $env:FLEET_AZ_LIB = '1'
+            $jwt = (& bash -c 'source "$1"; build_assertion "$2" tenant-x app-y 600 1700000000 jti-z' _ $WrapperPath $both)
+            Remove-Item Env:FLEET_AZ_LIB
+            $parts = $jwt.Split('.')
+            $parts.Count | Should -Be 3
+            function FromB64Url([string] $s) { $p = $s.Replace('-', '+').Replace('_', '/'); while ($p.Length % 4) { $p += '=' }; [Convert]::FromBase64String($p) }
+            $header = [System.Text.Encoding]::UTF8.GetString((FromB64Url $parts[0])) | ConvertFrom-Json
+            $claims = [System.Text.Encoding]::UTF8.GetString((FromB64Url $parts[1])) | ConvertFrom-Json
+            $header.alg | Should -BeExactly 'RS256'
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($c)
+            $x5t = [Convert]::ToBase64String([System.Security.Cryptography.SHA256]::HashData($cert.RawData)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+            $header.'x5t#S256' | Should -BeExactly $x5t
+            $claims.aud | Should -BeExactly 'https://login.microsoftonline.com/tenant-x/oauth2/v2.0/token'
+            $claims.iss | Should -BeExactly 'app-y'
+            $claims.sub | Should -BeExactly 'app-y'
+            $claims.jti | Should -BeExactly 'jti-z'
+            ($claims.exp - $claims.nbf) | Should -Be 600
+            $rsa = $cert.GetRSAPublicKey()
+            $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeTrue
+            # twin: one changed claim byte no longer verifies
+            $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])x"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeFalse
+        } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'refuses while an install-time placeholder remains, and names no real user, tenant or app' {
         $Code | Should -Contain "readonly AGENT_USER='@AGENT_USER@'"
