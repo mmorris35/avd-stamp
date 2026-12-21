@@ -54,27 +54,8 @@ Describe 'Resolve-PriorRecordsDir [J2-2]' {
     }
 }
 
-Describe 'Write-PriorRecord / Get-PriorRecord' {
+Describe 'singleton prior record (state storage account, J6)' {
     BeforeEach { $script:w = New-TestWorld }
-    It 'writes once and reads back the value' {
-        $p = Write-PriorRecord -Dir $w.prior -ObjectId 'securityDefaults' -Value @{ is_enabled = $true }
-        Test-Path $p | Should -BeTrue
-        (Get-PriorRecord -Dir $w.prior -ObjectId 'securityDefaults').prior_value.is_enabled | Should -BeTrue
-    }
-    It 'twin: a second write for the same id refuses by name and leaves the first record intact' {
-        Write-PriorRecord -Dir $w.prior -ObjectId 'securityDefaults' -Value @{ is_enabled = $true } | Out-Null
-        $e = { Write-PriorRecord -Dir $w.prior -ObjectId 'securityDefaults' -Value @{ is_enabled = $false } } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'prior-record-exists'
-        (Get-PriorRecord -Dir $w.prior -ObjectId 'securityDefaults').prior_value.is_enabled | Should -BeTrue
-    }
-    It 'twin: undo path refuses an object with no prior record, by name' {
-        $e = { Get-PriorRecord -Dir $w.prior -ObjectId 'tenantAppManagementPolicy' } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'prior-record-missing'
-        $e.Exception.Message | Should -Match 'tenantAppManagementPolicy'
-    }
-    It 'twin: an object id with path characters refuses' {
-        ({ Write-PriorRecord -Dir $w.prior -ObjectId '../escape' -Value 1 } | Should -Throw -PassThru).Exception.Reason | Should -Be 'prior-id-invalid'
-    }
     It 'end-to-end: apply writes the record to the state storage account, re-apply leaves it alone, undo restores, and refuses when the record is gone' {
         # J6: the singleton record lives in the state storage account (data/singletons.json record), never under prior_records_dir.
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
