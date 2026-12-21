@@ -14,3 +14,29 @@ function Get-TerraformApplyStages {
         [ordered]@{ name = 'all'; arguments = @('apply', '-input=false', '-auto-approve'); reason = 'everything else at the default parallelism' }
     )
 }
+
+# Review B1 (fix round): Terraform is the ONLY writer of Conditional Access state. The three functions below are the one
+# place the wrapper turns the recorded flag into Terraform input (data/gates.json enforce.ca_enforced_variable), read by
+# stamp apply (every run), enforce (true) and undo (false).
+
+function Test-StampEnforced {
+    # The persisted flag: the stamp's current record (state_dir/current.json) says 'enforced' after a passing enforce; every apply
+    # carries it forward and undo clears it. $false with no record.
+    param([AllowNull()] $Current)
+    return ($null -ne $Current -and $Current.ContainsKey('enforced') -and [bool] $Current.enforced)
+}
+
+function Get-CaEnforcedTerraformVariables {
+    # TF_VAR_<ca_enforced_variable> = true|false, passed on EVERY terraform run (plan, apply, the enforce stages, the undo CA
+    # stage): a -target on module.tenant_singletons pulls module.ca in as a dependency, so a run without it would revert the policies.
+    param([Parameter(Mandatory)][bool] $Enforced)
+    $name = [string] (Get-StampData 'gates').enforce.ca_enforced_variable
+    if ([string]::IsNullOrWhiteSpace($name)) { throw (New-Refusal 'ca-enforced-variable' 'data/gates.json enforce.ca_enforced_variable is missing') }
+    return [ordered]@{ "TF_VAR_$name" = $(if ($Enforced) { 'true' } else { 'false' }) }
+}
+
+function Get-CaStateStage {
+    # The stage enforce and undo apply to change CA state: the same first stage stamp apply runs (module.authstrength and
+    # module.ca at the data parallelism), so there is one definition of how the CA module is applied. Callers wrap in @().
+    return @(Get-TerraformApplyStages)[0]
+}

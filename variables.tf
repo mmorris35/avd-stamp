@@ -85,6 +85,18 @@ variable "security_defaults_is_enabled" {
   default     = null
 }
 
+variable "allow_change" {
+  description = "Set by enforce only (TF_VAR_allow_change): permit security_defaults_is_enabled to differ from security_defaults_current. Off for every other verb. Even when set, modules/tenant-singletons refuses to turn Security Defaults off unless the Conditional Access MFA policy reads back enabled (review N1)."
+  type        = bool
+  default     = false
+}
+
+variable "ca_enforced" {
+  description = "Set by the wrapper only (TF_VAR_ca_enforced, from the stamp's current record): the Conditional Access state Terraform holds for every stamped policy. false (the default) is report-only; true is enabled. enforce turns it on after the gates and records it; undo turns it off; every stamp apply carries the recorded value, so Terraform is the only writer of CA state and a re-apply after enforce plans no change (review B1)."
+  type        = bool
+  default     = false
+}
+
 variable "vm_device_ids" {
   description = "Entra device id(s) of the stamped session host VM: the device-class block-all policy excludes them by filter (design section 13)."
   type        = list(string)

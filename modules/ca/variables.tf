@@ -43,6 +43,12 @@ variable "terms_of_use_id" {
   default     = ""
 }
 
+variable "enforced" {
+  description = "Conditional Access state for every policy this module holds: false (default) is report-only, true is enabled (the state name from data/gates.json enforce.ca_enabled_state). Set by the wrapper from the stamp's current record (root ca_enforced); enforce turns it on after the sign-in evidence gates, undo turns it off. Terraform is the only writer of CA state (review B1): no other path changes a policy's state."
+  type        = bool
+  default     = false
+}
+
 variable "policy_prefix" {
   description = "Display-name prefix for the policies this stamp owns."
   type        = string

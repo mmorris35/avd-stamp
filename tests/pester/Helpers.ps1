@@ -5,20 +5,24 @@ $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:StampScript = Join-Path $script:RepoRoot 'stamp.ps1'
 $script:FakeClients = Join-Path $PSScriptRoot 'fakes' 'Clients.ps1'
 
-foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass') {
-    . (Join-Path $script:RepoRoot 'lib' "$libFile.ps1")
+foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo') {
+    $libPath = Join-Path $script:RepoRoot 'lib'
+    foreach ($part in ($libFile -split '/')) { $libPath = Join-Path $libPath $part }
+    . "$libPath.ps1"
 }
 . $script:FakeClients
 
 function New-TestWorld {
     # A temp dir OUTSIDE the repo holding: fake state, prior records, state dir, a values file and a fresh freshness record.
-    param([string] $ProfileName = 'personal-research', [string] $Mode = 'CMMC')
+    # The fake tenant passes every J7 gate (Add-FakeStampTenant) unless -Bare asks for the empty tenant.
+    param([string] $ProfileName = 'personal-research', [string] $Mode = 'CMMC', [switch] $Bare)
     $root = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-test-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $root | Out-Null
     $fakeDir = Join-Path $root 'fake'
     $env:STAMP_FAKE_STATE_DIR = $fakeDir
     $env:STAMP_FAKE_CLIENTS = $script:FakeClients
     New-FakeState -Dir $fakeDir | Out-Null
+    if (-not $Bare) { Add-FakeStampTenant }
     $catalog = Join-Path $script:RepoRoot 'data' 'catalog.json'
     $fresh = Join-Path $root 'freshness.json'
     [ordered]@{ reviewed_on = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'); catalog_sha256 = (Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash.ToLowerInvariant(); reviewer = 'example' } |
@@ -30,6 +34,13 @@ function New-TestWorld {
         state_dir             = (Join-Path $root 'state')
         state_storage_account = 'ststampexample'
         freshness_record      = $fresh
+        # J7 gate inputs (data/gates.json values_keys): equal to the fake account and the seeded groups.
+        tenant_id             = '11111111-2222-3333-4444-555555555555'
+        subscription_id       = '44444444-4444-4444-4444-444444444444'
+        stamp_admin_group_id  = '22222222-2222-2222-2222-222222222222'
+        operator_user_object_id = '77777777-7777-7777-7777-777777777777'
+        device_group_id       = '33333333-3333-3333-3333-333333333333'
+        resource_group_name   = 'rg-stamp-example'
     }
     $valuesPath = Join-Path $root 'values.json'
     $values | ConvertTo-Json | Set-Content -LiteralPath $valuesPath -Encoding utf8

@@ -1,6 +1,6 @@
 # ca
 
-Conditional Access (design v1k sections 3.1, 3.2(b), 11 and 13). One `azuread_conditional_access_policy` per template in `data/ca-templates.json`, every one created with `state = enabledForReportingButNotEnforced`; enforce is a separate step (J7). No condition, value or application id is written in `.tf`.
+Conditional Access (design v1k sections 3.1, 3.2(b), 11 and 13). One `azuread_conditional_access_policy` per template in `data/ca-templates.json`, every one created with `state = enabledForReportingButNotEnforced`. The input `enforced` (root `ca_enforced`, set by the wrapper from the stamp's current record) is the only thing that makes them `enabled`: Terraform is the one writer of Conditional Access state (J7, review B1), and a precondition refuses `enabled` unless `enforced` is true. No condition, value or application id is written in `.tf`.
 
 Guards, all lifecycle preconditions (a `check` block only warns on plan; a precondition fails it by name):
 - the emergency group is a read-only data source with a postcondition: missing or fewer than the data minimum (2) refuses the plan;

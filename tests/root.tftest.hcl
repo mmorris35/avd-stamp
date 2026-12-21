@@ -14,6 +14,16 @@ override_data {
   }
 }
 
+# J7: the singletons module reads the MFA policy's live state for the N1 and C1 preconditions; the mock returns report-only.
+# In a mocked root plan the read depends on module.ca's policy id, unknown until apply, so the preconditions are deferred
+# here; they are proven at plan in tests/singletons.tftest.hcl, where the id is an input.
+override_data {
+  target = module.tenant_singletons.data.msgraph_resource.ca_mfa_policy
+  values = {
+    output = { state = "enabledForReportingButNotEnforced" }
+  }
+}
+
 variables {
   tenant_id            = "00000000-0000-0000-0000-000000000000"
   client_id            = "00000000-0000-0000-0000-000000000000"
@@ -76,6 +86,51 @@ run "root_holds_security_defaults_as_recorded" {
   assert {
     condition     = module.tenant_singletons.security_defaults_is_enabled == true && length(module.tenant_singletons.skipped_singletons) == 0
     error_message = "the singleton holds the recorded value"
+  }
+}
+
+# J7 review B1 (fix round): the wrapper's ca_enforced flag (from the stamp's current record) is the only writer of CA
+# state. With it, every stamped policy plans enabled, so a plain re-apply after enforce holds enabled, never report-only.
+# Review C1: the flag reaches the singletons module too, which then needs the MFA policy to read enabled live (c).
+run "root_enforced_flag_holds_every_policy_enabled" {
+  command = plan
+
+  override_data {
+    target = module.tenant_singletons.data.msgraph_resource.ca_mfa_policy
+    values = {
+      output = { state = "enabled" }
+    }
+  }
+
+  variables {
+    ca_enforced                  = true
+    security_defaults_current    = false
+    security_defaults_is_enabled = false
+  }
+
+  assert {
+    condition     = alltrue([for k, st in module.ca.policy_states : st == "enabled"]) && length(module.ca.policy_states) == 8
+    error_message = "with ca_enforced every stamped policy is held enabled"
+  }
+  assert {
+    condition     = module.tenant_singletons.security_defaults_is_enabled == false
+    error_message = "Security Defaults recorded off after enforce is held off, unchanged (the MFA policy mocked enabled, as live after enforce; C1)"
+  }
+}
+
+# Review C1 (b): not enforced, Security Defaults off from before the stamp, MFA policy report-only (the mock): applies.
+run "root_not_enforced_with_security_defaults_already_off_plans" {
+  command = plan
+
+  variables {
+    ca_enforced                  = false
+    security_defaults_current    = false
+    security_defaults_is_enabled = false
+  }
+
+  assert {
+    condition     = module.tenant_singletons.security_defaults_is_enabled == false && alltrue([for k, st in module.ca.policy_states : st == "enabledForReportingButNotEnforced"])
+    error_message = "an org that ran its own Conditional Access before the stamp (Security Defaults off, not enforced) still applies"
   }
 }
 

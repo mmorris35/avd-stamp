@@ -12,10 +12,12 @@ function Get-ExpectedStrengthCombinations {
 }
 
 function Invoke-CaReadback {
-    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [string] $PolicyPrefix = 'stamp', [bool] $AllowDeviceBasedPush = $false)
+    # -ExpectedState (J7): after enforce the stamped policies are expected enabled; the default is report-only.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [string] $PolicyPrefix = 'stamp', [bool] $AllowDeviceBasedPush = $false, [string] $ExpectedState = '')
     $bg = Get-StampData 'breakglass'
     $templates = Get-StampData 'ca-templates'
     $reportOnly = [string] $templates.state.report_only
+    $expected = if ($ExpectedState) { $ExpectedState } else { $reportOnly }
 
     $groups = @($Graph.FindGroupByDisplayName([string] $bg.group_display_name))
     $emergencyId = if ($groups.Count -eq 1) { [string] $groups[0].id } else { $null }
@@ -24,14 +26,15 @@ function Invoke-CaReadback {
     $policies = @($Graph.ListConditionalAccessPolicies() | Where-Object { ([string] $_.displayName).StartsWith("$PolicyPrefix`: ", [System.StringComparison]::Ordinal) })
     foreach ($p in $policies) {
         $isReportOnly = ([string] $p.state) -eq $reportOnly
+        $isExpected = ([string] $p.state) -eq $expected
         $excluded = @($p.conditions.users.excludeGroups)
         $hasEmergency = $emergencyId -and ($excluded -contains $emergencyId)
         if ($isReportOnly) { $Readback.counts.ca_policies_report_only++ } else { $Readback.counts.ca_policies_not_report_only++ }
         if (-not $hasEmergency) { $Readback.counts.ca_policies_without_emergency_exclusion++ }
-        $Readback.objects += , ([ordered]@{ id = [string] $p.id; type = 'ca-policy'; state = $(if ($isReportOnly -and $hasEmergency) { 'OK' } else { 'MISSING' }) })
+        $Readback.objects += , ([ordered]@{ id = [string] $p.id; type = 'ca-policy'; state = $(if ($isExpected -and $hasEmergency) { 'OK' } else { 'MISSING' }) })
         Write-StampLog "read-back policy $($p.id): state $($p.state); emergency exclusion $(if ($hasEmergency) { 'present' } else { 'ABSENT' })"
     }
-    Write-StampLog "read-back: $($policies.Count) stamped polic$(if ($policies.Count -eq 1) { 'y' } else { 'ies' }); report-only $($Readback.counts.ca_policies_report_only); not report-only $($Readback.counts.ca_policies_not_report_only); without emergency exclusion $($Readback.counts.ca_policies_without_emergency_exclusion)"
+    Write-StampLog "read-back: $($policies.Count) stamped polic$(if ($policies.Count -eq 1) { 'y' } else { 'ies' }); expected state $expected; report-only $($Readback.counts.ca_policies_report_only); not report-only $($Readback.counts.ca_policies_not_report_only); without emergency exclusion $($Readback.counts.ca_policies_without_emergency_exclusion)"
 
     $strengthData = Get-StampData 'auth-strength'
     $expected = @(Get-ExpectedStrengthCombinations -AllowDeviceBasedPush $AllowDeviceBasedPush)

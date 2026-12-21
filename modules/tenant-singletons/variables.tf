@@ -18,3 +18,19 @@ variable "allow_change" {
   type        = bool
   default     = false
 }
+
+variable "ca_mfa_policy_id" {
+  description = "Graph id of the stamp's Conditional Access MFA policy (root passes module.ca.policy_ids of the data/gates.json enforce.ca_mfa_template). Review N1: when allow_change would turn Security Defaults off, the module reads this policy's live state through Graph and refuses unless it is enabled, so a plain `terraform apply -var allow_change=true` outside enforce cannot leave the tenant without MFA."
+  type        = string
+
+  validation {
+    condition     = length(trimspace(var.ca_mfa_policy_id)) > 0
+    error_message = "ca_mfa_policy_id must not be empty."
+  }
+}
+
+variable "ca_enforced" {
+  description = "The stamp's Conditional Access flag, as the root passes it (var.ca_enforced, from the stamp's current record). Review C1: while it is true and this module holds Security Defaults off, the Conditional Access MFA policy must read enabled live, or the plan is refused by name; a hand-set report-only policy is never silently re-enabled around a tenant without MFA. false with Security Defaults off (an org that ran its own Conditional Access before the stamp, not enforced) is not refused by this rule."
+  type        = bool
+  default     = false
+}

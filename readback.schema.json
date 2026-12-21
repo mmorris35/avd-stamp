@@ -177,7 +177,13 @@
         "breakglass_members",
         "breakglass_accounts_created",
         "intune_policies_ok",
-        "intune_policies_not_ok"
+        "intune_policies_not_ok",
+        "gates_passed",
+        "ca_policies_enabled",
+        "intune_policies_assigned",
+        "azure_resources",
+        "signins_evaluated",
+        "breakglass_kept"
       ],
       "properties": {
         "resources_planned": {
@@ -227,6 +233,30 @@
         "intune_policies_not_ok": {
           "type": "integer",
           "minimum": 0
+        },
+        "gates_passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ca_policies_enabled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "intune_policies_assigned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "azure_resources": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "signins_evaluated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breakglass_kept": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -267,7 +297,10 @@
               "eligible-only",
               "none",
               "permanent",
-              "active-temporary"
+              "active-temporary",
+              "enabled",
+              "report-only",
+              "kept"
             ]
           },
           "method": {
@@ -277,6 +310,40 @@
           }
         }
       }
+    },
+    "protection": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "security_defaults_enabled",
+        "ca_mfa_outside_stamp",
+        "breakglass_members",
+        "mfa_remains"
+      ],
+      "description": "what protection remains (W4): from reads, never a guess",
+      "properties": {
+        "security_defaults_enabled": {
+          "type": "boolean"
+        },
+        "ca_mfa_outside_stamp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breakglass_members": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mfa_remains": {
+          "type": "boolean"
+        }
+      }
+    },
+    "enforce_without_signin_evidence": {
+      "type": "boolean",
+      "description": "enforce only: the typed phrase was given because the sign-in logs could not be read (design 3.2(c))"
     }
   }
 }
