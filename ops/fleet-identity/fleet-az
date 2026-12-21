@@ -38,6 +38,12 @@ readonly ENV_BIN='/usr/bin/env'
 readonly GREP_BIN='/usr/bin/grep'
 readonly AWK_BIN='/usr/bin/awk'
 readonly MKTEMP_BIN='/usr/bin/mktemp'
+readonly OPENSSL_BIN='/usr/bin/openssl'
+readonly DATE_BIN='/usr/bin/date'
+readonly TR_BIN='/usr/bin/tr'
+readonly BASH_BIN='/bin/bash'
+# Design v3 change 1: the client assertion lives this many seconds (C2: tokens az gets inside the window live ~1 h).
+readonly ASSERTION_SECONDS=600
 readonly AGENT_PATH='/usr/bin:/usr/local/bin'
 
 refuse() {
@@ -53,6 +59,36 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# v3 change 2: a closed session (HUP), QUIT or a broken pipe must still run the EXIT cleanup.
+trap 'exit 129' HUP
+trap 'exit 131' QUIT
+trap 'exit 141' PIPE
+
+b64url() {
+    # base64url without padding (RFC 7515), from stdin.
+    "$OPENSSL_BIN" base64 -A | "$TR_BIN" '+/' '-_' | "$TR_BIN" -d '='
+}
+
+build_assertion() {
+    # v3 change 1: ONE RS256 client assertion signed with the PEM (design v1k section 14, proved by S1 on 2026-12-20):
+    # header {alg RS256, typ JWT, x5t#S256}, claims {aud token endpoint, iss = sub = app id, jti, nbf, iat, exp}.
+    # nbf is now - 60 so a little clock skew on this host is not rejected; exp - nbf is the lifetime (review N4).
+    # Args: pem tenant app_id lifetime_seconds now_epoch jti. Prints the compact JWT. Reads the PEM twice (cert, sign).
+    local pem="$1" tenant="$2" app="$3" life="$4" now="$5" jti="$6"
+    local x5t header claims input sig
+    x5t="$("$OPENSSL_BIN" x509 -in "$pem" -outform der | "$OPENSSL_BIN" dgst -sha256 -binary | b64url)"
+    header="{\"alg\":\"RS256\",\"typ\":\"JWT\",\"x5t#S256\":\"${x5t}\"}"
+    claims="{\"aud\":\"https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token\",\"iss\":\"${app}\",\"sub\":\"${app}\",\"jti\":\"${jti}\",\"nbf\":$((now - 60)),\"iat\":${now},\"exp\":$((now - 60 + life))}"
+    input="$(printf '%s' "$header" | b64url).$(printf '%s' "$claims" | b64url)"
+    sig="$(printf '%s' "$input" | "$OPENSSL_BIN" dgst -sha256 -sign "$pem" -binary | b64url)"
+    printf '%s.%s' "$input" "$sig"
+}
+
+# Tests SOURCE this file with FLEET_AZ_LIB=1, as a non-root user, to reach build_assertion. The library return needs
+# all three: the variable, a non-root EUID (review B2: production always runs as root under sudo, so it can never
+# take this path even if sudoers ever kept the variable), and being sourced (when EXECUTED, `return` fails silently
+# and the run continues to the root checks).
+if [[ "${FLEET_AZ_LIB:-}" == "1" && "$EUID" -ne 0 ]]; then return 0 2>/dev/null || true; fi
 
 [[ "$(id -u)" == "0" ]] || refuse 'not-root: run through sudo'
 for v in "$AGENT_USER" "$TENANT_ID" "$APP_ID" "$PEM_PATH"; do
@@ -77,11 +113,20 @@ case "$requested" in
     *) refuse "tool-not-allowed: $(printf '%q' "$requested") (only az, terraform, pwsh or --whoami)" ;;
 esac
 
-# Step 6: the one drop line. Every path (az, terraform, --whoami) runs the tool through this function.
+# Step 6: the one drop line. Every path (az, terraform, pwsh, --whoami) runs the tool through this function, as the
+# agent, with a clean environment. The agent-side script is a readonly string: the caller's arguments reach only the
+# tool, as argv after it, never inside the script text. In tool mode it first signs in with the assertion
+# (az login --federated-token: azure-cli sends it as client_assertion), deletes the assertion file, then execs the tool.
+# The token goes as @<file>, never as its value: /proc on this host shows every process's argv to every user, so the
+# JWT must not appear on a command line (review B1). azure-cli expands a leading @ into the file's contents for every
+# argument (azure.cli.core.commands._expand_file_prefixed_files). set -e: a failed sign-in stops before the tool runs
+# and the script exits with az's code (review N1).
+readonly AGENT_LOGIN_SCRIPT='set -euo pipefail; "$FLEET_AZ" login --service-principal --username "$FLEET_APP_ID" --tenant "$FLEET_TENANT_ID" --federated-token "@$AZURE_CONFIG_DIR/assertion" --allow-no-subscriptions --output none; rm -f -- "$AZURE_CONFIG_DIR/assertion"; exec "$@"'
+readonly AGENT_PLAIN_SCRIPT='set -euo pipefail; exec "$@"'
 drop_to_agent() {
-    local dir="$1"
-    shift
-    "$RUNUSER_BIN" -u "$AGENT_USER" -- "$ENV_BIN" -i HOME="$AGENT_HOME" PATH="$AGENT_PATH" AZURE_CONFIG_DIR="$dir" CHECKPOINT_DISABLE=1 "$@"
+    local dir="$1" script="$2"
+    shift 2
+    "$RUNUSER_BIN" -u "$AGENT_USER" -- "$ENV_BIN" -i HOME="$AGENT_HOME" PATH="$AGENT_PATH" AZURE_CONFIG_DIR="$dir" CHECKPOINT_DISABLE=1 AZURE_CORE_COLLECT_TELEMETRY=0 POWERSHELL_TELEMETRY_OPTOUT=1 FLEET_AZ="$AZ_BIN" FLEET_APP_ID="$APP_ID" FLEET_TENANT_ID="$TENANT_ID" "$BASH_BIN" -c "$script" fleet-az "$@"
 }
 
 # Step 3: the fresh private dir.
@@ -89,10 +134,16 @@ work_dir="$("$MKTEMP_BIN" -d /tmp/fleet-az.XXXXXXXXXX)"
 chmod 0700 "$work_dir"
 
 if [[ "$mode" == 'tool' ]]; then
-    # Step 4: the ONLY command root runs with the PEM.
-    "$ENV_BIN" -i HOME="$work_dir" PATH="$AGENT_PATH" AZURE_CONFIG_DIR="$work_dir" \
-        "$AZ_BIN" login --service-principal --certificate "$PEM_PATH" --tenant "$TENANT_ID" --username "$APP_ID" --output none \
-        || refuse 'az-login-failed: the service principal sign-in failed (certificate expired, location policy, or network)' 3
+    # Step 4 (v3): the ONLY use root makes of the PEM: build and sign one client assertion into the dir (root-owned
+    # until the chown below). No az runs as root any more: azure-cli keeps the certificate PATH and re-reads the PEM on
+    # every token request, which the agent can't do (vm101 proofs, 2026-12-20), so v2's hand-over could not work.
+    jti="$(< /proc/sys/kernel/random/uuid)"
+    now="$("$DATE_BIN" -u +%s)"
+    assertion="$(build_assertion "$PEM_PATH" "$TENANT_ID" "$APP_ID" "$ASSERTION_SECONDS" "$now" "$jti")" \
+        || refuse 'assertion-failed: could not sign the client assertion (PEM unreadable or openssl failed)' 3
+    [[ "$assertion" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || refuse 'assertion-shape: the signed assertion is not three base64url parts' 3
+    printf '%s' "$assertion" > "$work_dir/assertion"
+    unset assertion
 
     # C1: no key material may sit in the dir the agent user is about to own. Patterns: the literal 'PRIVATE KEY' and
     # every base64 line of the PEM's private key block that is long enough not to match by chance (32+ characters).
@@ -115,7 +166,10 @@ fi
 chown -R "$AGENT_USER:$AGENT_USER" "$work_dir"
 
 # Steps 6 and 7: drop, run, return the tool's exit code (the EXIT trap deletes the dir).
-if [[ "$mode" == 'whoami' ]]; then set -- -u; fi
 rc=0
-drop_to_agent "$work_dir" "$tool" "$@" || rc=$?
+if [[ "$mode" == 'whoami' ]]; then
+    drop_to_agent "$work_dir" "$AGENT_PLAIN_SCRIPT" "$tool" -u || rc=$?
+else
+    drop_to_agent "$work_dir" "$AGENT_LOGIN_SCRIPT" "$tool" "$@" || rc=$?
+fi
 exit "$rc"
