@@ -43,24 +43,20 @@ run "identity_plans" {
   }
 }
 
-run "ca_plans" {
+run "authstrength_plans" {
   command = plan
 
   module {
-    source = "./modules/ca"
-  }
-
-  variables {
-    emergency_group_id   = "11111111-1111-1111-1111-111111111111"
-    stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
+    source = "./modules/authstrength"
   }
 
   assert {
-    condition     = output.emergency_group_id == "11111111-1111-1111-1111-111111111111"
-    error_message = "the CA module must carry the emergency group it was given"
+    condition     = length(output.allowed_combinations) == 6
+    error_message = "the strength has the six data combinations by default (deviceBasedPush is off)"
   }
 }
 
+# The CA module's own runs (and its twins) are in tests/ca.tftest.hcl.
 run "ca_refuses_empty_emergency_group" {
   command = plan
 
@@ -69,8 +65,10 @@ run "ca_refuses_empty_emergency_group" {
   }
 
   variables {
-    emergency_group_id   = ""
-    stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
+    emergency_group_id                = ""
+    stamp_admin_group_id              = "22222222-2222-2222-2222-222222222222"
+    authentication_strength_policy_id = "77777777-7777-7777-7777-777777777777"
+    vm_device_ids                     = ["55555555-5555-5555-5555-555555555555"]
   }
 
   expect_failures = [var.emergency_group_id]

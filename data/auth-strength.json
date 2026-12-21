@@ -1,0 +1,36 @@
+{
+  "comment": "The custom authentication strength (design v1k section 11, A1). modules/authstrength creates one authenticationStrengthPolicy through microsoft/msgraph 0.6.0 msgraph_resource (azuread 3.10.0 has no resource for it) with allowedCombinations = 'combinations' plus 'optional_combinations' whose boolean input is true. A precondition refuses any entry not in multifactor_allow_list, so 'password' alone and both Temporary Access Pass modes can never be stamped (they are deliberately absent from the allow list). Values are Graph authenticationMethodModes members, read 2026-12-21.",
+  "schema_version": 1,
+  "learn": {
+    "resource": "https://learn.microsoft.com/en-us/graph/api/resources/authenticationstrengthpolicy",
+    "modes": "https://learn.microsoft.com/en-us/graph/api/resources/authenticationmethodmodes",
+    "concept": "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-strength-advanced-options"
+  },
+  "graph_url": "policies/authenticationStrengthPolicies",
+  "display_name": "stamp multifactor strength",
+  "description": "Multifactor combinations the stamp accepts: password with Authenticator push or an OATH token, or a passwordless multifactor method. No single-factor mode, no SMS or voice, no federation, no Temporary Access Pass.",
+  "combinations": [
+    "password,microsoftAuthenticatorPush",
+    "password,softwareOath",
+    "password,hardwareOath",
+    "fido2",
+    "windowsHelloForBusiness",
+    "x509CertificateMultiFactor"
+  ],
+  "optional_combinations": {
+    "deviceBasedPush": { "input": "allow_device_based_push", "default": false, "reason": "passwordless phone sign-in; owner's call (design v1k section 11)" }
+  },
+  "multifactor_allow_list": [
+    "password,microsoftAuthenticatorPush",
+    "password,softwareOath",
+    "password,hardwareOath",
+    "fido2",
+    "windowsHelloForBusiness",
+    "x509CertificateMultiFactor",
+    "deviceBasedPush"
+  ],
+  "left_out_on_purpose": [
+    "password", "sms", "email", "voice", "x509CertificateSingleFactor", "federatedSingleFactor", "federatedMultiFactor",
+    "password,sms", "password,voice", "temporaryAccessPassOneTime", "temporaryAccessPassMultiUse", "qrCodePin"
+  ]
+}

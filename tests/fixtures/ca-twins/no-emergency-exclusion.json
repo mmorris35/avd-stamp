@@ -1,0 +1,30 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): compliant-device built without the emergency group exclusion (check 4)",
+  "templates": {
+    "compliant-device": {
+      "display_name": "Require a compliant device",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "compliantDevice"
+        ]
+      },
+      "allowed_exclusions": {},
+      "twin_drop_emergency_exclusion": true
+    }
+  }
+}

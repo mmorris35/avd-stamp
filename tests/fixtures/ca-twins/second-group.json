@@ -1,0 +1,29 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): sign-in-frequency excludes a second group (check 5)",
+  "templates": {
+    "sign-in-frequency": {
+      "display_name": "Sign-in frequency",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/howto-conditional-access-session-lifetime",
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_groups": [
+          "33333333-3333-3333-3333-333333333333"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "session": {
+        "sign_in_frequency_from_data": true
+      },
+      "allowed_exclusions": {}
+    }
+  }
+}

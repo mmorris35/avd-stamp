@@ -1,0 +1,7 @@
+{
+  "comment": "TWIN fixture (must fail): temporaryAccessPassMultiUse as a combination (check 7)",
+  "combinations": [
+    "fido2",
+    "temporaryAccessPassMultiUse"
+  ]
+}

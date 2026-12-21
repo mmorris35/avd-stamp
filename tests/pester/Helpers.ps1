@@ -5,7 +5,7 @@ $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:StampScript = Join-Path $script:RepoRoot 'stamp.ps1'
 $script:FakeClients = Join-Path $PSScriptRoot 'fakes' 'Clients.ps1'
 
-foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients') {
+foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'breakglass') {
     . (Join-Path $script:RepoRoot 'lib' "$libFile.ps1")
 }
 . $script:FakeClients
@@ -52,10 +52,11 @@ function Edit-FakeState {
 
 function Invoke-Stamp {
     # Runs stamp.ps1 as its own process (the way the operator does), with optional typed lines on stdin.
-    param([Parameter(Mandatory)][AllowEmptyString()][string] $Verb, [string] $Values, [string[]] $Typed = @(), [string] $WorkingDirectory = $script:RepoRoot)
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Verb, [string] $Values, [string[]] $Typed = @(), [string] $WorkingDirectory = $script:RepoRoot, [string[]] $ExtraArgs = @())
     $pwsh = (Get-Process -Id $PID).Path
     $argList = @('-NoProfile', '-NonInteractive', '-File', $script:StampScript, $Verb)
     if ($Values) { $argList += @('-Values', $Values) }
+    $argList += $ExtraArgs
     $stdin = ($Typed -join "`n") + "`n"
     Push-Location $WorkingDirectory
     try {
@@ -73,3 +74,9 @@ function Get-LatestReadback {
 }
 
 $script:Typed = @{ domain = 'example.onmicrosoft.com'; tenant = '11111111-2222-3333-4444-555555555555' }
+
+function New-StampClientsLiveForTest {
+    # The live (not built) client set, built with the fake switch off, so tests can inspect its method surface.
+    $saved = $env:STAMP_FAKE_CLIENTS
+    try { $env:STAMP_FAKE_CLIENTS = $null; return New-StampClients } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+}

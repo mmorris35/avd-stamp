@@ -1,0 +1,42 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): device-class-block-all with the VM clause ANDed (check 9, N1)",
+  "templates": {
+    "device-class-block-all": {
+      "display_name": "Device class: block all but Autopilot Windows devices and the stamped VM",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices",
+      "device_class": true,
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_users": [
+          "operator"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "device_filter": {
+        "mode": "exclude",
+        "rule": "(device.enrollmentProfileName -in [\"Stamp Autopilot\"] -and device.trustType -eq \"AzureAD\" -and device.operatingSystem -eq \"Windows\") -and device.deviceId -in [\"55555555-5555-5555-5555-555555555555\"]"
+      },
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {
+        "users.exclude_users": [
+          "operator"
+        ],
+        "devices.filter_exclude": true
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): mfa-all-users excludes the operator (check 5; only device-class policies may)",
+  "templates": {
+    "mfa-all-users": {
+      "display_name": "MFA for all users (custom strength)",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-mfa-strength",
+      "all_users_all_apps_invariant": true,
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_users": [
+          "operator"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "authentication_strength": true
+      },
+      "allowed_exclusions": {}
+    }
+  }
+}

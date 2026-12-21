@@ -52,6 +52,29 @@ variable "stamp_admin_group_id" {
   type        = string
 }
 
+variable "vm_device_ids" {
+  description = "Entra device id(s) of the stamped session host VM: the device-class block-all policy excludes them by filter (design section 13)."
+  type        = list(string)
+}
+
+variable "operator_user_object_id" {
+  description = "Optional: the operator's user object id, excluded from the two device-class policies only (design section 13, listed in EXCEPTIONS). Empty means no exception."
+  type        = string
+  default     = ""
+}
+
+variable "terms_of_use_id" {
+  description = "Optional: terms-of-use agreement id. Empty skips the terms-of-use policy template, and the read-back names the skip."
+  type        = string
+  default     = ""
+}
+
+variable "allow_device_based_push" {
+  description = "Add deviceBasedPush (passwordless phone sign-in) to the custom authentication strength. Off by default (design section 11)."
+  type        = bool
+  default     = false
+}
+
 variable "location" {
   description = "Azure region for the stamp's resources."
   type        = string
