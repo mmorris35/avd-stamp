@@ -253,9 +253,10 @@
               "mfa-registered",
               "mfa-none",
               "not-read",
-              "active",
               "eligible-only",
-              "none"
+              "none",
+              "permanent",
+              "active-temporary"
             ]
           },
           "method": {

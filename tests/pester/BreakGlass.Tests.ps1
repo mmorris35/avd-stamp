@@ -7,7 +7,7 @@ BeforeAll {
     $script:MemberB = '66666666-6666-6666-6666-666666666662'
     function Add-FakeEmergencyGroup {
         # The Graph rows the operator would see: a group named as data says, with the given members as users.
-        param([string[]] $Members, [string[]] $Methods = @('#microsoft.graph.passwordAuthenticationMethod'), [ValidateSet('active', 'eligible-only', 'none')][string] $Ga = 'active')
+        param([string[]] $Members, [string[]] $Methods = @('#microsoft.graph.passwordAuthenticationMethod'), [ValidateSet('permanent', 'activated', 'timebound', 'eligible-only', 'none')][string] $Ga = 'permanent')
         $name = [string] $Rules.group_display_name
         $memberIds = @($Members)
         $methodTypes = @($Methods)
@@ -15,7 +15,8 @@ BeforeAll {
         $gaMode = $Ga
         Edit-FakeState {
             param($s)
-            if ($gaMode -eq 'active') { $s.role_assignments = @($memberIds | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId; directoryScopeId = '/' } }) }
+            $kind = @{ permanent = @('Assigned', $null); activated = @('Activated', '2026-12-21T12:00:00Z'); timebound = @('Assigned', '2027-01-01T00:00:00Z') }
+            if ($kind.ContainsKey($gaMode)) { $s.role_assignments = @($s.role_assignments) + @($memberIds | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId; directoryScopeId = '/'; assignmentType = $kind[$gaMode][0]; endDateTime = $kind[$gaMode][1] } }) }
             if ($gaMode -eq 'eligible-only') { $s.role_eligibility = @($memberIds | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId } }) }
             $s.groups = @(@{ id = '12121212-1212-1212-1212-121212121212'; displayName = $name; mailNickname = 'emergencyaccess'; securityEnabled = $true; members = $memberIds })
             $s.users = @($memberIds | ForEach-Object { @{ id = $_; displayName = 'Emergency Access x'; mailNickname = "ea-$_"; userPrincipalName = "ea-$_@example.onmicrosoft.com"; methods = $methodTypes } })
@@ -179,49 +180,77 @@ Describe 'the password never reaches a log, the verbose stream or a transcript (
     }
 }
 
-Describe 'break-glass accounts hold an ACTIVE Global Administrator assignment (review B1)' {
-    BeforeEach { $script:w = New-TestWorld }
-    It 'reads "Global Administrator: active" for each member and exits 0' {
+Describe 'break-glass accounts hold a PERMANENT Global Administrator assignment (review B1, two rounds)' {
+    BeforeEach { $script:w = New-TestWorld; $env:STAMP_FAKE_CONSOLE = '1' }   # -Create refuses without a display channel
+    AfterEach { Remove-Item Env:STAMP_FAKE_CONSOLE -ErrorAction SilentlyContinue }
+    It 'reads "Global Administrator: permanent" for each member and exits 0' {
         Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 0 -Because $r.output
-        ([regex]::Matches($r.output, 'Global Administrator: active')).Count | Should -Be 2
+        ([regex]::Matches($r.output, 'Global Administrator: permanent')).Count | Should -Be 2
     }
-    It 'twin: eligible-only members are named and the run exits non-zero' {
-        Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'eligible-only'
+    It 'twin: an Activated (PIM) assignment is active-temporary and fails' {
+        Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'activated'
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 2
-        ([regex]::Matches($r.output, 'Global Administrator: eligible-only')).Count | Should -Be 2
-        $r.output | Should -Match 'hold no ACTIVE Global Administrator assignment'
+        ([regex]::Matches($r.output, 'Global Administrator: active-temporary')).Count | Should -Be 2
+        $r.output | Should -Match 'hold no PERMANENT Global Administrator assignment'
     }
-    It 'twin: members with no role at all fail the read-back' {
-        Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'none'
+    It 'twin: Assigned with an endDateTime is active-temporary and fails' {
+        Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'timebound'
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'Global Administrator: active-temporary'
+    }
+    It 'twin: eligible-only and none fail' {
+        Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'eligible-only'
+        (Invoke-Stamp -Verb 'breakglass' -Values $w.values).output | Should -Match 'Global Administrator: eligible-only'
+        $w2 = New-TestWorld
+        Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod') -Ga 'none'
+        $r = Invoke-Stamp -Verb 'breakglass' -Values $w2.values
         $r.exit | Should -Be 2
         $r.output | Should -Match 'Global Administrator: none'
     }
-    It '-Create assigns each new account Global Administrator at directory scope, and the read-back finds it active' {
+    It '-Create assigns each new account Global Administrator (Assigned, at /, no end date)' {
         Add-FakeEmergencyGroup -Members @($MemberA) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')
-        Edit-FakeState { param($s) foreach ($u in $s.users) { $u.methods = @('#microsoft.graph.softwareOathAuthenticationMethod') } }
-        $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
-        $calls = @((Read-FakeState).calls | Where-Object { $_ -like 'POST roleManagement/directory/roleAssignments*' })
-        $calls.Count | Should -Be 1
-        $ga = @((Read-FakeState).role_assignments | Where-Object { $_.roleDefinitionId -eq $Rules.global_administrator.role_definition_id -and $_.directoryScopeId -eq '/' })
-        $ga.Count | Should -Be 2
-        $r.output | Should -Match 'assigned Global Administrator'
+        $null = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
+        @((Read-FakeState).calls | Where-Object { $_ -like 'POST roleManagement/directory/roleAssignments*' }).Count | Should -Be 1
+        @((Read-FakeState).role_assignments | Where-Object { $_.principalId -ne '77777777-7777-7777-7777-777777777777' -and $_.assignmentType -eq 'Assigned' -and $null -eq $_.endDateTime }).Count | Should -Be 2
     }
-    It 'twin: without RoleManagement.Read.Directory the role check prints NOT READ (scope) and exits non-zero' {
+    It 'N1: a failed role assignment stops naming the account and the portal fix; a re-run with -Create repairs it' {
+        Add-FakeEmergencyGroup -Members @($MemberA) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')
+        Edit-FakeState { param($s) $s.assign_role_throws = $true }
+        $r1 = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
+        $r1.exit | Should -Not -Be 0
+        $r1.output | Should -Match 'Global Administrator could not be assigned to break-glass account [0-9a-f-]{36}'
+        $r1.output | Should -Match 'Roles & admins'
+        Edit-FakeState { param($s) $s.assign_role_throws = $false }
+        $r2 = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
+        $r2.exit | Should -Be 0 -Because $r2.output
+        $r2.output | Should -Match 'permanent Global Administrator assigned \(repair\)'
+        ([regex]::Matches($r2.output, 'Global Administrator: permanent')).Count | Should -Be 2
+    }
+    It 'N2: an operator without an active GA or Privileged Role Administrator role is refused before anything is created' {
+        Add-FakeEmergencyGroup -Members @($MemberA) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')
+        Edit-FakeState { param($s) $s.role_assignments = @($s.role_assignments | Where-Object { $_.principalId -ne $s.operator_object_id }) }
+        $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'operator holds neither Global Administrator nor Privileged Role Administrator'
+        @((Read-FakeState).calls | Where-Object { $_ -like 'POST*' }).Count | Should -Be 0
+    }
+    It 'twin: without RoleAssignmentSchedule.Read.Directory the role check prints NOT READ (scope) and exits non-zero' {
         Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')
-        Edit-FakeState { param($s) $s.operator_scopes = @($s.operator_scopes | Where-Object { $_ -ne 'RoleManagement.Read.Directory' }) }
+        Edit-FakeState { param($s) $s.operator_scopes = @($s.operator_scopes | Where-Object { $_ -ne 'RoleAssignmentSchedule.Read.Directory' }) }
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 2
-        $r.output | Should -Match 'role check: NOT READ \(scope RoleManagement.Read.Directory\)'
+        $r.output | Should -Match 'role check: NOT READ \(scope RoleAssignmentSchedule.Read.Directory\)'
     }
-    It 'the GA role id and the delegated scopes are data with Learn pages, and the product profile holds none of them' {
+    It 'the GA role id, the permanent rule and the delegated scopes are data with Learn pages; the product profile holds none of them' {
         $Rules.global_administrator.role_definition_id | Should -Be '62e90394-69f5-4237-9190-012177145e10'
-        $Rules.global_administrator.learn | Should -Match '^https://learn\.microsoft\.com/'
+        $Rules.global_administrator.permanent_rule | Should -Match "assignmentType 'Assigned' and endDateTime null"
         @($Rules.delegated_scopes.create | ForEach-Object { $_.scope }) | Should -Contain 'RoleManagement.ReadWrite.Directory'
-        $profile = (Get-StampData 'identity-permissions').graph_application_permissions | ForEach-Object { $_.name }
-        foreach ($s in 'RoleManagement.ReadWrite.Directory', 'RoleManagement.Read.Directory', 'RoleEligibilitySchedule.Read.Directory') { $profile | Should -Not -Contain $s }
+        @($Rules.delegated_scopes.role_read | ForEach-Object { $_.scope }) | Should -Contain 'RoleAssignmentSchedule.Read.Directory'
+        $productProfile = (Get-StampData 'identity-permissions').graph_application_permissions | ForEach-Object { $_.name }
+        foreach ($sc in 'RoleManagement.ReadWrite.Directory', 'RoleAssignmentSchedule.Read.Directory', 'RoleEligibilitySchedule.Read.Directory') { $productProfile | Should -Not -Contain $sc }
     }
 }

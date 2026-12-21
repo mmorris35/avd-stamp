@@ -5,7 +5,8 @@
 # What this file reads, and who can edit it (rule 7):
 #   data/breakglass.json          reviewed pull request only
 #   the operator's token scopes   the operator's own sign-in (Graph)
-#   Graph groups, members, users, authentication methods   the tenant, read through the operator's delegated token
+#   Graph groups, members, users, authentication methods, role assignment schedule instances, role eligibility
+#                                 schedules   the tenant, read through the operator's delegated token
 Set-StrictMode -Version Latest
 
 # The one-time password display. Tests inject a writer; a live run opens the terminal device directly, because a
@@ -66,6 +67,27 @@ function Find-BreakGlassGroup {
     return $null
 }
 
+function Get-BreakGlassGaState {
+    # permanent | active-temporary | eligible-only | none, from roleAssignmentScheduleInstances (direct and PIM alike:
+    # assignmentType Assigned or Activated, endDateTime) and roleEligibilitySchedules. Learn pages in data.
+    param([Parameter(Mandatory)] $Operator, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)][string] $PrincipalId)
+    $ga = [string] $Rules.global_administrator.role_definition_id
+    $scope = [string] $Rules.global_administrator.directory_scope_id
+    $instances = @($Operator.ListRoleAssignmentScheduleInstances($PrincipalId) | Where-Object { [string] $_.roleDefinitionId -eq $ga -and [string] $_.directoryScopeId -eq $scope })
+    if (@($instances | Where-Object { [string] $_.assignmentType -ceq 'Assigned' -and [string]::IsNullOrEmpty([string] $_.endDateTime) }).Count -gt 0) { return 'permanent' }
+    if ($instances.Count -gt 0) { return 'active-temporary' }
+    if (@($Operator.ListRoleEligibility($PrincipalId) | Where-Object { [string] $_.roleDefinitionId -eq $ga }).Count -gt 0) { return 'eligible-only' }
+    return 'none'
+}
+
+function Set-BreakGlassPermanentGa {
+    # POST /roleManagement/directory/roleAssignments (a direct assignment has no end date: permanent). A failure stops the
+    # run naming the account and the portal fix; the account is never deleted (review N1).
+    param([Parameter(Mandatory)] $Operator, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)][string] $PrincipalId)
+    try { $null = $Operator.AssignDirectoryRole($PrincipalId, [string] $Rules.global_administrator.role_definition_id, [string] $Rules.global_administrator.directory_scope_id) }
+    catch { throw (New-Refusal 'ga-assign-failed' "refused: Global Administrator could not be assigned to break-glass account $PrincipalId ($($_.Exception.Message)). The account exists; re-run stamp breakglass -Create to repair, or $($Rules.portal_fix)") }
+}
+
 function Invoke-BreakGlass {
     # Discover (always), create what is missing (-Create), then the per-account MFA method read-back.
     param([Parameter(Mandatory)] $Operator, [Parameter(Mandatory)] $Readback, [switch] $Create)
@@ -81,12 +103,29 @@ function Invoke-BreakGlass {
 
     $created = 0
     if ($Create) {
+        # Every -Create path (create and the N1 repair) reads and may write role assignments, so both scope sets are
+        # checked before any of it.
+        $missing = @(Get-MissingDelegatedScopes -Operator $Operator -Required @(@($rules.delegated_scopes.create) + @($rules.delegated_scopes.role_read) | ForEach-Object { $_.scope }))
+        if ($missing.Count -gt 0) { throw (New-Refusal 'scope-missing' "refused: -Create needs delegated scope(s) $($missing -join ', ') (data/breakglass.json delegated_scopes.create and role_read)") }
         $need = $minimum - $members.Count
         if ($group -and $need -le 0) {
             Write-StampLog 'break-glass: nothing to create (the group exists with enough members)'
+            # Review N1: repair an existing member that lacks a PERMANENT Global Administrator assignment (for example a
+            # half-done earlier -Create whose role POST failed), so a re-run can fix it without the portal.
+            foreach ($m in $members) {
+                if ((Get-BreakGlassGaState -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)) -ne 'permanent') {
+                    Set-BreakGlassPermanentGa -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)
+                    Write-StampLog "break-glass account $($m.id): permanent Global Administrator assigned (repair)"
+                }
+            }
         } else {
-            $missing = @(Get-MissingDelegatedScopes -Operator $Operator -Required @($rules.delegated_scopes.create | ForEach-Object { $_.scope }))
-            if ($missing.Count -gt 0) { throw (New-Refusal 'scope-missing' "refused: -Create needs delegated scope(s) $($missing -join ', ') (data/breakglass.json delegated_scopes.create)") }
+            # Review N2: the operator must ACTIVELY hold a role that may assign Global Administrator, or the role POST would
+            # fail after the account and its password already exist. Checked before anything is written.
+            $mine = @($Operator.ListRoleAssignmentScheduleInstances([string] $Operator.GetMyObjectId()))
+            $allowed = @($rules.operator_may_assign.role_definition_ids.Keys)
+            if (@($mine | Where-Object { [string] $_.roleDefinitionId -in $allowed -and [string] $_.directoryScopeId -eq '/' }).Count -eq 0) {
+                throw (New-Refusal 'operator-cannot-assign-ga' "refused: the operator holds neither Global Administrator nor Privileged Role Administrator (active), so Global Administrator could not be assigned. Nothing was created.")
+            }
             # The display channel is opened BEFORE anything is created: a password that cannot be shown must not exist.
             $writer = Open-OneTimeSecretWriter
             $domain = [string] $Operator.GetDefaultDomain()
@@ -114,7 +153,7 @@ function Invoke-BreakGlass {
                 # Review B1 (PR #11): an emergency account must hold an ACTIVE, permanent Global Administrator assignment,
                 # or it cannot undo a Conditional Access lockout. POST /roleManagement/directory/roleAssignments under
                 # the operator's delegated RoleManagement.ReadWrite.Directory (data/breakglass.json global_administrator).
-                $Operator.AssignDirectoryRole([string] $user.id, [string] $rules.global_administrator.role_definition_id, [string] $rules.global_administrator.directory_scope_id)
+                Set-BreakGlassPermanentGa -Operator $Operator -Rules $rules -PrincipalId ([string] $user.id)
                 $created++
                 Write-StampLog "break-glass account created, added to the group and assigned Global Administrator: $($user.id)"
             }
@@ -145,26 +184,23 @@ function Invoke-BreakGlass {
         Write-StampLog "break-glass account $($m.id): MFA method registered: $shown"
         $Readback.objects += , ([ordered]@{ id = [string] $m.id; type = 'breakglass-account'; state = $(if ($registered.Count -gt 0) { 'mfa-registered' } else { 'mfa-none' }); method = $shown })
     }
-    # Review B1: every member must hold an ACTIVE Global Administrator assignment at directory scope. Eligible-only (PIM)
-    # is named and fails, because activating it needs MFA and passes through Conditional Access.
+    # Review B1 (PR #11, two rounds): every member must hold a PERMANENT Global Administrator assignment (data
+    # global_administrator.permanent_rule). An activation or a time-bound assignment lapses; eligible-only needs PIM
+    # activation, which needs MFA and passes through Conditional Access.
     $roleScopes = @($rules.delegated_scopes.role_read | ForEach-Object { $_.scope })
     $missing = @(Get-MissingDelegatedScopes -Operator $Operator -Required $roleScopes)
     if ($missing.Count -gt 0) {
         Write-StampLog "role check: NOT READ (scope $($missing -join ', '))"
         throw (New-Refusal 'role-not-read' "role check: NOT READ (scope $($missing -join ', ')): the operator token lacks the delegated scope named in data/breakglass.json")
     }
-    $ga = [string] $rules.global_administrator.role_definition_id
-    $gaScope = [string] $rules.global_administrator.directory_scope_id
-    $withoutActive = 0
+    $withoutPermanent = 0
     foreach ($m in $members) {
-        $active = @($Operator.ListActiveRoleAssignments([string] $m.id) | Where-Object { [string] $_.roleDefinitionId -eq $ga -and [string] $_.directoryScopeId -eq $gaScope })
-        $eligible = @($Operator.ListRoleEligibility([string] $m.id) | Where-Object { [string] $_.roleDefinitionId -eq $ga })
-        $gaState = if ($active.Count -gt 0) { 'active' } elseif ($eligible.Count -gt 0) { 'eligible-only' } else { 'none' }
-        if ($gaState -ne 'active') { $withoutActive++ }
+        $gaState = Get-BreakGlassGaState -Operator $Operator -Rules $rules -PrincipalId ([string] $m.id)
+        if ($gaState -ne 'permanent') { $withoutPermanent++ }
         Write-StampLog "break-glass account $($m.id): Global Administrator: $gaState"
         $Readback.objects += , ([ordered]@{ id = [string] $m.id; type = 'breakglass-role'; state = $gaState })
     }
     if (-not $group) { throw (New-Refusal 'breakglass-missing' "refused: no group named '$($rules.group_display_name)' exists; run stamp breakglass -Create under the operator's sign-in") }
-    if ($withoutActive -gt 0) { throw (New-Refusal 'breakglass-no-active-ga' "refused: $withoutActive break-glass account(s) hold no ACTIVE Global Administrator assignment (eligible-only does not count)") }
+    if ($withoutPermanent -gt 0) { throw (New-Refusal 'breakglass-no-permanent-ga' "refused: $withoutPermanent break-glass account(s) hold no PERMANENT Global Administrator assignment (assigned, at '/', no end date; an activation, a time-bound assignment or eligible-only does not count). Fix: stamp breakglass -Create (repairs it), or $($rules.portal_fix)") }
     if ($members.Count -lt $minimum) { throw (New-Refusal 'breakglass-short' "refused: the break-glass group has $($members.Count) member(s), minimum $minimum") }
 }
