@@ -1,0 +1,331 @@
+{
+  "comment": "Conditional Access templates as DATA (design v1k sections 3.1, 3.2(b), 11 and 13; job J4). modules/ca renders one azuread_conditional_access_policy per template; no condition, value or application id is a literal in .tf. Every policy is created with state enabledForReportingButNotEnforced (enforce is a later, separate step). The module itself adds the emergency-access group to every policy's users.exclude_groups: it is not a template field and not an input. Exclusions are deny by default: per template, allowed_exclusions lists, for each exclusion field, exactly what may be in it; a field not listed must be empty, and any other value fails the plan by policy, field and value. Symbolic tokens: 'operator' in users.exclude_users resolves to var.operator_user_object_id (device-class templates only; the module refuses it elsewhere in code). Sources were read on 2026-12-21.",
+  "schema_version": 1,
+  "sources": {
+    "templates": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-policy-common",
+    "emergency_access": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access",
+    "device_filters": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices",
+    "target_resources": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-cloud-apps",
+    "role_template_ids": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference",
+    "provider": "hashicorp/azuread 3.10.0 docs/resources/conditional_access_policy.md (state values enabled, disabled, enabledForReportingButNotEnforced; conditions.users.excluded_groups; grant_controls.authentication_strength_policy_id prefixed /policies/authenticationStrengthPolicies/)"
+  },
+  "state": {
+    "report_only": "enabledForReportingButNotEnforced",
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-report-only"
+  },
+  "emergency_group": {
+    "minimum_members": 2,
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access (Create two or more emergency access accounts ... cloud-only accounts)"
+  },
+  "apply": {
+    "parallelism": 1,
+    "targets": [
+      "module.authstrength",
+      "module.ca"
+    ],
+    "reason": "Conditional Access and authentication strength policy writes are rate limited to about one request per second (design v1k section 1, azuread row). The wrapper applies these two modules first, as their own stage, with -parallelism=1; the rest of the root follows at the default parallelism."
+  },
+  "strength_id_prefix": "/policies/authenticationStrengthPolicies/",
+  "applications": {
+    "all": "All",
+    "admin_portals": {
+      "id": "MicrosoftAdminPortals",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-cloud-apps#microsoft-admin-portals"
+    }
+  },
+  "admin_roles": {
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-old-require-mfa-admin-portals (the roles Microsoft lists at a minimum) and https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference (template ids)",
+    "template_ids": {
+      "Global Administrator": "62e90394-69f5-4237-9190-012177145e10",
+      "Application Administrator": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+      "Authentication Administrator": "c4e39bd9-1100-46d3-8c65-fb160da0071f",
+      "Billing Administrator": "b0f54661-2d74-4c50-afa3-1ec803f12efe",
+      "Cloud Application Administrator": "158c047a-c907-4556-b7ef-446551a6b5f7",
+      "Conditional Access Administrator": "b1be1c3e-b65d-4f19-8427-f6fa0d97feb9",
+      "Exchange Administrator": "29232cdf-9323-42fd-ade2-1d097af3e4de",
+      "Helpdesk Administrator": "729827e3-9c14-49f7-bb1b-9608f156bbb8",
+      "Password Administrator": "966707d0-3269-4727-9be2-8c3a10f19b9d",
+      "Privileged Authentication Administrator": "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",
+      "Privileged Role Administrator": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+      "Security Administrator": "194ae4cb-b126-40b2-bd5b-6091b380977d",
+      "SharePoint Administrator": "f28a1f50-f6e7-4571-818b-6a12f2af6b6c",
+      "User Administrator": "fe930be7-5e62-47db-91af-98c3a49a38b1"
+    }
+  },
+  "device_class": {
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices (attributes enrollmentProfileName, trustType, operatingSystem, deviceId; operators -in, -eq; behaviour table: positive operators do not apply to an unregistered device, so an unregistered device is not excluded and is blocked)",
+    "autopilot_profile_names": [
+      "Stamp Autopilot"
+    ],
+    "trust_type": "AzureAD",
+    "operating_system": "Windows",
+    "rule_template": "(device.enrollmentProfileName -in [PROFILES] -and device.trustType -eq \"TRUST\" -and device.operatingSystem -eq \"OS\") -or device.deviceId -in [VMIDS]"
+  },
+  "sign_in_frequency": {
+    "hours": 12,
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/howto-conditional-access-session-lifetime",
+    "period": "hours"
+  },
+  "templates": {
+    "mfa-all-users": {
+      "display_name": "MFA for all users (custom strength)",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-mfa-strength",
+      "all_users_all_apps_invariant": true,
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "authentication_strength": true
+      },
+      "allowed_exclusions": {}
+    },
+    "compliant-device": {
+      "display_name": "Require a compliant device",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "compliantDevice"
+        ]
+      },
+      "allowed_exclusions": {}
+    },
+    "block-legacy-auth": {
+      "display_name": "Block legacy authentication",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "exchangeActiveSync",
+        "other"
+      ],
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {}
+    },
+    "block-unknown-platforms": {
+      "display_name": "Block unknown or unsupported device platforms",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "platforms": {
+        "include_platforms": [
+          "all"
+        ],
+        "exclude_platforms": [
+          "android",
+          "iOS",
+          "windows",
+          "macOS",
+          "linux"
+        ]
+      },
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {
+        "platforms.excluded_platforms": [
+          "android",
+          "iOS",
+          "windows",
+          "macOS",
+          "linux"
+        ]
+      }
+    },
+    "sign-in-frequency": {
+      "display_name": "Sign-in frequency",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/howto-conditional-access-session-lifetime",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "session": {
+        "sign_in_frequency_from_data": true
+      },
+      "allowed_exclusions": {}
+    },
+    "admin-portals-mfa": {
+      "display_name": "MFA for admins on Microsoft admin portals",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-old-require-mfa-admin-portals",
+      "users": {
+        "include_roles_from_data": "admin_roles"
+      },
+      "applications": {
+        "include_applications_from_data": [
+          "admin_portals"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "authentication_strength": true
+      },
+      "allowed_exclusions": {}
+    },
+    "terms-of-use": {
+      "display_name": "Terms of use on Microsoft admin portals",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-require-terms-of-use",
+      "requires_terms_of_use_id": true,
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications_from_data": [
+          "admin_portals"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "terms_of_use": true
+      },
+      "allowed_exclusions": {}
+    },
+    "device-class-block-all": {
+      "display_name": "Device class: block all but Autopilot Windows devices and the stamped VM",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices",
+      "device_class": true,
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_users": [
+          "operator"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "device_filter": {
+        "mode": "exclude",
+        "rule_from_data": true
+      },
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {
+        "users.exclude_users": [
+          "operator"
+        ],
+        "devices.filter_exclude": true
+      }
+    },
+    "device-class-platforms": {
+      "display_name": "Device class: block macOS, iOS, Android, Linux and unknown platforms",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
+      "device_class": true,
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_users": [
+          "operator"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "platforms": {
+        "include_platforms": [
+          "all"
+        ],
+        "exclude_platforms": [
+          "windows"
+        ]
+      },
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {
+        "users.exclude_users": [
+          "operator"
+        ],
+        "platforms.excluded_platforms": [
+          "windows"
+        ]
+      }
+    }
+  }
+}

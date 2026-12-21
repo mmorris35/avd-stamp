@@ -1,0 +1,42 @@
+{
+  "comment": "Break-glass (emergency access) rules for lib/breakglass.ps1 and the read-back (design v1k section 3.1, NEXT-BATCH NB5, J4 checks 11 and 12). The accounts and their group live OUTSIDE Terraform state. `stamp breakglass` discovers the group by display name and reports counts; with -Create, under the OPERATOR's delegated sign-in (never the stamp identity, whose profile has no user- or group-write permission), it creates cloud-only accounts until the group has minimum_members members, with long random passwords generated locally and shown once on the console. Nothing here is ever deleted by the stamp. Sources read 2026-12-21.",
+  "schema_version": 1,
+  "group_display_name": "Emergency Access",
+  "group_mail_nickname": "emergencyaccess",
+  "account_display_name_prefix": "Emergency Access ",
+  "account_mail_nickname_prefix": "emergency-access-",
+  "minimum_members": 2,
+  "password_length": 48,
+  "learn": {
+    "emergency_access": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access (two or more cloud-only *.onmicrosoft.com accounts; excluded from Conditional Access; strong authentication different from other admin accounts)",
+    "create_user": "https://learn.microsoft.com/en-us/graph/api/user-post-users",
+    "create_group": "https://learn.microsoft.com/en-us/graph/api/group-post-groups",
+    "add_member": "https://learn.microsoft.com/en-us/graph/api/group-post-members",
+    "list_methods": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods"
+  },
+  "delegated_scopes": {
+    "comment": "Scopes the OPERATOR's delegated token must carry. None of these is in the product identity's profile (data/identity-permissions.json) and none is added there: the break-glass work runs as the signed-in operator. Least-privileged values from each Learn page's delegated column.",
+    "discover": [
+      { "scope": "Group.Read.All", "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#groupreadall" }
+    ],
+    "create": [
+      { "scope": "User.Create", "learn": "https://learn.microsoft.com/en-us/graph/api/user-post-users#permissions" },
+      { "scope": "Group.ReadWrite.All", "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-groups#permissions" },
+      { "scope": "GroupMember.ReadWrite.All", "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-members#permissions" }
+    ],
+    "method_read": [
+      { "scope": "UserAuthenticationMethod.Read.All", "learn": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods#permissions-acting-on-other-users" }
+    ]
+  },
+  "method_types": {
+    "comment": "Graph authenticationMethod @odata.type values the read-back reports as 'MFA method registered: <type>'. Anything else registered (password, email, phone) counts as none.",
+    "mfa": {
+      "#microsoft.graph.fido2AuthenticationMethod": "fido2",
+      "#microsoft.graph.hardwareOathAuthenticationMethod": "hardwareOath",
+      "#microsoft.graph.softwareOathAuthenticationMethod": "softwareOath",
+      "#microsoft.graph.microsoftAuthenticatorAuthenticationMethod": "microsoftAuthenticator",
+      "#microsoft.graph.windowsHelloForBusinessAuthenticationMethod": "windowsHelloForBusiness",
+      "#microsoft.graph.x509CertificateAuthenticationMethod": "x509Certificate"
+    }
+  }
+}

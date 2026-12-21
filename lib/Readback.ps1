@@ -17,7 +17,7 @@ function New-Readback {
         mode_change    = $null
         tenant_id      = $null
         state_network  = [ordered]@{ public_network_access = 'unknown'; stamp_rules_remaining = 0; leftover_rules_removed = 0 }
-        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0 }
+        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0; ca_policies_report_only = 0; ca_policies_not_report_only = 0; ca_policies_without_emergency_exclusion = 0; breakglass_members = 0; breakglass_accounts_created = 0 }
         objects        = @()
     }
 }

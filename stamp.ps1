@@ -3,8 +3,10 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1k.md sections 3, 9, 15 and 16.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>]
+  stamp.ps1 <verb> [-Values <path>] [-Create]
   verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass
+  breakglass discovers the emergency-access group and its members under the OPERATOR's delegated sign-in and reports
+  counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
   rule-name prefix) is read from data/*.json. The operator's own inputs come from the values file, which is never
   committed. Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb, 69 verb not built yet.
@@ -12,14 +14,19 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string] $Verb,
-    [string] $Values = (Join-Path '.stamp' 'values.json')
+    [string] $Values = (Join-Path '.stamp' 'values.json'),
+    [switch] $Create
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients') {
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'breakglass') {
     . (Join-Path $PSScriptRoot 'lib' "$f.ps1")
+}
+if ($env:STAMP_FAKE_CONSOLE -and $env:STAMP_FAKE_CLIENTS) {
+    # Offline harness only (fakes active): the one-time break-glass display goes to standard output instead of the terminal device.
+    $script:BreakGlassSecretWriter = [Console]::Out
 }
 if ($env:STAMP_FAKE_CLIENTS) {
     # Offline harness only: fake Graph, storage, network and Terraform. The read-back records clients = "fake".
@@ -40,7 +47,7 @@ $Verbs = @{
     'verify-clean' = 'built'
     'enforce'      = 'not built yet: enforce (the evidence gate is J7)'
     'bootstrap'    = 'not built yet: bootstrap (J3)'
-    'breakglass'   = 'not built yet: breakglass (J4)'
+    'breakglass'   = 'built'
 }
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
@@ -73,7 +80,7 @@ function Get-LatestPlanRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId)
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass)
     $priorDir = Resolve-PriorRecordsDir -Dir $V.prior_records_dir
     $stateDir = Resolve-PriorRecordsDir -Dir $V.state_dir   # the same rule: state never lives in the repo tree
     $account = [string] $V.state_storage_account
@@ -120,7 +127,9 @@ function Invoke-StampVerb {
                     $Readback.counts.prior_records_written++
                 }
                 $Readback.objects += , ([ordered]@{ id = $sdId; type = 'singleton'; state = 'recorded' })
-                $applied = $Clients.terraform.Apply($plan.run_id)
+                # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
+                $stages = @(Get-TerraformApplyStages)
+                $applied = $Clients.terraform.Apply($plan.run_id, $stages)
                 $Readback.counts.resources_changed = [int] $applied.resources_changed
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value ([ordered]@{ profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($sdId); applied_at = (Get-Date).ToUniversalTime().ToString('o') })
             } | Out-Null
@@ -156,10 +165,17 @@ function Invoke-StampVerb {
                         $Readback.objects += , ([ordered]@{ id = [string] $id; type = 'singleton'; state = $state })
                     }
                 }
+                # J4 check 12: every stamped policy report-only with the emergency group excluded; the strength equal to data.
+                $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
+                Invoke-CaReadback -Graph $Clients.graph -Readback $Readback -AllowDeviceBasedPush $allowPush
             } | Out-Null
             if (@($Readback.objects | Where-Object { $_.state -eq 'MISSING' }).Count -gt 0) {
                 throw (New-Refusal 'readback-missing' 'read-back found MISSING entries (design section 9)')
             }
+        }
+        'breakglass' {
+            # Under the operator's delegated sign-in (NB5), outside state: discover, create what is missing with -Create, read methods back.
+            Invoke-BreakGlass -Operator $Clients.operator -Readback $Readback -Create:$CreateBreakGlass
         }
         'verify-clean' {
             $left = @($Clients.graph.ListStampObjects())
@@ -183,7 +199,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
 } catch {

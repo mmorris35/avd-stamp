@@ -1,0 +1,54 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): block-unknown-platforms excludes guests (check 5)",
+  "templates": {
+    "block-unknown-platforms": {
+      "display_name": "Block unknown or unsupported device platforms",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_guests_or_external_users": {
+          "guest_or_external_user_types": [
+            "b2bCollaborationGuest"
+          ]
+        }
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "platforms": {
+        "include_platforms": [
+          "all"
+        ],
+        "exclude_platforms": [
+          "android",
+          "iOS",
+          "windows",
+          "macOS",
+          "linux"
+        ]
+      },
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {
+        "platforms.excluded_platforms": [
+          "android",
+          "iOS",
+          "windows",
+          "macOS",
+          "linux"
+        ]
+      }
+    }
+  }
+}

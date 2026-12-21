@@ -170,7 +170,12 @@
         "resources_changed",
         "prior_records_written",
         "prior_records_verified",
-        "objects_left"
+        "objects_left",
+        "ca_policies_report_only",
+        "ca_policies_not_report_only",
+        "ca_policies_without_emergency_exclusion",
+        "breakglass_members",
+        "breakglass_accounts_created"
       ],
       "properties": {
         "resources_planned": {
@@ -190,6 +195,26 @@
           "minimum": 0
         },
         "objects_left": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ca_policies_report_only": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ca_policies_not_report_only": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ca_policies_without_emergency_exclusion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breakglass_members": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breakglass_accounts_created": {
           "type": "integer",
           "minimum": 0
         }
@@ -223,8 +248,17 @@
               "record-verified",
               "left",
               "planned",
-              "changed"
+              "changed",
+              "created",
+              "mfa-registered",
+              "mfa-none",
+              "not-read"
             ]
+          },
+          "method": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{1,64}$",
+            "description": "break-glass accounts only: the MFA method type registered, or none; never a secret"
           }
         }
       }

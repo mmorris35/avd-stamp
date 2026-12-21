@@ -1,0 +1,54 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): device-class-platforms excludes the stamp-admin group, even allow-listed (check 6: refused in code)",
+  "templates": {
+    "device-class-platforms": {
+      "display_name": "Device class: block macOS, iOS, Android, Linux and unknown platforms",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
+      "device_class": true,
+      "users": {
+        "include_users": [
+          "All"
+        ],
+        "exclude_users": [
+          "operator"
+        ],
+        "exclude_groups": [
+          "stamp-admin"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "platforms": {
+        "include_platforms": [
+          "all"
+        ],
+        "exclude_platforms": [
+          "windows"
+        ]
+      },
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {
+        "users.exclude_users": [
+          "operator"
+        ],
+        "platforms.excluded_platforms": [
+          "windows"
+        ],
+        "users.exclude_groups": [
+          "stamp-admin"
+        ]
+      }
+    }
+  }
+}

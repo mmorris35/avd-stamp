@@ -12,7 +12,8 @@ function New-NotBuiltClient {
 }
 
 function New-StampClients {
-    # Returns @{ graph; storage; network; terraform; kind }.
+    # Returns @{ graph; operator; storage; network; terraform; kind }. graph is the stamp identity; operator is the signed-in
+    # operator's delegated Graph client (break-glass only, design section 3.1 / NB5).
     if ($env:STAMP_FAKE_CLIENTS) {
         # The fake file is dot-sourced by the entry script (a dot-source inside a function dies with the function).
         if (-not (Get-Command New-FakeClients -ErrorAction SilentlyContinue)) { throw (New-Refusal 'fake-clients-missing' "STAMP_FAKE_CLIENTS is set but New-FakeClients is not loaded: $($env:STAMP_FAKE_CLIENTS)") }
@@ -22,7 +23,8 @@ function New-StampClients {
     }
     return @{
         kind      = 'live'
-        graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSecurityDefaults', 'ListStampObjects'
+        graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSecurityDefaults', 'ListStampObjects', 'FindGroupByDisplayName', 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies'
+        operator  = New-NotBuiltClient -Name 'OperatorGraph' -Methods 'GetScopes', 'GetDefaultDomain', 'FindGroupByDisplayName', 'ListGroupMembers', 'CreateGroup', 'CreateUser', 'AddGroupMember', 'ListUserAuthenticationMethods'
         storage   = New-NotBuiltClient -Name 'Storage' -Methods 'ListIpRules', 'AddIpRule', 'RemoveIpRule', 'SetPublicNetworkAccess', 'GetPublicNetworkAccess', 'ProbeBlob'
         network   = New-NotBuiltClient -Name 'Network' -Methods 'GetEgressAddress'
         terraform = New-NotBuiltClient -Name 'Terraform' -Methods 'Plan', 'Apply', 'Destroy'

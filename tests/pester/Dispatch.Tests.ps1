@@ -13,7 +13,7 @@ Describe 'stamp.ps1 dispatch' {
         $r.output | Should -Match 'no verb given'
     }
     It 'refuses <verb> with "not built yet: <verb>" and a non-zero exit' -ForEach @(
-        @{ verb = 'bootstrap' }, @{ verb = 'breakglass' }, @{ verb = 'enforce' }
+        @{ verb = 'bootstrap' }, @{ verb = 'enforce' }
     ) {
         $r = Invoke-Stamp -Verb $verb
         $r.exit | Should -Be 69

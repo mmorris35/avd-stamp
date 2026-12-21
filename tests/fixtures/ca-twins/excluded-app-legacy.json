@@ -1,0 +1,33 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): block-legacy-auth excludes an application (check 5)",
+  "templates": {
+    "block-legacy-auth": {
+      "display_name": "Block legacy authentication",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ],
+        "exclude_applications": [
+          "00000003-0000-0000-c000-000000000000"
+        ]
+      },
+      "client_app_types": [
+        "exchangeActiveSync",
+        "other"
+      ],
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "block"
+        ]
+      },
+      "allowed_exclusions": {}
+    }
+  }
+}
