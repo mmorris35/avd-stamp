@@ -406,11 +406,25 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
             $claims.sub | Should -BeExactly 'app-y'
             $claims.jti | Should -BeExactly 'jti-z'
             ($claims.exp - $claims.nbf) | Should -Be 600
+            $claims.nbf | Should -Be (1700000000 - 60)   # N4: 60 s of skew allowance
+            $claims.iat | Should -Be 1700000000
             $rsa = $cert.GetRSAPublicKey()
             $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeTrue
             # twin: one changed claim byte no longer verifies
             $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])x"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeFalse
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'the assertion reaches az only as @<file>, never as a value on a command line (B1: /proc shows argv)' {
+        $login = @($Code | Where-Object { $_ -match '^readonly AGENT_LOGIN_SCRIPT=' })
+        $login.Count | Should -Be 1
+        $login[0] | Should -Match '--federated-token "@\$AZURE_CONFIG_DIR/assertion"'
+        $login[0] | Should -Not -Match '\$\(<|\$\(cat'
+        $login[0] | Should -Match "^readonly AGENT_LOGIN_SCRIPT='set -euo pipefail; "   # N1: a failed login never reaches exec
+        @($Code | Where-Object { $_ -match '\$assertion' -and $_ -notmatch '^\s*(assertion=|\[\[ "\$assertion"|printf ''%s'' "\$assertion" >|unset assertion)' }).Count | Should -Be 0
+    }
+    It 'library mode needs the variable AND a non-root EUID (B2), and is refused when executed as root' {
+        @($Code | Where-Object { $_ -match '^if \[\[ "\$\{FLEET_AZ_LIB:-\}" == "1" && "\$EUID" -ne 0 \]\]; then return 0' }).Count | Should -Be 1
+        @($Code | Where-Object { $_.Contains('FLEET_AZ_LIB') }).Count | Should -Be 1
     }
     It 'refuses while an install-time placeholder remains, and names no real user, tenant or app' {
         $Code | Should -Contain "readonly AGENT_USER='@AGENT_USER@'"

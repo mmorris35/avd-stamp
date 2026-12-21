@@ -72,20 +72,23 @@ b64url() {
 build_assertion() {
     # v3 change 1: ONE RS256 client assertion signed with the PEM (design v1k section 14, proved by S1 on 2026-12-20):
     # header {alg RS256, typ JWT, x5t#S256}, claims {aud token endpoint, iss = sub = app id, jti, nbf, iat, exp}.
+    # nbf is now - 60 so a little clock skew on this host is not rejected; exp - nbf is the lifetime (review N4).
     # Args: pem tenant app_id lifetime_seconds now_epoch jti. Prints the compact JWT. Reads the PEM twice (cert, sign).
     local pem="$1" tenant="$2" app="$3" life="$4" now="$5" jti="$6"
     local x5t header claims input sig
     x5t="$("$OPENSSL_BIN" x509 -in "$pem" -outform der | "$OPENSSL_BIN" dgst -sha256 -binary | b64url)"
     header="{\"alg\":\"RS256\",\"typ\":\"JWT\",\"x5t#S256\":\"${x5t}\"}"
-    claims="{\"aud\":\"https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token\",\"iss\":\"${app}\",\"sub\":\"${app}\",\"jti\":\"${jti}\",\"nbf\":${now},\"iat\":${now},\"exp\":$((now + life))}"
+    claims="{\"aud\":\"https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token\",\"iss\":\"${app}\",\"sub\":\"${app}\",\"jti\":\"${jti}\",\"nbf\":$((now - 60)),\"iat\":${now},\"exp\":$((now - 60 + life))}"
     input="$(printf '%s' "$header" | b64url).$(printf '%s' "$claims" | b64url)"
     sig="$(printf '%s' "$input" | "$OPENSSL_BIN" dgst -sha256 -sign "$pem" -binary | b64url)"
     printf '%s.%s' "$input" "$sig"
 }
 
-# Tests source this file with FLEET_AZ_LIB=1 to reach build_assertion; when the file is EXECUTED (sudo), `return`
-# fails silently and the run continues to the root checks (sudo's env_reset strips the variable anyway).
-if [[ "${FLEET_AZ_LIB:-}" == "1" ]]; then return 0 2>/dev/null || true; fi
+# Tests SOURCE this file with FLEET_AZ_LIB=1, as a non-root user, to reach build_assertion. The library return needs
+# all three: the variable, a non-root EUID (review B2: production always runs as root under sudo, so it can never
+# take this path even if sudoers ever kept the variable), and being sourced (when EXECUTED, `return` fails silently
+# and the run continues to the root checks).
+if [[ "${FLEET_AZ_LIB:-}" == "1" && "$EUID" -ne 0 ]]; then return 0 2>/dev/null || true; fi
 
 [[ "$(id -u)" == "0" ]] || refuse 'not-root: run through sudo'
 for v in "$AGENT_USER" "$TENANT_ID" "$APP_ID" "$PEM_PATH"; do
@@ -114,7 +117,11 @@ esac
 # agent, with a clean environment. The agent-side script is a readonly string: the caller's arguments reach only the
 # tool, as argv after it, never inside the script text. In tool mode it first signs in with the assertion
 # (az login --federated-token: azure-cli sends it as client_assertion), deletes the assertion file, then execs the tool.
-readonly AGENT_LOGIN_SCRIPT='set -euo pipefail; "$FLEET_AZ" login --service-principal --username "$FLEET_APP_ID" --tenant "$FLEET_TENANT_ID" --federated-token "$(< "$AZURE_CONFIG_DIR/assertion")" --allow-no-subscriptions --output none; rm -f -- "$AZURE_CONFIG_DIR/assertion"; exec "$@"'
+# The token goes as @<file>, never as its value: /proc on this host shows every process's argv to every user, so the
+# JWT must not appear on a command line (review B1). azure-cli expands a leading @ into the file's contents for every
+# argument (azure.cli.core.commands._expand_file_prefixed_files). set -e: a failed sign-in stops before the tool runs
+# and the script exits with az's code (review N1).
+readonly AGENT_LOGIN_SCRIPT='set -euo pipefail; "$FLEET_AZ" login --service-principal --username "$FLEET_APP_ID" --tenant "$FLEET_TENANT_ID" --federated-token "@$AZURE_CONFIG_DIR/assertion" --allow-no-subscriptions --output none; rm -f -- "$AZURE_CONFIG_DIR/assertion"; exec "$@"'
 readonly AGENT_PLAIN_SCRIPT='set -euo pipefail; exec "$@"'
 drop_to_agent() {
     local dir="$1" script="$2"
