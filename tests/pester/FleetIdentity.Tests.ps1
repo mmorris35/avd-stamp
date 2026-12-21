@@ -327,11 +327,14 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3, C1)' {
         $after = @($lines[($handover[0] + 1)..($lines.Count - 1)] | Where-Object { $_ -notmatch '^\s*#' })
         @($after | Where-Object { $_ -match '\b(chmod|chown|touch|cp|mv|tee|ln)\b[^\n]*\$work_dir' -or $_ -match '>\s*"?\$work_dir' }).Count | Should -Be 0
     }
-    It 'allows exactly az and terraform by literal compare, mapped to fixed absolute paths' {
+    It 'allows exactly az, terraform and pwsh by literal compare, mapped to fixed absolute paths' {
         $Code | Should -Contain "readonly AZ_BIN='/usr/bin/az'"
         $Code | Should -Contain "readonly TF_BIN='/usr/local/bin/terraform'"
         $Code | Should -Contain '    az) tool="$AZ_BIN" ;;'
         $Code | Should -Contain '    terraform) tool="$TF_BIN" ;;'
+        $Code | Should -Contain "readonly PWSH_BIN='/usr/bin/pwsh'"
+        $Code | Should -Contain '    pwsh) tool="$PWSH_BIN" ;;'
+        @($Code | Where-Object { $_ -match '^\s+[a-z-]+\) (tool|mode)=' }).Count | Should -Be 4   # az, terraform, pwsh, --whoami: nothing else
         ($Code -match '^\s*\*\) refuse "tool-not-allowed').Count | Should -Be 1
     }
     It 'every line that passes "$@" is the one runuser drop line or the call into it: root never runs the arguments' {

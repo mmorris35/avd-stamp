@@ -29,6 +29,9 @@ readonly PEM_PATH='@PEM_PATH@'
 # --- fixed absolute paths (design v2 section 3 step 2) ------------------------------------------------------------
 readonly AZ_BIN='/usr/bin/az'
 readonly TF_BIN='/usr/local/bin/terraform'
+# pwsh runs the rehearsal scripts (Start-/Stop-Rehearsal.ps1), which call az and terraform as children under the same
+# AZURE_CONFIG_DIR. It runs ONLY as the agent user, through the same drop line; root never runs it.
+readonly PWSH_BIN='/usr/bin/pwsh'
 readonly ID_BIN='/usr/bin/id'
 readonly RUNUSER_BIN='/usr/sbin/runuser'
 readonly ENV_BIN='/usr/bin/env'
@@ -62,15 +65,16 @@ readonly AGENT_HOME="/home/${AGENT_USER}"
 [[ "${SUDO_USER:-}" == "$AGENT_USER" ]] || refuse 'sudo-user: only the agent user may run this wrapper'
 
 # Step 2: the tool, by literal compare.
-[[ $# -ge 1 ]] || refuse 'usage: az|terraform|--whoami [arguments]'
+[[ $# -ge 1 ]] || refuse 'usage: az|terraform|pwsh|--whoami [arguments]'
 requested="$1"
 shift
 mode='tool'
 case "$requested" in
     az) tool="$AZ_BIN" ;;
     terraform) tool="$TF_BIN" ;;
+    pwsh) tool="$PWSH_BIN" ;;
     --whoami) mode='whoami'; tool="$ID_BIN" ;;
-    *) refuse "tool-not-allowed: $(printf '%q' "$requested") (only az, terraform or --whoami)" ;;
+    *) refuse "tool-not-allowed: $(printf '%q' "$requested") (only az, terraform, pwsh or --whoami)" ;;
 esac
 
 # Step 6: the one drop line. Every path (az, terraform, --whoami) runs the tool through this function.
