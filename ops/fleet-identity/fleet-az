@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# fleet-az: the root-owned sudo wrapper for the fleet-test workload identity (fleet identity design v2 section 3, B1,
-# with review condition C1). NOT installed by this repository: the key host's root installs a copy with the values
-# below filled in, root:root 0755, records its sha256, and adds exactly one sudoers line naming it, for example
+# fleet-az: the root-owned sudo wrapper for the fleet-test workload identity (fleet identity design v2 section 3 with
+# the v3 delta: B1, C1, review R1). NOT installed by this repository: the key host's root installs a copy with the
+# values below filled in, root:root 0755, records its sha256, and adds exactly one sudoers line naming it, for example
 #   <agent user> ALL=(root) NOPASSWD: /usr/local/bin/<wrapper name>
 # What it does, in order:
 #   1. refuses unless SUDO_USER is the agent user (the identity to drop to comes from SUDO_USER, never from a flag);
-#   2. allows exactly "az" or "terraform" as the first argument, by literal compare, mapped to fixed absolute paths
-#      (and "--whoami", the install self-test);
-#   3. makes a fresh 0700 dir with mktemp -d, removed by a trap on EXIT, INT and TERM;
-#   4. as root, runs only `az login --service-principal --certificate <pem>` into that dir;
+#   2. allows exactly "az", "terraform" or "pwsh" as the first argument, by literal compare, mapped to fixed absolute
+#      paths (and "--whoami", the install self-test);
+#   3. makes a fresh 0700 dir with mktemp -d, removed by a trap on EXIT, INT, TERM, HUP, QUIT and PIPE;
+#   4. as root, uses the PEM only to sign ONE RS256 client assertion (x5t#S256, 600 s, nbf now - 60) into that dir;
+#      no az runs as root (azure-cli re-reads a certificate file on every token request);
 #   C1. scans the dir for 'PRIVATE KEY' and for the PEM's own key lines; any hit deletes the dir and refuses;
-#   5. chowns the dir to the agent user (still 0700);
-#   6. drops to the agent user with a clean environment (drop_to_agent: the ONE function every path calls) and runs the
-#      tool there with the caller's arguments; root never runs them;
-#   7. returns the tool's exit code; the trap deletes the dir and the token with it.
-# A token from step 4 lives about one hour and cannot be refreshed (the agent user cannot read the PEM): one call is
-# good for one token lifetime (README, C2).
+#   5. chowns the dir to the agent user (still 0700); after this, root touches the dir by path only in the trap's rm;
+#   6. drops to the agent user with a clean environment (drop_to_agent: the ONE function every path calls), where a
+#      readonly script runs `az login --federated-token @<file>` (never the token on argv), deletes the file, and
+#      execs the tool with the caller's arguments as argv; root never runs them;
+#   7. returns the tool's exit code; the trap deletes the dir and the token cache with it.
+# One call is good for one assertion window: tokens obtained in the first 10 minutes live about an hour (README, C2).
 set -euo pipefail
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -76,7 +77,14 @@ build_assertion() {
     # Args: pem tenant app_id lifetime_seconds now_epoch jti. Prints the compact JWT. Reads the PEM twice (cert, sign).
     local pem="$1" tenant="$2" app="$3" life="$4" now="$5" jti="$6"
     local x5t header claims input sig
+    # NB11: the certificate must parse BEFORE its thumbprint is taken. A length check alone is not enough: a failed
+    # read hashes the empty input, whose base64url SHA-256 (47DEQpj8...) is also 43 characters. Functions called in a
+    # `||` or `$( )` context run without set -e, so every step checks its own status.
+    "$OPENSSL_BIN" x509 -in "$pem" -noout 2>/dev/null \
+        || { printf 'fleet-az: refused: x5t-unreadable: no certificate could be read from the PEM\n' >&2; return 1; }
     x5t="$("$OPENSSL_BIN" x509 -in "$pem" -outform der | "$OPENSSL_BIN" dgst -sha256 -binary | b64url)"
+    [[ ${#x5t} -eq 43 && "$x5t" != '47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU' ]] \
+        || { printf 'fleet-az: refused: x5t-unreadable: the certificate thumbprint could not be computed from the PEM\n' >&2; return 1; }
     header="{\"alg\":\"RS256\",\"typ\":\"JWT\",\"x5t#S256\":\"${x5t}\"}"
     claims="{\"aud\":\"https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token\",\"iss\":\"${app}\",\"sub\":\"${app}\",\"jti\":\"${jti}\",\"nbf\":$((now - 60)),\"iat\":${now},\"exp\":$((now - 60 + life))}"
     input="$(printf '%s' "$header" | b64url).$(printf '%s' "$claims" | b64url)"
