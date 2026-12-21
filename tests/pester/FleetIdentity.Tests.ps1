@@ -367,7 +367,8 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
         @($pem | Where-Object { $_ -match '^\s*assertion="\$\(build_assertion "\$PEM_PATH" ' }).Count | Should -Be 1
         @($pem | Where-Object { $_ -match '^\s*key_lines="\$\("\$AWK_BIN" ' }).Count | Should -Be 1
         ($Code -match '--certificate').Count | Should -Be 0
-        @($Code | Where-Object { $_ -match '"\$AZ_BIN"' }).Count | Should -Be 0   # az only ever runs agent-side, as "$FLEET_AZ"
+        # az only ever runs agent-side, as "$FLEET_AZ": "$AZ_BIN" appears only in the tool map and as FLEET_AZ on the drop line
+        @($Code | Where-Object { $_ -match '"\$AZ_BIN"' -and $_ -notmatch '^\s+az\) tool="\$AZ_BIN" ;;$' -and $_ -notmatch 'FLEET_AZ="\$AZ_BIN"' }).Count | Should -Be 0
         @($Code | Where-Object { $_ -match '"\$pem"' }).Count | Should -Be 2       # build_assertion: x509 -outform der, dgst -sign
     }
     It 'C1: after the assertion is written and before the chown, scans for PRIVATE KEY and the PEM key lines; a hit or scan error deletes the dir and refuses' {
@@ -408,7 +409,7 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
             ($claims.exp - $claims.nbf) | Should -Be 600
             $claims.nbf | Should -Be (1700000000 - 60)   # N4: 60 s of skew allowance
             $claims.iat | Should -Be 1700000000
-            $rsa = $cert.GetRSAPublicKey()
+            $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
             $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeTrue
             # twin: one changed claim byte no longer verifies
             $rsa.VerifyData([System.Text.Encoding]::ASCII.GetBytes("$($parts[0]).$($parts[1])x"), (FromB64Url $parts[2]), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) | Should -BeFalse
