@@ -87,6 +87,27 @@ run "root_holds_security_defaults_as_recorded" {
   }
 }
 
+# J7 review B1 (fix round): the wrapper's ca_enforced flag (from the stamp's current record) is the only writer of CA
+# state. With it, every stamped policy plans enabled, so a plain re-apply after enforce holds enabled, never report-only.
+run "root_enforced_flag_holds_every_policy_enabled" {
+  command = plan
+
+  variables {
+    ca_enforced                  = true
+    security_defaults_current    = false
+    security_defaults_is_enabled = false
+  }
+
+  assert {
+    condition     = alltrue([for k, st in module.ca.policy_states : st == "enabled"]) && length(module.ca.policy_states) == 8
+    error_message = "with ca_enforced every stamped policy is held enabled"
+  }
+  assert {
+    condition     = module.tenant_singletons.security_defaults_is_enabled == false
+    error_message = "Security Defaults recorded off after enforce is held off, unchanged"
+  }
+}
+
 # The J6 twin (a plan that would turn Security Defaults off is refused by name) is in tests/singletons.tftest.hcl: a root
 # test cannot expect_failures on a resource inside a module (Terraform 1.15 limits it to the root's checkable objects).
 

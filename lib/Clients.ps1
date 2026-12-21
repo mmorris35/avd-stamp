@@ -32,7 +32,7 @@ function New-StampClients {
     }
     return @{
         kind      = 'live'
-        graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSingleton', 'UpdateSingleton', 'ListStampObjects', 'FindGroupByDisplayName', 'GetGroup', 'ListGroupMembers', 'ListSubscribedSkus', 'ListSignIns', 'ListConditionalAccessPolicies', 'UpdateConditionalAccessPolicy', 'ListAuthenticationStrengthPolicies', 'ListCompliancePolicies', 'ListConfigurationPolicies', 'AssignCompliancePolicy', 'AssignConfigurationPolicy'
+        graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSingleton', 'UpdateSingleton', 'ListStampObjects', 'FindGroupByDisplayName', 'GetGroup', 'ListGroupMembers', 'ListSubscribedSkus', 'ListSignIns', 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies', 'ListCompliancePolicies', 'ListConfigurationPolicies', 'AssignCompliancePolicy', 'AssignConfigurationPolicy'
         operator  = New-NotBuiltClient -Name 'OperatorGraph' -Methods 'GetScopes', 'GetDefaultDomain', 'FindGroupByDisplayName', 'ListGroupMembers', 'CreateGroup', 'CreateUser', 'AddGroupMember', 'ListUserAuthenticationMethods', 'AssignDirectoryRole', 'ListRoleAssignmentScheduleInstances', 'ListRoleEligibility', 'GetMyObjectId'
         storage   = New-NotBuiltClient -Name 'Storage' -Methods 'ListIpRules', 'AddIpRule', 'RemoveIpRule', 'SetPublicNetworkAccess', 'GetPublicNetworkAccess', 'ProbeBlob', 'PutBlobIfAbsent', 'GetBlob'
         network   = New-NotBuiltClient -Name 'Network' -Methods 'GetEgressAddress'

@@ -1,5 +1,6 @@
 # Conditional Access module (design v1k sections 3.1, 3.2(b), 11 and 13). One azuread_conditional_access_policy per
-# template in data/ca-templates.json, every one created report-only. Provider page read on 2026-12-21:
+# template in data/ca-templates.json, every one created report-only; var.enforced (J7 enforce, review B1) is the ONLY
+# thing that makes them enabled, so Terraform is the one writer of CA state. Provider page read on 2026-12-21:
 # hashicorp/azuread 3.10.0 docs/resources/conditional_access_policy.md (state; conditions.users.excluded_groups,
 # excluded_users, excluded_roles, excluded_guests_or_external_users; applications.excluded_applications;
 # locations.excluded_locations; platforms.excluded_platforms; devices.filter {mode, rule};
@@ -19,8 +20,12 @@ locals {
   templates = { for k, t in local.all_templates : k => t if !(lookup(t, "requires_terms_of_use_id", false) && var.terms_of_use_id == "") }
   skipped   = [for k, t in local.all_templates : k if lookup(t, "requires_terms_of_use_id", false) && var.terms_of_use_id == ""]
 
-  report_only  = local.ca_data.state.report_only
-  emergency_id = data.azuread_group.emergency.object_id
+  report_only = local.ca_data.state.report_only
+  gates_data  = jsondecode(file("${path.module}/../../data/gates.json"))
+  ca_enabled  = local.gates_data.enforce.ca_enabled_state
+  # The one state every policy must hold this run: enabled only when the wrapper says the stamp is enforced.
+  desired_state = var.enforced ? local.ca_enabled : local.report_only
+  emergency_id  = data.azuread_group.emergency.object_id
 
   # Symbolic tokens a template may use: resolved here, never written as ids in data.
   tokens = {
@@ -39,7 +44,7 @@ locals {
 
   policies = { for k, t in local.templates : k => {
     display_name = "${var.policy_prefix}: ${t.display_name}"
-    state        = lookup(t, "state", local.report_only)
+    state        = var.enforced ? local.ca_enabled : lookup(t, "state", local.report_only)
     device_class = lookup(t, "device_class", false)
     invariant    = lookup(t, "all_users_all_apps_invariant", false)
 
@@ -206,10 +211,10 @@ resource "azuread_conditional_access_policy" "this" {
   }
 
   lifecycle {
-    # Check 3: every policy is report-only until a separate enforce step.
+    # Check 3 (and review B1): every policy is report-only until enforce sets var.enforced; enabled is allowed only then.
     precondition {
-      condition     = each.value.state == local.report_only
-      error_message = "policy ${each.key}: state is '${each.value.state}', not '${local.report_only}' (every policy is created report-only; enforce is a separate step)."
+      condition     = each.value.state == local.desired_state
+      error_message = "policy ${each.key}: state is '${each.value.state}', not '${local.desired_state}' (every policy is report-only until enforce; enabled is allowed only with enforced = true, which enforce sets after its gates)."
     }
     # Check 4: the emergency group is excluded from every policy.
     precondition {

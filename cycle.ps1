@@ -6,7 +6,8 @@
   cycle.ps1 -Offline [-BundleDir <path>]
   Runs, as separate stamp.ps1 processes: plan, apply, readback, undo, verify-clean, re-apply (plan + apply), ONE REFUSED
   enforce (the fake reports reportOnlyFailure for one policy; the refusal exit code 2 is asserted), a passing enforce, readback,
-  undo, verify-clean; then collects every step's bundle (logs and read-back JSON, counts only) under -BundleDir and scans it
+  a plain plan + apply AFTER enforce (review B1: the policies must stay enabled and Security Defaults off, with no CA state
+  write), undo, verify-clean; then collects every step's bundle (logs and read-back JSON, counts only) under -BundleDir and scans it
   for secrets. Each step's EXIT CODE is asserted, never its text. Nothing here touches a tenant: -Offline is the only mode
   built (a live cycle is the operator's L1/L2 session, MVP-PLAN rows L1 and L2).
   Exit codes: 0 every step as expected; 1 a step's exit code differed (named); 2 refused (no -Offline).
@@ -97,6 +98,19 @@ foreach ($row in $s.sign_ins) { foreach ($a in @($row.appliedConditionalAccessPo
 Save-FakeState $s
 Invoke-CycleStep -Name 'enforce' -Verb enforce -Typed ($tenantPair + @([string] $confirm.phrases.enforce)) -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'readback (enforced)' -Verb readback -ExpectExit 0 | Out-Null
+# Review B1 (fix round): a plain plan + apply AFTER the passing enforce. Terraform is the only writer of CA state and the
+# apply carries the recorded flag, so every stamped policy stays enabled, Security Defaults stays off, and the fake
+# Terraform writes no CA state at all (asserted from the fake tenant and its call log, never from text).
+Invoke-CycleStep -Name 're-plan (enforced)' -Verb plan -ExpectExit 0 | Out-Null
+$callsBeforeReapply = @((Read-FakeState).calls).Count
+Invoke-CycleStep -Name 're-apply (enforced)' -Verb apply -Typed $tenantPair -ExpectExit 0 | Out-Null
+$afterReapply = Read-FakeState
+$sdStillOff = -not [bool] $afterReapply.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled
+$stamped = @($afterReapply.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') })
+$stillEnabled = @($stamped | Where-Object { $_.state -eq 'enabled' }).Count
+$caStateWrites = @($afterReapply.calls | Select-Object -Skip $callsBeforeReapply | Where-Object { $_ -like 'terraform ca-policy *' }).Count
+Write-Information -MessageData "[cycle] after the plain re-apply: Security Defaults off = $sdStillOff; stamped policies enabled = $stillEnabled of $($stamped.Count); CA state writes = $caStateWrites (must be 0)"
+if (-not $sdStillOff -or $stamped.Count -eq 0 -or $stillEnabled -ne $stamped.Count -or $caStateWrites -ne 0) { $failed++ }
 # After enforce, Security Defaults is off and undo restores it (the record says on), so no extra phrase is asked.
 Invoke-CycleStep -Name 'undo (after enforce)' -Verb undo -Typed ($tenantPair + @([string] $confirm.phrases.undo)) -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'verify-clean (final)' -Verb verify-clean -ExpectExit 0 | Out-Null

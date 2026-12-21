@@ -19,11 +19,14 @@ BeforeAll {
 
 Describe 'undo after enforce: the reverse order (check 4, end-to-end)' {
     BeforeAll { $script:w = Initialize-EnforcedWorld; $script:before = @((Read-FakeState).calls).Count }
-    It 'undo passes, and the calls run CA report-only -> SD restore -> Intune unassign -> destroy (identity stage, then all)' {
+    It 'undo passes, and the calls run CA report-only (through Terraform) -> SD restore -> Intune unassign -> destroy (identity stage, then all)' {
         $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
         $r.exit | Should -Be 0 -Because $r.output
         $calls = @((Read-FakeState).calls | Select-Object -Skip $before)
-        $ca = Get-CallIndex -Calls $calls -Like 'PATCH identity/conditionalAccess/policies/* state=enabledForReportingButNotEnforced'
+        # Review B1: the revert is a terraform apply of the CA stage with the flag off; no Graph PATCH of a policy anywhere.
+        @($calls | Where-Object { $_ -like 'PATCH identity/conditionalAccess/policies/*' }).Count | Should -Be 0
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_ca_enforced=false' }).Count | Should -Be 1
+        $ca = Get-CallIndex -Calls $calls -Like 'terraform ca-policy * state=enabledForReportingButNotEnforced'
         $sd = Get-CallIndex -Calls $calls -Like "PATCH $SdUrl isEnabled=True"
         $un = Get-CallIndex -Calls $calls -Like 'POST deviceManagement/*/assign 0'
         $d1 = Get-CallIndex -Calls $calls -Like 'terraform destroy identity: *-target=module.tenant_singletons*'
@@ -78,7 +81,7 @@ Describe 'undo twins (end-to-end)' {
         $n = @((Read-FakeState).calls).Count
         (Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped).exit | Should -Be 0
         $calls = @((Read-FakeState).calls | Select-Object -Skip $n)
-        $lastCa = @(0..($calls.Count - 1) | Where-Object { $calls[$_] -like 'PATCH identity/conditionalAccess/policies/*' })[-1]
+        $lastCa = @(0..($calls.Count - 1) | Where-Object { $calls[$_] -like 'terraform ca-policy *' })[-1]
         $sd = Get-CallIndex -Calls $calls -Like "PATCH $SdUrl isEnabled=True"
         $lastCa | Should -BeLessThan $sd
     }

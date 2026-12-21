@@ -96,7 +96,8 @@ function Invoke-StampVerb {
             # J7 check 1: the plan-time preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                $plan = $Clients.terraform.Plan($V)
+                # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
+                $plan = $Clients.terraform.Plan($V, (Get-CaEnforcedTerraformVariables -Enforced (Test-StampEnforced -Current $current)))
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
                 $from = if ($current) { [string] $current.mode } else { $null }
                 if ($current -and $current.profile -ne $V.profile) {
@@ -130,6 +131,12 @@ function Invoke-StampVerb {
                 # the module holds what was recorded (both TF_VAR_ values equal); the switch is enforce's (J7).
                 $singletons = Get-StampData 'singletons'
                 $tfVars = [ordered]@{}
+                # Review B1 (fix round): Terraform is the only writer of Conditional Access state. The recorded flag (set by
+                # enforce, carried forward here, cleared by undo) is passed on every run; a record that says report-only while
+                # a stamped policy reads enabled refuses, so no apply silently reverts the policies.
+                $enforced = Test-StampEnforced -Current $current
+                Assert-ApplyKeepsCaState -Graph $Clients.graph -Enforced $enforced
+                foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $enforced).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
                 $singletonIds = @()
                 foreach ($key in @($singletons.singletons.Keys)) {
                     $def = $singletons.singletons[$key]
@@ -141,7 +148,9 @@ function Invoke-StampVerb {
                 $stages = @(Get-TerraformApplyStages)
                 $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars)
                 $Readback.counts.resources_changed = [int] $applied.resources_changed
-                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value ([ordered]@{ profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o') })
+                $record = [ordered]@{ profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
+                if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
+                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
             } | Out-Null
         }
         'undo' {
@@ -173,19 +182,15 @@ function Invoke-StampVerb {
             Invoke-VerifyClean -Clients $Clients -V $V -Readback $Readback
         }
         'enforce' {
-            # J7 check 3 (lib/gates/Enforce.ps1): the only path that changes Conditional Access state and the only place
-            # Security Defaults goes off. Account guard, typed tenant pair and the enforce phrase first.
+            # J7 check 3 (lib/gates/Enforce.ps1): the only verb that turns the Conditional Access flag on (Terraform applies
+            # it and records it) and the only place Security Defaults goes off. Account guard, typed tenant pair and the phrase first.
             Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
             $tenant = Confirm-TypedTenant -Graph $Clients.graph
             $Readback.tenant_id = $tenant.tenant_id
             Confirm-TypedPhrase -Name 'enforce' | Out-Null
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record); run stamp plan and stamp apply first') }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
-                Invoke-Enforce -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account
-                $current['enforced'] = $true
-                $current['enforced_run_id'] = $RunId
-                $current['enforced_at'] = (Get-Date).ToUniversalTime().ToString('o')
-                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $current
+                Invoke-Enforce -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
             } | Out-Null
         }
     }

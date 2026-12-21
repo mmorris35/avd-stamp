@@ -1,6 +1,6 @@
 # Undo and verify-clean (design v1m section 3.3, W4; reviews B1 and B3; job J7 checks 4, 4b, 5, 6). Undo is the reverse of
-# enforce, ordered per the Learn cite in data/gates.json undo: the stamped Conditional Access policies return to report-only
-# and read back, THEN Security Defaults is restored from its write-once record and read back (restore-before-destroy, J6),
+# enforce, ordered per the Learn cite in data/gates.json undo: Terraform (the only writer of CA state) applies the CA stage
+# with the enforced flag off, the stamped policies read back report-only and the record is updated, THEN Security Defaults is restored from its write-once record and read back (restore-before-destroy, J6),
 # then the Intune assignments are removed, then terraform destroy runs in stages with the AVD resources last. The
 # break-glass group and its accounts are never touched. The "what protection remains" print comes BEFORE the destroy
 # confirmation; if neither Conditional Access MFA outside the stamp nor Security Defaults would remain, the extra typed
@@ -31,16 +31,22 @@ function Invoke-Undo {
     $profileRow = Get-ProfileSettings -ProfileName $V.profile
     if ($profileRow.ContainsKey('undo_extra_phrase') -and $profileRow.undo_extra_phrase) { Confirm-TypedPhrase -Name ([string] $profileRow.undo_extra_phrase) -Reader $Reader | Out-Null }
 
-    # Step 1: every stamped policy back to report-only, read back.
+    # Step 1: every stamped policy back to report-only through Terraform (the enforced flag off), read back, and the record
+    # updated so a crash after this step leaves a record that matches the tenant.
     $policies = @(Get-StampCaPolicies -Graph $graph)
     $toRevert = @($policies | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
-    foreach ($p in $toRevert) { $graph.UpdateConditionalAccessPolicy([string] (Get-ReadbackField -Object $p -Name 'id'), @{ state = $reportOnly }) }
+    $reverted = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), (Get-CaEnforcedTerraformVariables -Enforced $false))
+    $Readback.counts.resources_changed = [int] $reverted.resources_changed
     $after = @(Get-StampCaPolicies -Graph $graph)
     $still = @($after | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     if ($still.Count -gt 0) { throw (New-Refusal 'ca-report-only-readback' "refused: $($still.Count) stamped polic$(if ($still.Count -eq 1) { 'y does' } else { 'ies do' }) not read back report-only; Security Defaults is not restored and nothing is destroyed") }
     foreach ($p in $after) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'ca-policy'; state = 'report-only' }) }
     $Readback.counts.ca_policies_report_only = $after.Count
-    Write-StampLog "undo: $($toRevert.Count) polic$(if ($toRevert.Count -eq 1) { 'y' } else { 'ies' }) returned to report-only; $($after.Count) read back report-only"
+    if (Test-StampEnforced -Current $Current) {
+        $Current['enforced'] = $false
+        Write-JsonFile -Path (Join-Path $StateDir 'current.json') -Value $Current
+    }
+    Write-StampLog "undo: $($toRevert.Count) polic$(if ($toRevert.Count -eq 1) { 'y' } else { 'ies' }) returned to report-only through Terraform; $($after.Count) read back report-only"
 
     # Step 2: Security Defaults restored from the record and read back (J6 restore-before-destroy; refuses by name).
     $singletons = Get-StampData 'singletons'
@@ -66,7 +72,7 @@ function Invoke-Undo {
     # Step 4: terraform destroy in the data stages (identity first, everything else with AVD last).
     $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }); reason = [string] $st.reason } })
     $destroyed = $Clients.terraform.Destroy($stages)
-    $Readback.counts.resources_changed = [int] $destroyed.resources_changed
+    $Readback.counts.resources_changed += [int] $destroyed.resources_changed
     Remove-Item -LiteralPath (Join-Path $StateDir 'current.json') -Force
     Write-StampLog "undo: destroy ran in $($stages.Count) stage(s): $(@($stages | ForEach-Object { $_.name }) -join ', ')"
 

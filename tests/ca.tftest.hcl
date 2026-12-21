@@ -127,6 +127,28 @@ run "ca_plans_terms_of_use_when_given" {
   }
 }
 
+# J7 review B1 (fix round): var.enforced is the only way a policy becomes enabled, and then every policy is.
+run "ca_plans_every_policy_enabled_when_enforced" {
+  command = plan
+
+  module {
+    source = "./modules/ca"
+  }
+
+  variables {
+    enforced = true
+  }
+
+  assert {
+    condition     = length(azuread_conditional_access_policy.this) == 8 && alltrue([for k, p in azuread_conditional_access_policy.this : p.state == "enabled"])
+    error_message = "with enforced = true every stamped policy plans enabled"
+  }
+  assert {
+    condition     = alltrue([for k, st in output.policy_states : st == "enabled"])
+    error_message = "policy_states reports enabled for every template"
+  }
+}
+
 run "ca_without_operator_excludes_nobody" {
   command = plan
 

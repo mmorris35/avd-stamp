@@ -35,6 +35,7 @@ module "ca" {
   vm_device_ids                     = var.vm_device_ids
   operator_user_object_id           = var.operator_user_object_id
   terms_of_use_id                   = var.terms_of_use_id
+  enforced                          = var.ca_enforced
 }
 
 module "avd" {
@@ -55,6 +56,9 @@ module "intune" {
 # inputs, so apply holds the value as it is (lib/Singletons.ps1). Without the wrapper the singleton is skipped and named.
 # allow_change is set by enforce only (TF_VAR_allow_change); even then the module refuses to turn Security Defaults off
 # unless the Conditional Access MFA policy (its id from the CA module) reads back enabled (review N1).
+# Conditional Access state is Terraform's alone (review B1): module.ca holds every policy enabled or report-only from
+# var.ca_enforced, which the wrapper passes on EVERY run from the stamp's current record. A -target on this module pulls
+# module.ca in as a dependency (ca_mfa_policy_id), so the singletons stage carries the flag too.
 module "tenant_singletons" {
   source = "./modules/tenant-singletons"
 

@@ -150,14 +150,7 @@ function New-FakeClients {
                     $copy })
         }
         @($rows) }
-    # PATCH /identity/conditionalAccess/policies/{id} with a body (state): 204.
-    $graph | Add-Member ScriptMethod UpdateConditionalAccessPolicy { param($id, $body)
-        $s = Read-FakeState
-        $hit = @($s.ca_policies | Where-Object { $_.id -eq $id })
-        if ($hit.Count -ne 1) { throw "fake: conditional access policy $id not found" }
-        foreach ($k in @($body.Keys)) { $hit[0][$k] = $body[$k] }
-        $s.calls += @("PATCH identity/conditionalAccess/policies/$id $(@($body.Keys | ForEach-Object { "$_=$($body[$_])" }) -join ' ')")
-        Save-FakeState $s }
+    # No PATCH of a Conditional Access policy exists here or live (review B1): Terraform is the only writer of CA state.
     # POST /deviceManagement/deviceCompliancePolicies/{id}/assign {assignments:[...]} : 200, the assignment collection.
     $graph | Add-Member ScriptMethod AssignCompliancePolicy { param($id, $body)
         $s = Read-FakeState
@@ -252,11 +245,17 @@ function New-FakeClients {
     $network | Add-Member ScriptMethod GetEgressAddress { (Read-FakeState).egress }
 
     $terraform = [pscustomobject]@{ kind = 'fake'; name = 'Terraform' }
-    $terraform | Add-Member ScriptMethod Plan { param($values) $s = Read-FakeState; $s.calls += @("plan:$($values.mode)"); Save-FakeState $s; @{ resources_planned = 7 } }
+    $terraform | Add-Member ScriptMethod Plan { param($values, $variables)
+        $s = Read-FakeState; $s.calls += @("plan:$($values.mode)")
+        if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("plan tfvar $k=$($variables[$k])") } }
+        Save-FakeState $s; @{ resources_planned = 7 } }
     # Apply models what the providers would do to the tenant: the stamped Conditional Access policies (report-only, emergency
     # group excluded), the strength, the Intune objects (unassigned) and the tagged Azure resources appear in the fake Graph and
     # ARM listings (idempotent by name), and operator sign-ins land for each policy. The TF_VAR_ singleton values are applied as
     # modules/tenant-singletons would: equal values hold; a change needs allow_change AND (N1) the CA MFA policy enabled.
+    # Review B1: every stamped policy's state follows TF_VAR_ca_enforced as modules/ca would (enabled when true, else
+    # report-only), on any stage that plans module.ca: the ca and all stages, AND the singletons stage, whose -target pulls
+    # module.ca in as a dependency. The N1 data read happens at plan time, so it sees the live state BEFORE this run's writes.
     $terraform | Add-Member ScriptMethod Apply { param($planId, $stages, $variables)
         $s = Read-FakeState
         $delay = [int] $s.apply_delay_seconds
@@ -273,6 +272,7 @@ function New-FakeClients {
         $touchesSingletons = ($stageNames -contains 'singletons') -or ($stageNames -contains 'all')
         if ($touchesIdentity) { Add-FakeStampIdentityObjects -State $s }
         if ($touchesAll) { Add-FakeStampDeviceObjects -State $s }
+        $sdChange = $null
         if ($touchesSingletons -and $vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and $vars.ContainsKey('TF_VAR_security_defaults_current')) {
             $want = [string] $vars['TF_VAR_security_defaults_is_enabled']; $cur = [string] $vars['TF_VAR_security_defaults_current']
             $allow = $vars.ContainsKey('TF_VAR_allow_change') -and ([string] $vars['TF_VAR_allow_change']) -eq 'true'
@@ -282,9 +282,21 @@ function New-FakeClients {
                 $mfa = @($s.ca_policies | Where-Object { $_.displayName -eq $mfaName })
                 $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
                 if ($want -eq 'false' -and $mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: allow_change would turn isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (N1)" }
-                $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = ($want -eq 'true')
-                $s.calls += @("PATCH /policies/identitySecurityDefaultsEnforcementPolicy isEnabled=$($want -eq 'true') (terraform)")
+                $sdChange = ($want -eq 'true')
             }
+        }
+        if ($touchesIdentity -or $touchesSingletons) {
+            $gates = Get-StampData 'gates'
+            $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
+            $caState = if ($vars.ContainsKey($enforcedVar) -and $vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
+            $prefix = "$($gates.name_conflicts.policy_prefix): "
+            foreach ($p in @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith($prefix, [System.StringComparison]::Ordinal) })) {
+                if ([string] $p.state -ne $caState) { $p.state = $caState; $s.calls += @("terraform ca-policy $($p.id) state=$caState") }
+            }
+        }
+        if ($null -ne $sdChange) {
+            $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $sdChange
+            $s.calls += @("PATCH /policies/identitySecurityDefaultsEnforcementPolicy isEnabled=$sdChange (terraform)")
         }
         if ($s.egress_after_body) { $s.egress = $s.egress_after_body }
         Save-FakeState $s; @{ resources_changed = 7 } }

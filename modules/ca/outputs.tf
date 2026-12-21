@@ -9,7 +9,7 @@ output "policy_ids" {
 }
 
 output "policy_states" {
-  description = "Each stamped policy's state, keyed by template name (all report-only)."
+  description = "Each stamped policy's state, keyed by template name (all report-only, or all enabled when var.enforced is true)."
   value       = { for k, p in azuread_conditional_access_policy.this : k => p.state }
 }
 

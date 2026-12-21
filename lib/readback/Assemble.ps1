@@ -46,7 +46,7 @@ function Invoke-FullReadback {
     # Check 2: every module's read-back into the one document. After enforce the policies are expected enabled and the Intune
     # objects assigned; before it, report-only and unassigned.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account)
-    $enforced = $null -ne $Current -and $Current.ContainsKey('enforced') -and [bool] $Current.enforced
+    $enforced = Test-StampEnforced -Current $Current
     if ($null -ne $Current) { Invoke-SingletonReadback -Graph $Clients.graph -Storage $Clients.storage -Account $Account -Readback $Readback }
     $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
     $expectedState = if ($enforced) { [string] (Get-GateRules).enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }

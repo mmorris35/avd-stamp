@@ -1,8 +1,10 @@
-# The enforce gate (design v1m sections 3.2 and 18.4 NB1; reviews B1 and B2; job J7 check 3): the ONLY path that changes
-# Conditional Access state from report-only, and the ONLY place Security Defaults goes off. Deny by default: the operator's
-# sign-in evidence must exist for every stamped policy and hold only accepted results. Order: enable the policies, read
-# them back enabled, assign the Intune objects, THEN switch Security Defaults off through the singletons module (whose
-# own precondition, N1, refuses unless the MFA policy reads enabled) and read that back.
+# The enforce gate (design v1m sections 3.2 and 18.4 NB1; reviews B1 and B2; job J7 check 3): the ONLY verb that turns the
+# Conditional Access state flag on, and the ONLY place Security Defaults goes off. Deny by default: the operator's
+# sign-in evidence must exist for every stamped policy and hold only accepted results. Order: Terraform applies the CA
+# stage with ca_enforced=true (Terraform is the only writer of CA state, review B1 fix round; the wrapper never PATCHes a
+# policy), the policies are read back enabled and the flag is recorded, the Intune objects are assigned, THEN Security
+# Defaults goes off through the singletons module (whose own precondition, N1, refuses unless the MFA policy reads
+# enabled) and is read back. Every later stamp apply carries the recorded flag, so none of them reverts the policies.
 #
 # What this file reads, and who can edit it (rule 7):
 #   data/gates.json, data/ca-templates.json, data/intune.json, data/singletons.json, data/confirmations.json
@@ -72,9 +74,22 @@ function Assert-BreakGlassSignInTest {
     }
 }
 
+function Assert-ApplyKeepsCaState {
+    # stamp apply (review B1 fix round): the recorded flag decides the state Terraform holds this run. A record that says not
+    # enforced while a stamped policy reads enabled refuses by name: applying would silently return the policies to
+    # report-only, with Security Defaults possibly off. Nothing to check when the record says enforced (apply holds enabled).
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][bool] $Enforced)
+    if ($Enforced) { return }
+    $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
+    $notReportOnly = @(Get-StampCaPolicies -Graph $Graph | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
+    if ($notReportOnly.Count -gt 0) {
+        throw (New-Refusal 'apply-would-revert-ca' "refused: the stamp record says not enforced, but $($notReportOnly.Count) stamped Conditional Access polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only: $(@($notReportOnly | ForEach-Object { "$((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', '). Applying would return them to report-only (review B1); run stamp readback, then undo, before applying again")
+    }
+}
+
 function Invoke-Enforce {
-    # Runs inside the state firewall (the singletons stage is a terraform apply). Returns nothing; refuses by name.
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)] $Current, [Parameter(Mandatory)][string] $Account, [scriptblock] $Reader)
+    # Runs inside the state firewall (the CA and singletons stages are terraform applies). Returns nothing; refuses by name.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir, [scriptblock] $Reader)
     $gates = Get-GateRules
     $rules = $gates.enforce
     $caData = Get-StampData 'ca-templates'
@@ -109,8 +124,11 @@ function Invoke-Enforce {
     $emergency = Assert-EmergencyGroupReady -Graph $graph -Readback $Readback
     Assert-BreakGlassSignInTest -Graph $graph -Clock $Clients.clock -Members $emergency.members
 
-    # Order (review B1), step 1: enable every stamped policy and read it back enabled.
-    foreach ($p in $policies) { $graph.UpdateConditionalAccessPolicy([string] (Get-ReadbackField -Object $p -Name 'id'), @{ state = $enabled }) }
+    # Order (review B1), step 1: Terraform, the only writer of CA state, applies the CA stage with the enforced flag on;
+    # every stamped policy is read back enabled; the flag is recorded so every later apply holds enabled.
+    $caVars = Get-CaEnforcedTerraformVariables -Enforced $true
+    $caApplied = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), $caVars)
+    $Readback.counts.resources_changed = [int] $caApplied.resources_changed
     $after = @(Get-StampCaPolicies -Graph $graph)
     $notEnabled = @($after | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $enabled })
     if ($notEnabled.Count -gt 0 -or $after.Count -ne $policies.Count) {
@@ -118,7 +136,11 @@ function Invoke-Enforce {
     }
     foreach ($p in $after) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'ca-policy'; state = 'enabled' }) }
     $Readback.counts.ca_policies_enabled = $after.Count
-    Write-StampLog "enforce: $($after.Count) polic$(if ($after.Count -eq 1) { 'y' } else { 'ies' }) read back $enabled"
+    $Current['enforced'] = $true
+    $Current['enforced_run_id'] = [string] $Readback.run_id
+    $Current['enforced_at'] = (Get-Date).ToUniversalTime().ToString('o')
+    Write-JsonFile -Path (Join-Path $StateDir 'current.json') -Value $Current
+    Write-StampLog "enforce: $($after.Count) polic$(if ($after.Count -eq 1) { 'y' } else { 'ies' }) read back $enabled through Terraform (TF_VAR_$((Get-GateRules).enforce.ca_enforced_variable)=true, recorded in current.json: every later apply holds enabled)"
 
     # Step 2: assign the Intune objects to the device group (the one body from data), then read the assignments back.
     $deviceGroup = Get-RequiredValue -V $V -Key 'device_group_id'
@@ -151,9 +173,10 @@ function Invoke-Enforce {
     $tfVars["TF_VAR_$($def.terraform_variables.value)"] = 'false'
     $tfVars["TF_VAR_$($def.terraform_variables.current)"] = ([string] $currentSd).ToLowerInvariant()
     $tfVars["TF_VAR_$($stage.allow_change_variable)"] = 'true'
+    foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $true).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }   # the target pulls module.ca in: the flag rides along
     $stages = @([ordered]@{ name = [string] $stage.name; arguments = @('apply', '-input=false', '-auto-approve') + @($stage.targets | ForEach-Object { "-target=$_" }); reason = [string] $stage.comment })
     $applied = $Clients.terraform.Apply([string] $Current.applied_run_id, $stages, $tfVars)
-    $Readback.counts.resources_changed = [int] $applied.resources_changed
+    $Readback.counts.resources_changed += [int] $applied.resources_changed
     $back = Get-SingletonCurrentValue -Graph $graph -Def $def
     if ($back -ne $false) { throw (New-Refusal 'sd-off-readback' "refused: Security Defaults reads back isEnabled=$back after the switch; the Conditional Access policies ARE enabled, so MFA is enforced; investigate before running enforce again") }
     $Readback.objects += , ([ordered]@{ id = [string] $def.object_id; type = 'singleton'; state = 'changed' })
