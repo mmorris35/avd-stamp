@@ -79,17 +79,8 @@ run "root_holds_security_defaults_as_recorded" {
   }
 }
 
-# Twin (J6 check 5, review B1): a root plan that would turn Security Defaults off is refused by name.
-run "root_refuses_turning_security_defaults_off" {
-  command = plan
-
-  variables {
-    security_defaults_current    = true
-    security_defaults_is_enabled = false
-  }
-
-  expect_failures = [module.tenant_singletons.msgraph_update_resource.security_defaults]
-}
+# The J6 twin (a plan that would turn Security Defaults off is refused by name) is in tests/singletons.tftest.hcl: a root
+# test cannot expect_failures on a resource inside a module (Terraform 1.15 limits it to the root's checkable objects).
 
 run "customer_enclave_profile_plans" {
   command = plan

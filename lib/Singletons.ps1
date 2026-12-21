@@ -15,11 +15,19 @@ function Get-SingletonField {
     return $Object.$Name
 }
 
+function ConvertTo-SingletonCanonicalValue {
+    # ConvertFrom-Json turns an ISO timestamp into a [datetime]; the sha is over the string the record was written with,
+    # so a datetime is rendered back to the same round-trip ('o', UTC) form before hashing.
+    param([AllowNull()] $Value)
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('o') }
+    return $Value
+}
+
 function Get-SingletonRecordSha {
     # sha256 (data/singletons.json record.sha_algorithm) over the record's fields in the fixed order, excluding the sha itself.
     param([Parameter(Mandatory)] $Record)
     $canonical = [ordered]@{}
-    foreach ($f in $script:SingletonRecordFields) { $canonical[$f] = Get-SingletonField -Object $Record -Name $f }
+    foreach ($f in $script:SingletonRecordFields) { $canonical[$f] = ConvertTo-SingletonCanonicalValue -Value (Get-SingletonField -Object $Record -Name $f) }
     $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes(($canonical | ConvertTo-Json -Compress -Depth 8))
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { return ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant() } finally { $sha.Dispose() }
@@ -50,6 +58,7 @@ function Read-SingletonRecord {
     try { $record = [string] $content | ConvertFrom-Json -AsHashtable -Depth 8 } catch {
         throw (New-Refusal 'singleton-record-invalid' "refused: prior record $Container/$name in storage account $Account is not valid JSON")
     }
+    foreach ($f in $script:SingletonRecordFields) { if ($record.ContainsKey($f)) { $record[$f] = ConvertTo-SingletonCanonicalValue -Value $record[$f] } }
     $declared = if ($record.ContainsKey('content_sha256')) { [string] $record.content_sha256 } else { '' }
     $actual = Get-SingletonRecordSha -Record $record
     if ($declared -ne $actual) {

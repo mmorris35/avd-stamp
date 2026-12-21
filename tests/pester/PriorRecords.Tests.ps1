@@ -1,4 +1,4 @@
-# Check 5: write-once prior records, the outside-the-repo rule for their directory [J2-2], and undo's refusal.
+# Check 5: write-once prior records (the local-directory helpers), the outside-the-repo rule for their directory [J2-2], and the wrapper's singleton record end to end (J6: in the state storage account).
 BeforeAll { . (Join-Path $PSScriptRoot 'Helpers.ps1') }
 
 Describe 'Resolve-PriorRecordsDir [J2-2]' {
@@ -75,32 +75,33 @@ Describe 'Write-PriorRecord / Get-PriorRecord' {
     It 'twin: an object id with path characters refuses' {
         ({ Write-PriorRecord -Dir $w.prior -ObjectId '../escape' -Value 1 } | Should -Throw -PassThru).Exception.Reason | Should -Be 'prior-id-invalid'
     }
-    It 'end-to-end: apply writes the record, re-apply leaves it alone, undo refuses when the record is gone' {
+    It 'end-to-end: apply writes the record to the state storage account, re-apply leaves it alone, undo restores, and refuses when the record is gone' {
+        # J6: the singleton record lives in the state storage account (data/singletons.json record), never under prior_records_dir.
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
         (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
         (Get-LatestReadback $w).counts.prior_records_written | Should -Be 1
-        $recordPath = Join-Path $w.prior 'securityDefaults.json'
-        $before = Get-Content $recordPath -Raw
+        Test-Path (Join-Path $w.prior 'securityDefaults.json') | Should -BeFalse -Because 'the record is a blob in the state account, not a local file'
+        $blobKey = "$((Get-StampData 'singletons').record.container)/securityDefaults.json"
+        $before = (Read-FakeState).storage['ststampexample'].blobs[$blobKey]
+        $before | Should -Not -BeNullOrEmpty
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
         $again = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)
         $again.exit | Should -Be 0
         $again.output | Should -Match 'left alone'
-        (Get-Content $recordPath -Raw) | Should -Be $before
+        (Read-FakeState).storage['ststampexample'].blobs[$blobKey] | Should -Be $before
         (Get-LatestReadback $w).counts.prior_records_written | Should -Be 0
 
-        # B4: with the record present, undo reports record-verified (the write-back is J6), never "restored".
+        # J6: with the record present, undo restores the recorded value (PATCH, read back) before destroy and reports 'restored'.
         $phr0 = (Get-StampData 'confirmations').phrases.undo
         $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed @($Typed.domain, $Typed.tenant, $phr0)
         $ok.exit | Should -Be 0
         $rbu = Get-LatestReadback $w
-        @($rbu.objects | Where-Object { $_.id -eq 'securityDefaults' })[0].state | Should -Be 'record-verified'
+        @($rbu.objects | Where-Object { $_.id -eq 'securityDefaults' })[0].state | Should -Be 'restored'
         $rbu.counts.prior_records_verified | Should -Be 1
-        $rbu.counts.ContainsKey('prior_records_restored') | Should -BeFalse
-        (Get-Content (Join-Path $w.state 'readback' 'readback-latest.json') -Raw) | Should -Not -Match '"restored"'
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
         (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
 
-        Remove-Item $recordPath
+        Edit-FakeState { param($s) $s.storage['ststampexample'].blobs = [ordered]@{} }
         $destroysBefore = @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count
         $phr = (Get-StampData 'confirmations').phrases.undo
         $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @($Typed.domain, $Typed.tenant, $phr)

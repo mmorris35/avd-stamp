@@ -10,7 +10,7 @@ BeforeAll {
     $script:ApplyTyped = @('example.onmicrosoft.com', '11111111-2222-3333-4444-555555555555')
     $script:UndoTyped = $script:ApplyTyped + @((Get-StampData 'confirmations').phrases.undo)
     function Get-BlobJson { (Read-FakeState).storage[$script:Account].blobs["$script:Container/securityDefaults.json"] }
-    function Save-BlobJson { param([string] $Json) Edit-FakeState { param($s) $s.storage['ststampexample'].blobs["prior/securityDefaults.json"] = $Json } }
+    function Save-BlobJson { param([string] $Json) $s = Read-FakeState; $s.storage[$script:Account].blobs["$script:Container/securityDefaults.json"] = $Json; Save-FakeState $s }
     function New-CompliancePolicyRow {
         # A Graph-shaped windows10CompliancePolicy row equal to data, unassigned.
         $d = Get-StampData 'intune'
@@ -46,7 +46,8 @@ Describe 'the prior record: write-once in the state storage account, sha-checked
         $rec.object_id | Should -Be 'securityDefaults'
         $rec.property | Should -Be 'isEnabled'
         $rec.prior_value | Should -BeTrue
-        [datetime]::Parse($rec.read_at) | Should -BeOfType [datetime]
+        $rec.read_at | Should -Not -BeNullOrEmpty
+        ([string] (ConvertTo-SingletonCanonicalValue -Value $rec.read_at)) | Should -Match '^\d{4}-\d{2}-\d{2}T.*Z$'
         $rec.content_sha256 | Should -Match '^[0-9a-f]{64}$'
         (Get-SingletonRecordSha -Record $rec) | Should -Be $rec.content_sha256
         $rb.counts.prior_records_written | Should -Be 1
