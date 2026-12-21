@@ -74,12 +74,37 @@ function Assert-BreakGlassSignInTest {
     }
 }
 
+function Get-StampCaMfaPolicyState {
+    # The stamp's Conditional Access MFA policy (data/gates.json enforce.ca_mfa_template) among the given stamped policies:
+    # @{ name; state }. state is the live value, or 'absent (<n> match(es))' when exactly one is not found. One definition for
+    # enforce step 3 and the apply check (C1), so the two never read the policy differently.
+    param([Parameter(Mandatory)][AllowEmptyCollection()] $Policies)
+    $gates = Get-GateRules
+    $name = "$($gates.name_conflicts.policy_prefix): $((Get-StampData 'ca-templates').templates[[string] $gates.enforce.ca_mfa_template].display_name)"
+    $mfa = @($Policies | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'displayName') -ceq $name })
+    $state = if ($mfa.Count -eq 1) { [string] (Get-ReadbackField -Object $mfa[0] -Name 'state') } else { "absent ($($mfa.Count) match(es))" }
+    return [ordered]@{ name = $name; state = $state }
+}
+
 function Assert-ApplyKeepsCaState {
-    # stamp apply (review B1 fix round): the recorded flag decides the state Terraform holds this run. A record that says not
-    # enforced while a stamped policy reads enabled refuses by name: applying would silently return the policies to
-    # report-only, with Security Defaults possibly off. Nothing to check when the record says enforced (apply holds enabled).
+    # stamp apply, BEFORE any terraform apply (review B1 fix round, review C1): the recorded flag decides the state Terraform
+    # holds this run, and the tenant must agree with it.
+    # - Record not enforced while a stamped policy reads enabled: refused by name; applying would silently return the policies
+    #   to report-only, with Security Defaults possibly off (B1).
+    # - Record enforced while the stamp's MFA policy does not read enabled: refused by name (C1). Security Defaults is held
+    #   off, so the tenant is without MFA, and the CA stage (which runs before the singletons module's own C1 precondition
+    #   can read the policy) would silently re-enable a policy someone set back by hand. Not keyed on Security Defaults off
+    #   alone: a tenant with it off from before the stamp and no enforced record is not this case.
     param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][bool] $Enforced)
-    if ($Enforced) { return }
+    if ($Enforced) {
+        $enabled = [string] (Get-GateRules).enforce.ca_enabled_state
+        $mfa = Get-StampCaMfaPolicyState -Policies @(Get-StampCaPolicies -Graph $Graph)
+        if ($mfa.state -ne $enabled) {
+            throw (New-Refusal 'apply-would-reenable-ca-mfa' "refused: the stamp record says enforced (Security Defaults held off), but the Conditional Access MFA policy '$($mfa.name)' reads $($mfa.state), not $enabled; the tenant is without MFA, and applying would silently re-enable a policy someone changed by hand (review C1). Run stamp readback, then decide: undo, or enable the policy and read it back, before applying again")
+        }
+        Write-StampLog "apply: the record says enforced and the Conditional Access MFA policy '$($mfa.name)' reads $enabled; Terraform holds enabled and Security Defaults off"
+        return
+    }
     $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
     $notReportOnly = @(Get-StampCaPolicies -Graph $Graph | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     if ($notReportOnly.Count -gt 0) {
@@ -158,10 +183,8 @@ function Invoke-Enforce {
     Write-StampLog "enforce: $($compliance.Count + $catalog.Count) Intune object(s) assigned to device group $deviceGroup and read back"
 
     # Step 3: Security Defaults off, ONLY if the CA MFA policy reads back enabled, through the singletons module with allow_change.
-    $mfaName = "$prefix$($caData.templates[[string] $rules.ca_mfa_template].display_name)"
-    $mfa = @($after | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'displayName') -ceq $mfaName })
-    $mfaState = if ($mfa.Count -eq 1) { [string] (Get-ReadbackField -Object $mfa[0] -Name 'state') } else { "absent ($($mfa.Count) match(es))" }
-    if ($mfaState -ne $enabled) { throw (New-Refusal 'sd-off-without-ca-mfa' "refused: Security Defaults is not turned off because the Conditional Access MFA policy '$mfaName' reads back $mfaState, not $enabled (review B1)") }
+    $mfa = Get-StampCaMfaPolicyState -Policies $after
+    if ($mfa.state -ne $enabled) { throw (New-Refusal 'sd-off-without-ca-mfa' "refused: Security Defaults is not turned off because the Conditional Access MFA policy '$($mfa.name)' reads back $($mfa.state), not $enabled (review B1)") }
     $singletons = Get-StampData 'singletons'
     $def = $singletons.singletons.securityDefaults
     $record = Read-SingletonRecord -Storage $Clients.storage -Account $Account -Container ([string] $singletons.record.container) -Def $def

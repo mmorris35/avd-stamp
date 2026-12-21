@@ -58,12 +58,14 @@ module "intune" {
 # unless the Conditional Access MFA policy (its id from the CA module) reads back enabled (review N1).
 # Conditional Access state is Terraform's alone (review B1): module.ca holds every policy enabled or report-only from
 # var.ca_enforced, which the wrapper passes on EVERY run from the stamp's current record. A -target on this module pulls
-# module.ca in as a dependency (ca_mfa_policy_id), so the singletons stage carries the flag too.
+# module.ca in as a dependency (ca_mfa_policy_id), so the singletons stage carries the flag too. The same flag goes to
+# the singletons module (review C1): while it is true and Security Defaults is held off, the MFA policy must read enabled.
 module "tenant_singletons" {
   source = "./modules/tenant-singletons"
 
   security_defaults_current    = var.security_defaults_current
   security_defaults_is_enabled = var.security_defaults_is_enabled
   allow_change                 = var.allow_change
+  ca_enforced                  = var.ca_enforced
   ca_mfa_policy_id             = module.ca.policy_ids[local.gates.enforce.ca_mfa_template]
 }

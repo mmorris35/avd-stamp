@@ -164,3 +164,89 @@ run "n1_allow_change_turning_security_defaults_back_on_needs_no_mfa_policy" {
     error_message = "switching Security Defaults ON never needs the MFA policy (it adds protection)"
   }
 }
+
+# J7 review C1: after enforce Security Defaults is already off, so N1 never fires on a plain apply. While the stamp says
+# enforced (ca_enforced) and holds Security Defaults off, the MFA policy must read enabled on EVERY plan.
+# (a) record enforced, live MFA policy report-only (set back by hand): refused by name, nothing changes.
+run "twin_c1_enforced_with_mfa_policy_report_only_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/tenant-singletons"
+  }
+
+  variables {
+    security_defaults_current    = false
+    security_defaults_is_enabled = false
+    ca_enforced                  = true
+  }
+
+  expect_failures = [msgraph_update_resource.security_defaults]
+}
+
+# (b) record not enforced, Security Defaults off from before the stamp, MFA policy report-only: not this rule's case; applies.
+run "c1_not_enforced_with_security_defaults_already_off_passes" {
+  command = plan
+
+  module {
+    source = "./modules/tenant-singletons"
+  }
+
+  variables {
+    security_defaults_current    = false
+    security_defaults_is_enabled = false
+    ca_enforced                  = false
+  }
+
+  assert {
+    condition     = msgraph_update_resource.security_defaults[0].body.isEnabled == false && output.ca_mfa_policy_state == "enabledForReportingButNotEnforced"
+    error_message = "not enforced with Security Defaults off before the stamp (an org's own Conditional Access) is held as recorded; the C1 rule is not keyed on Security Defaults off alone"
+  }
+}
+
+# (c) record enforced, MFA policy enabled: the plain apply after enforce; holds off, no change.
+run "c1_enforced_with_mfa_policy_enabled_passes" {
+  command = plan
+
+  module {
+    source = "./modules/tenant-singletons"
+  }
+
+  override_data {
+    target = data.msgraph_resource.ca_mfa_policy
+    values = {
+      output = { state = "enabled" }
+    }
+  }
+
+  variables {
+    security_defaults_current    = false
+    security_defaults_is_enabled = false
+    ca_enforced                  = true
+  }
+
+  assert {
+    condition     = msgraph_update_resource.security_defaults[0].body.isEnabled == false && output.ca_mfa_policy_state == "enabled"
+    error_message = "enforced with the MFA policy enabled holds Security Defaults off, unchanged"
+  }
+}
+
+# C1 is about holding off: enforced with Security Defaults held ON (not yet switched, MFA policy report-only) is not refused.
+run "c1_enforced_holding_security_defaults_on_needs_no_mfa_policy" {
+  command = plan
+
+  module {
+    source = "./modules/tenant-singletons"
+  }
+
+  variables {
+    security_defaults_current    = true
+    security_defaults_is_enabled = true
+    ca_enforced                  = true
+  }
+
+  assert {
+    condition     = msgraph_update_resource.security_defaults[0].body.isEnabled == true
+    error_message = "holding Security Defaults on never needs the MFA policy"
+  }
+}

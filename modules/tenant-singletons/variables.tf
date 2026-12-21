@@ -28,3 +28,9 @@ variable "ca_mfa_policy_id" {
     error_message = "ca_mfa_policy_id must not be empty."
   }
 }
+
+variable "ca_enforced" {
+  description = "The stamp's Conditional Access flag, as the root passes it (var.ca_enforced, from the stamp's current record). Review C1: while it is true and this module holds Security Defaults off, the Conditional Access MFA policy must read enabled live, or the plan is refused by name; a hand-set report-only policy is never silently re-enabled around a tenant without MFA. false with Security Defaults off (an org that ran its own Conditional Access before the stamp, not enforced) is not refused by this rule."
+  type        = bool
+  default     = false
+}

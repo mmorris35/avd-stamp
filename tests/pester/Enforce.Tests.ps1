@@ -255,6 +255,37 @@ Describe 'review B1: a plain apply after enforce keeps Conditional Access enable
         @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -ne 'enabled' }).Count | Should -Be 0
         @($s.calls | Select-Object -Skip $n | Where-Object { $_ -like 'apply:*' -or $_ -like 'terraform *' }).Count | Should -Be 0
     }
+    It 'twin (review C1, a): the record says enforced but the MFA policy was set back to report-only by hand: apply refuses by name before any terraform run and changes nothing' {
+        $mfaName = "stamp: $((Get-StampData 'ca-templates').templates['mfa-all-users'].display_name)"
+        Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabledForReportingButNotEnforced' } } }
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0 -Because $p.output
+        $n = @((Read-FakeState).calls).Count
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
+        $a.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'apply-would-reenable-ca-mfa'
+        $a.output | Should -Match ([regex]::Escape("Conditional Access MFA policy '$mfaName' reads enabledForReportingButNotEnforced, not enabled"))
+        $s = Read-FakeState
+        # untouched: the hand-set policy is still report-only (NOT silently re-enabled), Security Defaults as it was, no terraform run
+        @($s.ca_policies | Where-Object { $_.displayName -eq $mfaName } | ForEach-Object { $_.state }) | Should -Be @('enabledForReportingButNotEnforced')
+        $s.singletons[$SdUrl].isEnabled | Should -BeFalse
+        @($s.calls | Select-Object -Skip $n | Where-Object { $_ -like 'apply:*' -or $_ -like 'terraform *' -or $_ -like 'tfvar *' }).Count | Should -Be 0
+    }
+    It 'twin (review C1, fake Terraform): the module precondition refuses ca_enforced with Security Defaults held off while the MFA policy is report-only, and not without the flag' {
+        # In-process on the fake: the rule in Terraform (modules/tenant-singletons), as modelled, reads the policy at plan time.
+        $mfaName = "stamp: $((Get-StampData 'ca-templates').templates['mfa-all-users'].display_name)"
+        Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabledForReportingButNotEnforced' } } }
+        $c = New-FakeClients
+        $stage = @([ordered]@{ name = 'singletons'; arguments = @('apply', '-target=module.tenant_singletons') })
+        $e = { $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'true' }) } | Should -Throw -PassThru
+        $e.Exception.Message | Should -Match "reads state 'enabledForReportingButNotEnforced', not 'enabled' \(C1\)"
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeFalse
+        # (b) the same tenant values without the flag (not enforced, Security Defaults off from before the stamp) are not refused
+        $null = $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'false' })
+        # (c) with the policy enabled the flag passes
+        Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabled' } } }
+        $null = $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'true' })
+    }
     It 'twin: the fake Terraform models the dependency pull-in: a singletons-stage apply WITHOUT the flag would revert the policies' {
         # This is why every stage carries TF_VAR_ca_enforced (data/gates.json enforce.ca_state_owner). Proven on the fake, in-process.
         $c = New-FakeClients
@@ -262,5 +293,37 @@ Describe 'review B1: a plain apply after enforce keeps Conditional Access enable
         $s = Read-FakeState
         @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -eq 'enabled' }).Count | Should -Be 0
         @($s.calls | Where-Object { $_ -like 'terraform ca-policy * state=enabledForReportingButNotEnforced' }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'review C1 (b): not enforced, Security Defaults off from before the stamp (an org running its own Conditional Access): apply passes' {
+    BeforeAll {
+        $script:w = New-TestWorld
+        # The tenant had Security Defaults off before the stamp, and a prior record says so (W3: a value that differs from the
+        # documented default is applied only with a record; the record is what undo restores).
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
+        $def = (Get-StampData 'singletons').singletons.securityDefaults
+        $c = New-FakeClients
+        $null = Write-SingletonRecord -Storage $c.storage -Account 'ststampexample' -Container 'prior' -Def $def -Record (New-SingletonRecord -Def $def -Value $false -Source 'graph')
+    }
+    It 'plan then apply: exit 0, every stamped policy report-only, Security Defaults still off, no allow_change, the flag false (the C1 rule is not keyed on Security Defaults off alone)' {
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0 -Because $p.output
+        $n = @((Read-FakeState).calls).Count
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
+        $a.exit | Should -Be 0 -Because $a.output
+        $s = Read-FakeState
+        $s.singletons[$SdUrl].isEnabled | Should -BeFalse
+        $stamped = @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') })
+        $stamped.Count | Should -BeGreaterThan 0
+        @($stamped | Where-Object { $_.state -ne 'enabledForReportingButNotEnforced' }).Count | Should -Be 0
+        $calls = @($s.calls | Select-Object -Skip $n)
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_ca_enforced=false' }).Count | Should -Be 1
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_security_defaults_is_enabled=false' }).Count | Should -Be 1
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_security_defaults_current=false' }).Count | Should -Be 1
+        @($calls | Where-Object { $_ -like 'tfvar TF_VAR_allow_change=*' }).Count | Should -Be 0
+        $current = Get-Content (Join-Path $w.state 'current.json') -Raw | ConvertFrom-Json -AsHashtable
+        $current.enforced | Should -BeFalse
+        (Get-LatestReadback $w).refusal | Should -BeNullOrEmpty
     }
 }

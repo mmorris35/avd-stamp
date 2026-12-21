@@ -252,7 +252,8 @@ function New-FakeClients {
     # Apply models what the providers would do to the tenant: the stamped Conditional Access policies (report-only, emergency
     # group excluded), the strength, the Intune objects (unassigned) and the tagged Azure resources appear in the fake Graph and
     # ARM listings (idempotent by name), and operator sign-ins land for each policy. The TF_VAR_ singleton values are applied as
-    # modules/tenant-singletons would: equal values hold; a change needs allow_change AND (N1) the CA MFA policy enabled.
+    # modules/tenant-singletons would: equal values hold; a change needs allow_change AND (N1) the CA MFA policy enabled; (C1)
+    # holding Security Defaults off while TF_VAR_ca_enforced is true needs the CA MFA policy enabled too, on every run.
     # Review B1: every stamped policy's state follows TF_VAR_ca_enforced as modules/ca would (enabled when true, else
     # report-only), on any stage that plans module.ca: the ca and all stages, AND the singletons stage, whose -target pulls
     # module.ca in as a dependency. The N1 data read happens at plan time, so it sees the live state BEFORE this run's writes.
@@ -283,6 +284,18 @@ function New-FakeClients {
                 $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
                 if ($want -eq 'false' -and $mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: allow_change would turn isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (N1)" }
                 $sdChange = ($want -eq 'true')
+            }
+        }
+        if ($touchesSingletons -and $vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and [string] $vars['TF_VAR_security_defaults_is_enabled'] -eq 'false') {
+            # Review C1 (modules/tenant-singletons precondition): ca_enforced AND Security Defaults held off needs the MFA policy
+            # enabled, read at plan time (before this run's writes). Not keyed on Security Defaults off alone.
+            $c1Gates = Get-StampData 'gates'
+            $c1Var = "TF_VAR_$($c1Gates.enforce.ca_enforced_variable)"
+            if ($vars.ContainsKey($c1Var) -and [string] $vars[$c1Var] -eq 'true') {
+                $mfaName = "stamp: $((Get-StampData 'ca-templates').templates[$c1Gates.enforce.ca_mfa_template].display_name)"
+                $mfa = @($s.ca_policies | Where-Object { $_.displayName -eq $mfaName })
+                $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
+                if ($mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: the stamp says enforced (ca_enforced) and holds isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (C1)" }
             }
         }
         if ($touchesIdentity -or $touchesSingletons) {
