@@ -8,7 +8,8 @@
 
 locals {
   intune_data = jsondecode(file("${path.module}/../../data/intune.json"))
-  twin        = var.twins_file == null ? {} : jsondecode(file("${path.module}/../../${var.twins_file}"))
+  # Decoded from a string conditional: an empty object and a decoded fixture have no common object type.
+  twin = jsondecode(var.twins_file == null ? "{}" : file("${path.module}/../../${var.twins_file}"))
 
   graph      = local.intune_data.graph
   assignment = merge(local.intune_data.assignment, lookup(local.twin, "assignment", {}))

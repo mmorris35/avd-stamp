@@ -63,9 +63,14 @@ variable "device_group_id" {
 }
 
 variable "intune_compliance_values" {
-  description = "Optional overrides of the Windows compliance settings, keyed by Graph property name; every default and its Learn citation is in data/intune.json. An unknown key fails the plan by name."
-  type        = map(any)
+  description = "Optional overrides of the Windows compliance settings, keyed by Graph property name; every default and its Learn citation is in data/intune.json. An unknown key fails the plan by name. Typed any (an object) so a number and a string override keep their types."
+  type        = any
   default     = {}
+
+  validation {
+    condition     = can(keys(var.intune_compliance_values))
+    error_message = "intune_compliance_values must be an object keyed by Graph property name."
+  }
 }
 
 variable "security_defaults_current" {

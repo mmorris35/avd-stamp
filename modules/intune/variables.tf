@@ -12,9 +12,14 @@ variable "assignment_group_id" {
 }
 
 variable "compliance_values" {
-  description = "Optional overrides of the compliance settings, keyed by the Graph property name (data/intune.json compliance.settings). Every setting has its default in data; a key that is not a data setting fails the plan by name."
-  type        = map(any)
+  description = "Optional overrides of the compliance settings, keyed by the Graph property name (data/intune.json compliance.settings). Every setting has its default in data; a key that is not a data setting fails the plan by name. Typed any (an object): a map(any) would unify a number and a string override into strings."
+  type        = any
   default     = {}
+
+  validation {
+    condition     = can(keys(var.compliance_values))
+    error_message = "compliance_values must be an object keyed by Graph property name."
+  }
 }
 
 variable "policy_prefix" {
