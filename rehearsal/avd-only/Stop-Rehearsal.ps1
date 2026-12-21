@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
   Tears the AVD rehearsal down (job J5, brief check 5): destroy, then VERIFY (the group is gone and nothing carries the
-  rehearsal tag), then delete the state file and its .backup. Refuses a resource group without the rehearsal prefix.
+  rehearsal tag; the tag listing is eventually consistent, so it is polled up to data leftover_wait_minutes), then delete the
+  state file and its .backup. Refuses a resource group without the rehearsal prefix.
   In existing-group mode (values use_existing_group true) the group is kept: only the tagged-leftover check runs.
 .DESCRIPTION
   Stop-Rehearsal.ps1 -Values <path to values.json>
@@ -41,7 +42,7 @@ try {
     if ($destroy.exit -ne 0) { throw (New-Refusal 'terraform-destroy-failed' "terraform destroy exited $($destroy.exit); state kept, run Stop-Rehearsal again") }
 
     $keep = Test-RehearsalExistingGroup -Values $run.values      # existing-group mode keeps the group (design v2 section 6)
-    $clean = Test-RehearsalClean -Az $az -ResourceGroup $rg -Location ([string] $run.values.location) -Rules $run.rules -KeepGroup:$keep
+    $clean = Test-RehearsalClean -Az $az -Clock $run.clients.clock -ResourceGroup $rg -Location ([string] $run.values.location) -Rules $run.rules -KeepGroup:$keep
     $removed = Remove-RehearsalState -Paths $run.paths
     Write-StampLog "rehearsal down: group exists $($clean.group_exists) (kept: $keep); leftovers $($clean.leftovers); network watchers left in place $($clean.network_watchers); state files removed $removed"
     exit 0

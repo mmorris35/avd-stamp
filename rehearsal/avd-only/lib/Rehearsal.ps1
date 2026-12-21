@@ -201,7 +201,8 @@ function Get-SessionHostsUrl {
 
 function Test-SessionHostPass {
     # [S1, B1 of review 3855cbfa] One session host against data rehearsal.session_host_pass. Pass = the status is one of
-    # accepted_statuses, lastHeartBeat is at or after $Since, every required_succeeded check reports succeeded_result,
+    # accepted_statuses, lastHeartBeat is at or after $Since (the moment apply began: an unjoined host's lastHeartBeat is set
+    # once, at registration, and does not advance; see Wait-RehearsalSessionHost), every required_succeeded check reports succeeded_result,
     # and every other reported check either succeeded or is one of expected_failures (the domain checks an unjoined host
     # fails). Returns state 'pass' or 'wait' with the reasons, by check name; never a host name. Field names are the ARM
     # SessionHost's: properties.status, properties.lastHeartBeat, properties.sessionHostHealthCheckResults[].healthCheckName
@@ -215,7 +216,7 @@ function Test-SessionHostPass {
     if ($p.ContainsKey('lastHeartBeat') -and -not [string]::IsNullOrWhiteSpace([string] $p.lastHeartBeat)) {
         try { $beat = [System.DateTimeOffset]::Parse([string] $p.lastHeartBeat, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime } catch { $beat = $null }
     }
-    if ($null -eq $beat -or $beat -lt $Since.ToUniversalTime()) { $reasons.Add('no heartbeat since the wait began') }
+    if ($null -eq $beat -or $beat -lt $Since.ToUniversalTime()) { $reasons.Add('no heartbeat since the apply began') }
     $ok = [string] $Pass.succeeded_result
     $results = @{}
     $reported = @(if ($p.ContainsKey('sessionHostHealthCheckResults')) { $p.sessionHostHealthCheckResults })
@@ -237,8 +238,13 @@ function Wait-RehearsalSessionHost {
     # Test-SessionHostPass, with the wait cap from data. The rehearsal host joins nothing, so "pass" means registered and
     # healthy except the expected domain checks, never "a user can connect". Anything else at the cap is a named failure
     # naming the checks; the state stays, so Stop-Rehearsal can still clean up. Counts only: the hosts' names are not logged.
+    # -Since is the moment the apply began. The heartbeat must be at or after it, not after the wait began: an unjoined host's
+    # lastHeartBeat is written once, at registration (during the apply's run command), and does not advance afterwards even
+    # while the agent is connected to the broker and running its health checks (live rehearsal 2026-12-21: lastHeartBeat
+    # unchanged for 24 minutes with the agent live; a restart of RDAgentBootLoader moved updateState, not lastHeartBeat).
     param([Parameter(Mandatory)] $Az, [Parameter(Mandatory)] $Clock, [Parameter(Mandatory)][string] $SubscriptionId,
-        [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $HostPool, [Parameter(Mandatory)] $Rules)
+        [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $HostPool, [Parameter(Mandatory)] $Rules,
+        [Parameter(Mandatory)][datetime] $Since)
     $url = Get-SessionHostsUrl -SubscriptionId $SubscriptionId -ResourceGroup $ResourceGroup -HostPool $HostPool -ApiVersion ([string] $Rules.session_hosts_api_version)
     $pass = $Rules.session_host_pass
     $cap = [timespan]::FromMinutes([double] $Rules.session_host_wait_minutes)
@@ -253,7 +259,7 @@ function Wait-RehearsalSessionHost {
         $hosts = @()
         if ($null -ne $body -and $body.ContainsKey('value')) { $hosts = @($body.value) }
         $lastCount = $hosts.Count
-        $checked = @(foreach ($h in $hosts) { Test-SessionHostPass -SessionHost $h -Pass $pass -Since $start })
+        $checked = @(foreach ($h in $hosts) { Test-SessionHostPass -SessionHost $h -Pass $pass -Since $Since })
         $passed = @($checked | Where-Object { $_.state -ceq 'pass' })
         if ($passed.Count -gt 0) {
             $exp = if (@($passed[0].expected_failed).Count -gt 0) { @($passed[0].expected_failed) -join ', ' } else { 'none' }
@@ -277,7 +283,11 @@ function Test-RehearsalClean {
     # [S2] NetworkWatcherRG / NetworkWatcher_<region> are named as Azure's own, left in place. Counts only.
     # -KeepGroup (existing-group mode, design v2 section 6): the group is not the rehearsal's to delete, so its presence
     # is expected and not verified away; the tagged-leftover check below is the whole verify. No path here deletes a group.
-    param([Parameter(Mandatory)] $Az, [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $Location, [Parameter(Mandatory)] $Rules, [switch] $KeepGroup)
+    # The tag listing is the subscription-wide ARM resource list, which is eventually consistent: live rehearsal 2026-12-21,
+    # it still listed the virtual network 4 seconds after terraform reported it destroyed (a direct GET already said not
+    # found). So the listing is polled until it is empty or the cap from data (leftover_wait_minutes, leftover_poll_seconds)
+    # is reached; the rule itself is unchanged: 0 leftovers, or a named refusal with the count.
+    param([Parameter(Mandatory)] $Az, [Parameter(Mandatory)] $Clock, [Parameter(Mandatory)][string] $ResourceGroup, [Parameter(Mandatory)][string] $Location, [Parameter(Mandatory)] $Rules, [switch] $KeepGroup)
     $exists = [bool] $Az.GroupExists($ResourceGroup)
     if ($KeepGroup) {
         Write-StampLog "verify: existing-group mode: resource group '$ResourceGroup' kept (exists: $($exists.ToString().ToLowerInvariant()))"
@@ -285,11 +295,23 @@ function Test-RehearsalClean {
         if ($exists) { throw (New-Refusal 'rehearsal-group-still-exists' "refused: resource group '$ResourceGroup' still exists after destroy; state kept") }
         Write-StampLog "verify: resource group '$ResourceGroup' exists: false"
     }
-    $leftovers = @($Az.ResourceListByTag([string] $Rules.tag_key, $ResourceGroup))
-    Write-StampLog "verify: resources tagged $($Rules.tag_key)=$ResourceGroup : $($leftovers.Count)"
+    $cap = [timespan]::FromMinutes([double] $Rules.leftover_wait_minutes)
+    $poll = [int] $Rules.leftover_poll_seconds
+    $began = [datetime] $Clock.Now()
+    $polls = 0
+    while ($true) {
+        $polls++
+        $leftovers = @($Az.ResourceListByTag([string] $Rules.tag_key, $ResourceGroup))
+        Write-StampLog "verify: resources tagged $($Rules.tag_key)=$ResourceGroup : $($leftovers.Count) (poll $polls)"
+        if ($leftovers.Count -eq 0) { break }
+        $elapsed = ([datetime] $Clock.Now()) - $began
+        if ($elapsed -ge $cap) { break }
+        Write-StampLog "verify: the resource list is eventually consistent; waiting $poll s ($([int] $elapsed.TotalSeconds) s of $([int] $cap.TotalSeconds) s)"
+        $Clock.Sleep($poll)
+    }
     if ($leftovers.Count -gt 0) {
         foreach ($l in $leftovers) { Write-StampLog "  leftover: $($l.type) $($l.id)" }
-        throw (New-Refusal 'rehearsal-leftovers' "refused: $($leftovers.Count) resource(s) still carry the rehearsal tag; state kept")
+        throw (New-Refusal 'rehearsal-leftovers' "refused: $($leftovers.Count) resource(s) still carry the rehearsal tag after $([int] $cap.TotalMinutes) minutes; state kept")
     }
     $nwRg = [string] $Rules.network_watcher_resource_group
     $nwName = "$($Rules.network_watcher_name_prefix)$Location"

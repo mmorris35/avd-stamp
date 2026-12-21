@@ -327,7 +327,23 @@ Describe 'Start-Rehearsal (check 5, S1, S3, R2)' {
         Edit-RehearsalScenario { param($s) $s.heartbeat_offset_seconds = -3600 }
         $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
         $r.exit | Should -Be 2
-        $r.output | Should -Match 'session-host-not-healthy: .*no heartbeat since the wait began'
+        $r.output | Should -Match 'session-host-not-healthy: .*no heartbeat since the apply began'
+    }
+    It '[S1] the registration heartbeat, written during the apply and before the wait began, passes (an unjoined host never heartbeats again)' {
+        # The apply takes 300 s of fake time; the host's lastHeartBeat is FIXED at second 100: after the apply began (0), before the
+        # wait began (300), and it never advances, as on a real unjoined host.
+        Edit-RehearsalScenario { param($s) $s.apply_clock_seconds = 300; $s.heartbeat_at_seconds = 100 }
+        $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match 'rehearsal up: 1 session host\(s\), status Unavailable'
+    }
+    It '[S1] a heartbeat from before the apply began is stale: a host left from an earlier registration never passes' {
+        # A heartbeat FIXED 100 s before the apply began (second -100 vs 0): never fresh, so the wait runs to its cap and fails by name.
+        Edit-RehearsalScenario { param($s) $s.apply_clock_seconds = 300; $s.heartbeat_at_seconds = -100 }
+        $r = Invoke-Rehearsal -Verb Start -Values $w.values -Typed @($w.valuesObject.subscription_id)
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'session-host-not-healthy: .*no heartbeat since the apply began'
+        @(Get-RehearsalFakeCalls | Where-Object { $_.client -eq 'clock' }).Count | Should -Be 30
     }
     It '[S1] a status outside the accepted list (UpgradeFailed) is named' {
         Edit-RehearsalScenario { param($s) $s.session_host_statuses = @('UpgradeFailed') }
@@ -376,7 +392,7 @@ Describe 'Stop-Rehearsal (check 5, S2, review appendix)' {
         $existsIdx = [array]::IndexOf(@(Get-RehearsalFakeCalls | ForEach-Object { ($_.args -join ' ') }), 'group exists stamp-rehearsal-test')
         $destroyIdx | Should -BeLessThan $existsIdx
         $r.output | Should -Match "verify: resource group 'stamp-rehearsal-test' exists: false"
-        $r.output | Should -Match 'verify: resources tagged stamp-rehearsal=stamp-rehearsal-test : 0'
+        $r.output | Should -Match 'verify: resources tagged stamp-rehearsal=stamp-rehearsal-test : 0 \(poll 1\)'
         $r.output | Should -Match 'NetworkWatcherRG present with 1 NetworkWatcher_eastus : created by Azure automatically, not by the rehearsal; left in place'
         $r.output | Should -Match 'state files removed 3'
         Test-Path (Join-Path $w.state 'terraform.tfstate') | Should -BeFalse
@@ -395,8 +411,22 @@ Describe 'Stop-Rehearsal (check 5, S2, review appendix)' {
         Edit-RehearsalScenario { param($s) $s.leftovers = @(@{ id = '/subscriptions/x/resourceGroups/other/providers/Microsoft.Network/networkSecurityGroups/stamp-hp-nsg'; name = 'stamp-hp-nsg'; type = 'Microsoft.Network/networkSecurityGroups'; resourceGroup = 'other' }, @{ id = '/subscriptions/x/resourceGroups/other/providers/Microsoft.Compute/disks/d1'; name = 'd1'; type = 'Microsoft.Compute/disks'; resourceGroup = 'other' }) }
         $r = Invoke-Rehearsal -Verb Stop -Values $w.values
         $r.exit | Should -Be 2
-        $r.output | Should -Match 'REFUSED: rehearsal-leftovers: refused: 2 resource\(s\) still carry the rehearsal tag'
+        $r.output | Should -Match 'REFUSED: rehearsal-leftovers: refused: 2 resource\(s\) still carry the rehearsal tag after 5 minutes'
         Test-Path (Join-Path $w.state 'terraform.tfstate') | Should -BeTrue
+        # The listing is polled for the whole cap from data (5 minutes every 30 s): 11 listings, 10 sleeps, then the refusal.
+        @(Get-RehearsalFakeCalls | Where-Object { $_.client -eq 'az' -and $_.args[0] -eq 'resource' }).Count | Should -Be 11
+        $sleeps = @(Get-RehearsalFakeCalls | Where-Object { $_.client -eq 'clock' })
+        ($sleeps | ForEach-Object { [int] $_.args[1] } | Measure-Object -Sum).Sum | Should -Be (5 * 60)
+    }
+    It 'passes when the eventually consistent listing clears within the cap, counting the polls, and still deletes the state' {
+        Edit-RehearsalScenario { param($s) $s.leftovers = @(@{ id = '/subscriptions/x/resourceGroups/stamp-rehearsal-test/providers/Microsoft.Network/virtualNetworks/stamp-hp-vnet'; name = 'stamp-hp-vnet'; type = 'Microsoft.Network/virtualNetworks'; resourceGroup = 'stamp-rehearsal-test' }); $s.leftovers_clear_after_polls = 2 }
+        $r = Invoke-Rehearsal -Verb Stop -Values $w.values
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match 'verify: resources tagged stamp-rehearsal=stamp-rehearsal-test : 1 \(poll 1\)'
+        $r.output | Should -Match 'verify: resources tagged stamp-rehearsal=stamp-rehearsal-test : 0 \(poll 3\)'
+        $r.output | Should -Match 'rehearsal down: .*leftovers 0'
+        @(Get-RehearsalFakeCalls | Where-Object { $_.client -eq 'az' -and $_.args[0] -eq 'resource' }).Count | Should -Be 3
+        Test-Path (Join-Path $w.state 'terraform.tfstate') | Should -BeFalse
     }
     It 'says nothing about network watchers when Azure created none' {
         Edit-RehearsalScenario { param($s) $s.network_watcher_rg = $false }

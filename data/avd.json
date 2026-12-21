@@ -86,11 +86,15 @@
       "accepted_statuses": ["Available", "Unavailable", "NotJoinedToDomain"],
       "required_succeeded": ["SxSStackListenerCheck"],
       "expected_failures": ["DomainJoinedCheck", "DomainTrustCheck"],
-      "succeeded_result": "HealthCheckSucceeded"
+      "succeeded_result": "HealthCheckSucceeded",
+      "heartbeat_rule": "lastHeartBeat must be at or after the moment the apply began (the registration heartbeat, written during the apply's run command), not after the wait began: an unjoined host's lastHeartBeat is written once at registration and does not advance while the agent stays connected and runs its health checks (live rehearsal 2026-12-21: unchanged for 24 minutes; a Restart-Service RDAgentBootLoader moved updateState to Succeeded and lastHeartBeat not at all)."
     },
     "default_location": "eastus",
     "session_host_wait_minutes": 15,
     "session_host_poll_seconds": 30,
+    "leftover_wait_minutes": 5,
+    "leftover_poll_seconds": 30,
+    "leftover_wait_source": "Stop's tag listing (az resource list --tag) is the subscription-wide ARM resource list, which is eventually consistent: live rehearsal 2026-12-21 it still listed the virtual network 4 seconds after terraform destroyed it while a direct GET returned not found. The listing is polled until empty or this cap; the rule stays 0 leftovers.",
     "network_watcher_resource_group": "NetworkWatcherRG",
     "network_watcher_name_prefix": "NetworkWatcher_",
     "values_keys": ["subscription_id", "resource_group_name", "location", "state_dir", "vm_size", "use_existing_group"]
