@@ -5,7 +5,7 @@ $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:StampScript = Join-Path $script:RepoRoot 'stamp.ps1'
 $script:FakeClients = Join-Path $PSScriptRoot 'fakes' 'Clients.ps1'
 
-foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'breakglass') {
+foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass') {
     . (Join-Path $script:RepoRoot 'lib' "$libFile.ps1")
 }
 . $script:FakeClients

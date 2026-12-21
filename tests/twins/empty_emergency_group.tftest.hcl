@@ -21,6 +21,7 @@ variables {
   profile              = "personal-research"
   emergency_group_id   = ""
   stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
+  device_group_id      = "33333333-3333-3333-3333-333333333333"
   vm_device_ids        = ["55555555-5555-5555-5555-555555555555"]
   location             = "eastus"
   resource_group_name  = "rg-stamp-test"

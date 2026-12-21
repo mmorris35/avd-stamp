@@ -23,9 +23,9 @@ function New-StampClients {
     }
     return @{
         kind      = 'live'
-        graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSecurityDefaults', 'ListStampObjects', 'FindGroupByDisplayName', 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies'
+        graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSingleton', 'UpdateSingleton', 'ListStampObjects', 'FindGroupByDisplayName', 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies', 'ListCompliancePolicies', 'ListConfigurationPolicies'
         operator  = New-NotBuiltClient -Name 'OperatorGraph' -Methods 'GetScopes', 'GetDefaultDomain', 'FindGroupByDisplayName', 'ListGroupMembers', 'CreateGroup', 'CreateUser', 'AddGroupMember', 'ListUserAuthenticationMethods', 'AssignDirectoryRole', 'ListRoleAssignmentScheduleInstances', 'ListRoleEligibility', 'GetMyObjectId'
-        storage   = New-NotBuiltClient -Name 'Storage' -Methods 'ListIpRules', 'AddIpRule', 'RemoveIpRule', 'SetPublicNetworkAccess', 'GetPublicNetworkAccess', 'ProbeBlob'
+        storage   = New-NotBuiltClient -Name 'Storage' -Methods 'ListIpRules', 'AddIpRule', 'RemoveIpRule', 'SetPublicNetworkAccess', 'GetPublicNetworkAccess', 'ProbeBlob', 'PutBlobIfAbsent', 'GetBlob'
         network   = New-NotBuiltClient -Name 'Network' -Methods 'GetEgressAddress'
         terraform = New-NotBuiltClient -Name 'Terraform' -Methods 'Plan', 'Apply', 'Destroy'
     }

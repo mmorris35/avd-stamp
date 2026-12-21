@@ -17,7 +17,7 @@ function New-Readback {
         mode_change    = $null
         tenant_id      = $null
         state_network  = [ordered]@{ public_network_access = 'unknown'; stamp_rules_remaining = 0; leftover_rules_removed = 0 }
-        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0; ca_policies_report_only = 0; ca_policies_not_report_only = 0; ca_policies_without_emergency_exclusion = 0; breakglass_members = 0; breakglass_accounts_created = 0 }
+        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0; ca_policies_report_only = 0; ca_policies_not_report_only = 0; ca_policies_without_emergency_exclusion = 0; breakglass_members = 0; breakglass_accounts_created = 0; intune_policies_ok = 0; intune_policies_not_ok = 0 }
         objects        = @()
     }
 }
@@ -65,4 +65,74 @@ function Write-Readback {
     [System.IO.File]::WriteAllText($path, $json + "`n", [System.Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $path -Destination (Join-Path $Dir 'readback-latest.json') -Force
     return $path
+}
+
+function Get-ReadbackField {
+    param([Parameter(Mandatory)] $Object, [Parameter(Mandatory)][string] $Name)
+    if ($Object -is [System.Collections.IDictionary]) { return $(if ($Object.Contains($Name)) { $Object[$Name] } else { $null }) }
+    return $(if ($null -ne $Object.PSObject.Properties[$Name]) { $Object.$Name } else { $null })
+}
+
+function Test-IntuneAssignments {
+    # J6: nothing is assigned until enforce, so the expected assignment list is empty; with -AssignedGroupId (enforce, J7)
+    # every assignment must target that group with the data target type.
+    param([AllowNull()] $Assignments, [string] $AssignedGroupId, [string] $TargetType)
+    $list = @($Assignments | Where-Object { $null -ne $_ })
+    if (-not $AssignedGroupId) { return ($list.Count -eq 0) }
+    if ($list.Count -eq 0) { return $false }
+    foreach ($a in $list) {
+        $target = Get-ReadbackField -Object $a -Name 'target'
+        if ($null -eq $target) { return $false }
+        if ([string] (Get-ReadbackField -Object $target -Name '@odata.type') -ne $TargetType) { return $false }
+        if ([string] (Get-ReadbackField -Object $target -Name 'groupId') -ne $AssignedGroupId) { return $false }
+    }
+    return $true
+}
+
+function Invoke-IntuneReadback {
+    # J6 check 7: per stamped Intune policy, the setting values equal data (with the operator's documented overrides) and
+    # the assignment target is what the verb expects (none until enforce). Counts and ids only.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [string] $PolicyPrefix = 'stamp', [hashtable] $ComplianceOverrides = @{}, [string] $AssignedGroupId = '')
+    $data = Get-StampData 'intune'
+    $targetType = [string] $data.assignment.target_type
+    $expected = @{}
+    foreach ($k in @($data.compliance.settings.Keys)) { $expected[$k] = $data.compliance.settings[$k].default }
+    foreach ($k in @($ComplianceOverrides.Keys)) { if ($expected.ContainsKey($k)) { $expected[$k] = $ComplianceOverrides[$k] } }
+    $prefix = "$PolicyPrefix`: "
+
+    $compliance = @($Graph.ListCompliancePolicies() | Where-Object { ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    foreach ($p in $compliance) {
+        $diffs = @(foreach ($k in ($expected.Keys | Sort-Object)) { if ([string] (Get-ReadbackField -Object $p -Name $k) -ne [string] $expected[$k]) { $k } })
+        $assignOk = Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $p -Name 'assignments') -AssignedGroupId $AssignedGroupId -TargetType $targetType
+        $ok = ($diffs.Count -eq 0) -and $assignOk
+        if ($ok) { $Readback.counts.intune_policies_ok++ } else { $Readback.counts.intune_policies_not_ok++ }
+        $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'intune-compliance'; state = $(if ($ok) { 'OK' } else { 'MISSING' }) })
+        Write-StampLog "read-back compliance $((Get-ReadbackField -Object $p -Name 'id')): $($diffs.Count) setting(s) differ from data$(if ($diffs.Count -gt 0) { " ($($diffs -join ', '))" }); assignment $(if ($assignOk) { 'as expected' } else { 'NOT as expected' }) ($(@((Get-ReadbackField -Object $p -Name 'assignments') | Where-Object { $null -ne $_ }).Count) assignment(s))"
+    }
+
+    $catalogExpected = @{}
+    foreach ($k in @($data.settings_catalog.policies.Keys)) { $catalogExpected["$prefix$($data.settings_catalog.policies[$k].name)"] = $data.settings_catalog.policies[$k] }
+    $catalog = @($Graph.ListConfigurationPolicies() | Where-Object { ([string] (Get-ReadbackField -Object $_ -Name 'name')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    foreach ($p in $catalog) {
+        $name = [string] (Get-ReadbackField -Object $p -Name 'name')
+        $diffs = @()
+        if (-not $catalogExpected.ContainsKey($name)) { $diffs += 'no data policy with this name' } else {
+            $want = @($catalogExpected[$name].settings)
+            $have = @((Get-ReadbackField -Object $p -Name 'settings') | Where-Object { $null -ne $_ })
+            if ($have.Count -ne $want.Count) { $diffs += "setting count $($have.Count) vs $($want.Count)" } else {
+                for ($i = 0; $i -lt $want.Count; $i++) {
+                    $inst = Get-ReadbackField -Object $have[$i] -Name 'settingInstance'
+                    $id = if ($null -ne $inst) { [string] (Get-ReadbackField -Object $inst -Name 'settingDefinitionId') } else { '' }
+                    $value = if ($null -eq $inst) { $null } elseif ($want[$i].kind -eq 'choice') { Get-ReadbackField -Object (Get-ReadbackField -Object $inst -Name 'choiceSettingValue') -Name 'value' } else { Get-ReadbackField -Object (Get-ReadbackField -Object $inst -Name 'simpleSettingValue') -Name 'value' }
+                    if ($id -ne [string] $want[$i].setting_definition_id -or [string] $value -ne [string] $want[$i].value) { $diffs += "setting $i ($id)" }
+                }
+            }
+        }
+        $assignOk = Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $p -Name 'assignments') -AssignedGroupId $AssignedGroupId -TargetType $targetType
+        $ok = ($diffs.Count -eq 0) -and $assignOk
+        if ($ok) { $Readback.counts.intune_policies_ok++ } else { $Readback.counts.intune_policies_not_ok++ }
+        $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'intune-catalog'; state = $(if ($ok) { 'OK' } else { 'MISSING' }) })
+        Write-StampLog "read-back catalog $((Get-ReadbackField -Object $p -Name 'id')): $($diffs.Count) difference(s) from data$(if ($diffs.Count -gt 0) { " ($($diffs -join '; '))" }); assignment $(if ($assignOk) { 'as expected' } else { 'NOT as expected' })"
+    }
+    Write-StampLog "read-back: $($compliance.Count) compliance and $($catalog.Count) settings-catalog polic$(if (($compliance.Count + $catalog.Count) -eq 1) { 'y' } else { 'ies' }); ok $($Readback.counts.intune_policies_ok); not ok $($Readback.counts.intune_policies_not_ok); expected assignment $(if ($AssignedGroupId) { "group $AssignedGroupId" } else { 'none (until enforce)' })"
 }

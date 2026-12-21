@@ -92,6 +92,7 @@ run "avd_plans" {
   }
 }
 
+# The Intune module's own runs (and its twins) are in tests/intune.tftest.hcl; the singletons' in tests/singletons.tftest.hcl.
 run "intune_plans" {
   command = plan
 
@@ -102,6 +103,11 @@ run "intune_plans" {
   variables {
     assignment_group_id = "22222222-2222-2222-2222-222222222222"
     installer_sha256    = "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+
+  assert {
+    condition     = output.assigned_count == 0
+    error_message = "nothing is assigned by stamp apply"
   }
 }
 

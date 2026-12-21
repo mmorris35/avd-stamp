@@ -1,0 +1,10 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): the assignment target is All Users (check 4)",
+  "assignment": {
+    "state_until_enforce": "unassigned",
+    "action": "assign",
+    "target_type": "#microsoft.graph.allLicensedUsersAssignmentTarget",
+    "allowed_target_types": ["#microsoft.graph.groupAssignmentTarget"],
+    "refused_target_types": ["#microsoft.graph.allDevicesAssignmentTarget", "#microsoft.graph.allLicensedUsersAssignmentTarget"]
+  }
+}
