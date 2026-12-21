@@ -24,7 +24,7 @@ function New-StampClients {
     return @{
         kind      = 'live'
         graph     = New-NotBuiltClient -Name 'Graph' -Methods 'GetOrganization', 'GetSecurityDefaults', 'ListStampObjects', 'FindGroupByDisplayName', 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies'
-        operator  = New-NotBuiltClient -Name 'OperatorGraph' -Methods 'GetScopes', 'GetDefaultDomain', 'FindGroupByDisplayName', 'ListGroupMembers', 'CreateGroup', 'CreateUser', 'AddGroupMember', 'ListUserAuthenticationMethods'
+        operator  = New-NotBuiltClient -Name 'OperatorGraph' -Methods 'GetScopes', 'GetDefaultDomain', 'FindGroupByDisplayName', 'ListGroupMembers', 'CreateGroup', 'CreateUser', 'AddGroupMember', 'ListUserAuthenticationMethods', 'AssignDirectoryRole', 'ListActiveRoleAssignments', 'ListRoleEligibility'
         storage   = New-NotBuiltClient -Name 'Storage' -Methods 'ListIpRules', 'AddIpRule', 'RemoveIpRule', 'SetPublicNetworkAccess', 'GetPublicNetworkAccess', 'ProbeBlob'
         network   = New-NotBuiltClient -Name 'Network' -Methods 'GetEgressAddress'
         terraform = New-NotBuiltClient -Name 'Terraform' -Methods 'Plan', 'Apply', 'Destroy'

@@ -49,7 +49,11 @@ function New-FakeState {
         users               = @()
         ca_policies         = @()
         auth_strengths      = @()
-        operator_scopes     = @('Group.Read.All', 'User.Create', 'Group.ReadWrite.All', 'GroupMember.ReadWrite.All', 'UserAuthenticationMethod.Read.All')
+        operator_scopes     = @('Group.Read.All', 'User.Create', 'Group.ReadWrite.All', 'GroupMember.ReadWrite.All', 'UserAuthenticationMethod.Read.All', 'RoleManagement.ReadWrite.Directory', 'RoleManagement.Read.Directory', 'RoleEligibilitySchedule.Read.Directory')
+        # role_assignments: /roleManagement/directory/roleAssignments rows (principalId, roleDefinitionId, directoryScopeId).
+        # role_eligibility: /roleManagement/directory/roleEligibilitySchedules rows (principalId, roleDefinitionId).
+        role_assignments    = @()
+        role_eligibility    = @()
     }
     $env:STAMP_FAKE_STATE_DIR = $Dir
     [System.IO.File]::WriteAllText((Join-Path $Dir 'fake-state.json'), ($state | ConvertTo-Json -Depth 16))
@@ -98,6 +102,17 @@ function New-FakeClients {
         $s = Read-FakeState; $u = @($s.users | Where-Object { $_.id -eq $userId })
         if ($u.Count -ne 1) { throw "fake: user $userId not found" }
         @(@($u[0].methods) | ForEach-Object { @{ '@odata.type' = $_ } }) }
+
+    # POST /roleManagement/directory/roleAssignments : returns the unifiedRoleAssignment (id, principalId, roleDefinitionId, directoryScopeId).
+    $operator | Add-Member ScriptMethod AssignDirectoryRole { param($principalId, $roleDefinitionId, $directoryScopeId)
+        $s = Read-FakeState
+        if ($s.assign_role_throws) { throw 'fake: role assignment refused' }
+        $a = [ordered]@{ id = [guid]::NewGuid().ToString(); principalId = $principalId; roleDefinitionId = $roleDefinitionId; directoryScopeId = $directoryScopeId }
+        $s.role_assignments = @($s.role_assignments) + @($a); $s.calls += @("POST roleManagement/directory/roleAssignments $principalId"); Save-FakeState $s; $a }
+    # GET /roleManagement/directory/roleAssignments?$filter=principalId eq '<id>' : the value array.
+    $operator | Add-Member ScriptMethod ListActiveRoleAssignments { param($principalId) @((Read-FakeState).role_assignments | Where-Object { $_.principalId -eq $principalId }) }
+    # GET /roleManagement/directory/roleEligibilitySchedules?$filter=principalId eq '<id>' : the value array.
+    $operator | Add-Member ScriptMethod ListRoleEligibility { param($principalId) @((Read-FakeState).role_eligibility | Where-Object { $_.principalId -eq $principalId }) }
 
     $storage = [pscustomobject]@{ kind = 'fake'; name = 'Storage' }
     $storage | Add-Member ScriptMethod ListIpRules { param($account) $s = Read-FakeState; @($s.storage[$account].rules) }

@@ -111,8 +111,12 @@ function Invoke-BreakGlass {
                 # The ONE display: sign-in name and password, on the terminal device only.
                 $writer.WriteLine("break-glass account $($i + 1): sign-in $nick@$domain password $password (shown once; store it in the safe now)")
                 $password = $null
+                # Review B1 (PR #11): an emergency account must hold an ACTIVE, permanent Global Administrator assignment,
+                # or it cannot undo a Conditional Access lockout. POST /roleManagement/directory/roleAssignments under
+                # the operator's delegated RoleManagement.ReadWrite.Directory (data/breakglass.json global_administrator).
+                $Operator.AssignDirectoryRole([string] $user.id, [string] $rules.global_administrator.role_definition_id, [string] $rules.global_administrator.directory_scope_id)
                 $created++
-                Write-StampLog "break-glass account created and added to the group: $($user.id)"
+                Write-StampLog "break-glass account created, added to the group and assigned Global Administrator: $($user.id)"
             }
             $members = @($Operator.ListGroupMembers([string] $group.id))
             Write-StampLog "break-glass: created $created account(s); members now $($members.Count)"
@@ -141,6 +145,26 @@ function Invoke-BreakGlass {
         Write-StampLog "break-glass account $($m.id): MFA method registered: $shown"
         $Readback.objects += , ([ordered]@{ id = [string] $m.id; type = 'breakglass-account'; state = $(if ($registered.Count -gt 0) { 'mfa-registered' } else { 'mfa-none' }); method = $shown })
     }
+    # Review B1: every member must hold an ACTIVE Global Administrator assignment at directory scope. Eligible-only (PIM)
+    # is named and fails, because activating it needs MFA and passes through Conditional Access.
+    $roleScopes = @($rules.delegated_scopes.role_read | ForEach-Object { $_.scope })
+    $missing = @(Get-MissingDelegatedScopes -Operator $Operator -Required $roleScopes)
+    if ($missing.Count -gt 0) {
+        Write-StampLog "role check: NOT READ (scope $($missing -join ', '))"
+        throw (New-Refusal 'role-not-read' "role check: NOT READ (scope $($missing -join ', ')): the operator token lacks the delegated scope named in data/breakglass.json")
+    }
+    $ga = [string] $rules.global_administrator.role_definition_id
+    $gaScope = [string] $rules.global_administrator.directory_scope_id
+    $withoutActive = 0
+    foreach ($m in $members) {
+        $active = @($Operator.ListActiveRoleAssignments([string] $m.id) | Where-Object { [string] $_.roleDefinitionId -eq $ga -and [string] $_.directoryScopeId -eq $gaScope })
+        $eligible = @($Operator.ListRoleEligibility([string] $m.id) | Where-Object { [string] $_.roleDefinitionId -eq $ga })
+        $gaState = if ($active.Count -gt 0) { 'active' } elseif ($eligible.Count -gt 0) { 'eligible-only' } else { 'none' }
+        if ($gaState -ne 'active') { $withoutActive++ }
+        Write-StampLog "break-glass account $($m.id): Global Administrator: $gaState"
+        $Readback.objects += , ([ordered]@{ id = [string] $m.id; type = 'breakglass-role'; state = $gaState })
+    }
     if (-not $group) { throw (New-Refusal 'breakglass-missing' "refused: no group named '$($rules.group_display_name)' exists; run stamp breakglass -Create under the operator's sign-in") }
+    if ($withoutActive -gt 0) { throw (New-Refusal 'breakglass-no-active-ga' "refused: $withoutActive break-glass account(s) hold no ACTIVE Global Administrator assignment (eligible-only does not count)") }
     if ($members.Count -lt $minimum) { throw (New-Refusal 'breakglass-short' "refused: the break-glass group has $($members.Count) member(s), minimum $minimum") }
 }

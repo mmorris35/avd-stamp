@@ -12,20 +12,52 @@
     "create_user": "https://learn.microsoft.com/en-us/graph/api/user-post-users",
     "create_group": "https://learn.microsoft.com/en-us/graph/api/group-post-groups",
     "add_member": "https://learn.microsoft.com/en-us/graph/api/group-post-members",
-    "list_methods": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods"
+    "list_methods": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods",
+    "assign_role": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-post-roleassignments",
+    "list_role_assignments": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleassignments",
+    "list_role_eligibility": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleeligibilityschedules"
   },
   "delegated_scopes": {
     "comment": "Scopes the OPERATOR's delegated token must carry. None of these is in the product identity's profile (data/identity-permissions.json) and none is added there: the break-glass work runs as the signed-in operator. Least-privileged values from each Learn page's delegated column.",
     "discover": [
-      { "scope": "Group.Read.All", "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#groupreadall" }
+      {
+        "scope": "Group.Read.All",
+        "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#groupreadall"
+      }
     ],
     "create": [
-      { "scope": "User.Create", "learn": "https://learn.microsoft.com/en-us/graph/api/user-post-users#permissions" },
-      { "scope": "Group.ReadWrite.All", "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-groups#permissions" },
-      { "scope": "GroupMember.ReadWrite.All", "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-members#permissions" }
+      {
+        "scope": "User.Create",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/user-post-users#permissions"
+      },
+      {
+        "scope": "Group.ReadWrite.All",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-groups#permissions"
+      },
+      {
+        "scope": "GroupMember.ReadWrite.All",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-members#permissions"
+      },
+      {
+        "scope": "RoleManagement.ReadWrite.Directory",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-post-roleassignments#permissions"
+      }
     ],
     "method_read": [
-      { "scope": "UserAuthenticationMethod.Read.All", "learn": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods#permissions-acting-on-other-users" }
+      {
+        "scope": "UserAuthenticationMethod.Read.All",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods#permissions-acting-on-other-users"
+      }
+    ],
+    "role_read": [
+      {
+        "scope": "RoleManagement.Read.Directory",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleassignments#permissions"
+      },
+      {
+        "scope": "RoleEligibilitySchedule.Read.Directory",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleeligibilityschedules#permissions"
+      }
     ]
   },
   "method_types": {
@@ -38,5 +70,11 @@
       "#microsoft.graph.windowsHelloForBusinessAuthenticationMethod": "windowsHelloForBusiness",
       "#microsoft.graph.x509CertificateAuthenticationMethod": "x509Certificate"
     }
+  },
+  "global_administrator": {
+    "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+    "directory_scope_id": "/",
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference#global-administrator",
+    "why": "An emergency account must be able to undo a Conditional Access lockout, so it holds an ACTIVE, permanent Global Administrator assignment. Eligible-only (PIM) does not count: activating it needs MFA and passes through Conditional Access. NEXT-BATCH (Mike 2026-12-19 13:34, design v1k section 16) and NB5: assigned under the operator's delegated sign-in."
   }
 }
