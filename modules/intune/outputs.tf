@@ -45,3 +45,8 @@ output "assigned_count" {
   description = "Assignments made by this module: always zero (check 6)."
   value       = 0
 }
+
+output "installer_sha256" {
+  description = "The pinned Win32 installer sha256 the app job checks before upload (null until given)."
+  value       = var.installer_sha256
+}

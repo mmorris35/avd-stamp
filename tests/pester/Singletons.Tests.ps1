@@ -9,8 +9,8 @@ BeforeAll {
     $script:Container = [string] $script:Data.record.container
     $script:ApplyTyped = @('example.onmicrosoft.com', '11111111-2222-3333-4444-555555555555')
     $script:UndoTyped = $script:ApplyTyped + @((Get-StampData 'confirmations').phrases.undo)
-    function Get-BlobJson { param($World) (Read-FakeState).storage[$script:Account].blobs["$script:Container/securityDefaults.json"] }
-    function Set-BlobJson { param([string] $Json) Edit-FakeState { param($s) $s.storage['ststampexample'].blobs["prior/securityDefaults.json"] = $Json } }
+    function Get-BlobJson { (Read-FakeState).storage[$script:Account].blobs["$script:Container/securityDefaults.json"] }
+    function Save-BlobJson { param([string] $Json) Edit-FakeState { param($s) $s.storage['ststampexample'].blobs["prior/securityDefaults.json"] = $Json } }
     function New-CompliancePolicyRow {
         # A Graph-shaped windows10CompliancePolicy row equal to data, unassigned.
         $d = Get-StampData 'intune'
@@ -40,7 +40,7 @@ Describe 'the prior record: write-once in the state storage account, sha-checked
         $held = Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb
         $held.current | Should -BeTrue
         $held.prior | Should -BeTrue
-        $json = Get-BlobJson $w
+        $json = Get-BlobJson
         $json | Should -Not -BeNullOrEmpty
         $rec = $json | ConvertFrom-Json -AsHashtable
         $rec.object_id | Should -Be 'securityDefaults'
@@ -65,7 +65,7 @@ Describe 'the prior record: write-once in the state storage account, sha-checked
         Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
         $e = { Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'singleton-differs-no-record'
-        Get-BlobJson $w | Should -BeNullOrEmpty
+        Get-BlobJson | Should -BeNullOrEmpty
     }
     It 'twin: a record that cannot be written refuses by name, before any change' {
         Edit-FakeState { param($s) $s.put_blob_throws = $true }
@@ -74,15 +74,15 @@ Describe 'the prior record: write-once in the state storage account, sha-checked
     }
     It 'twin: a record whose sha does not match its content is refused by name' {
         Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb | Out-Null
-        $rec = (Get-BlobJson $w) | ConvertFrom-Json -AsHashtable
+        $rec = (Get-BlobJson) | ConvertFrom-Json -AsHashtable
         $rec.prior_value = $false   # tampered: the sha no longer covers the content
-        Set-BlobJson ($rec | ConvertTo-Json)
+        Save-BlobJson ($rec | ConvertTo-Json)
         $e = { Read-SingletonRecord -Storage $c.storage -Account $Account -Container $Container -Def $Def } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'singleton-record-sha-mismatch'
         ({ Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb } | Should -Throw -PassThru).Exception.Reason | Should -Be 'singleton-record-sha-mismatch'
     }
     It 'twin: a record with no sha at all is refused' {
-        Set-BlobJson ('{"object_id":"securityDefaults","graph_url":"/policies/identitySecurityDefaultsEnforcementPolicy","property":"isEnabled","prior_value":true,"read_at":"2026-01-01T00:00:00Z","source":"graph"}')
+        Save-BlobJson ('{"object_id":"securityDefaults","graph_url":"/policies/identitySecurityDefaultsEnforcementPolicy","property":"isEnabled","prior_value":true,"read_at":"2026-01-01T00:00:00Z","source":"graph"}')
         ({ Read-SingletonRecord -Storage $c.storage -Account $Account -Container $Container -Def $Def } | Should -Throw -PassThru).Exception.Reason | Should -Be 'singleton-record-sha-mismatch'
     }
     It 'property: 200 records with random values and times round-trip their sha; 200 single-field edits break it' {
@@ -140,7 +140,7 @@ Describe 'apply, re-apply, undo through the wrapper (end-to-end, fake clients)' 
         $rb = Get-LatestReadback $w
         $rb.counts.prior_records_written | Should -Be 1
         @($rb.objects | Where-Object { $_.type -eq 'singleton' })[0].state | Should -Be 'recorded'
-        Get-BlobJson $w | Should -Not -BeNullOrEmpty
+        Get-BlobJson | Should -Not -BeNullOrEmpty
         $calls = @((Read-FakeState).calls)
         $calls | Should -Contain 'tfvar TF_VAR_security_defaults_is_enabled=true'
         $calls | Should -Contain 'tfvar TF_VAR_security_defaults_current=true'
@@ -208,9 +208,9 @@ Describe 'wrapper twins (end-to-end, named refusals)' {
     }
     It 'undo refuses a tampered record and destroys nothing' {
         (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
-        $rec = (Get-BlobJson $w) | ConvertFrom-Json -AsHashtable
+        $rec = (Get-BlobJson) | ConvertFrom-Json -AsHashtable
         $rec.prior_value = $false
-        Set-BlobJson ($rec | ConvertTo-Json)
+        Save-BlobJson ($rec | ConvertTo-Json)
         $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'singleton-record-sha-mismatch'
