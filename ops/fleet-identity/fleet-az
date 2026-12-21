@@ -104,9 +104,11 @@ if [[ "$mode" == 'tool' ]]; then
     printf 'fleet-az: key-material scan of the config dir: 0 hits\n' >&2
 fi
 
-# Step 5: hand the dir to the agent user, still 0700.
+# Step 5: hand the dir to the agent user. It is already 0700 (step 3). After this chown the agent owns the /tmp entry
+# and could swap it for a symlink, so from here on root touches $work_dir by path ONLY in the EXIT trap's rm -rf, which
+# removes a symlink itself and never follows it. No chmod, chown or write of "$work_dir" may come after this line
+# (review R1; a static test pins it).
 chown -R "$AGENT_USER:$AGENT_USER" "$work_dir"
-chmod 0700 "$work_dir"
 
 # Steps 6 and 7: drop, run, return the tool's exit code (the EXIT trap deletes the dir).
 if [[ "$mode" == 'whoami' ]]; then set -- -u; fi

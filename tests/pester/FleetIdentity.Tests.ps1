@@ -320,6 +320,13 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3, C1)' {
         ($Code -match '^\[\[ "\$\{SUDO_USER:-\}" == "\$AGENT_USER" \]\] \|\| refuse').Count | Should -Be 1
         ($Code -match '(?i)--user(?!name)|--as\b|getopts').Count | Should -Be 0
     }
+    It 'after the chown hands the dir to the agent, root never chmods, chowns or writes it by path (R1: symlink swap)' {
+        $lines = @($Code -split "`n")
+        $handover = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^chown -R "\$AGENT_USER:\$AGENT_USER" "\$work_dir"$') { $i } })
+        $handover.Count | Should -Be 1
+        $after = @($lines[($handover[0] + 1)..($lines.Count - 1)] | Where-Object { $_ -notmatch '^\s*#' })
+        @($after | Where-Object { $_ -match '\b(chmod|chown|touch|cp|mv|tee|ln)\b[^\n]*\$work_dir' -or $_ -match '>\s*"?\$work_dir' }).Count | Should -Be 0
+    }
     It 'allows exactly az and terraform by literal compare, mapped to fixed absolute paths' {
         $Code | Should -Contain "readonly AZ_BIN='/usr/bin/az'"
         $Code | Should -Contain "readonly TF_BIN='/usr/local/bin/terraform'"
