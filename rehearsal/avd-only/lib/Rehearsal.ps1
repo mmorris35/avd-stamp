@@ -206,7 +206,7 @@ function Test-SessionHostPass {
     if ($null -eq $beat -or $beat -lt $Since.ToUniversalTime()) { $reasons.Add('no heartbeat since the wait began') }
     $ok = [string] $Pass.succeeded_result
     $results = @{}
-    $reported = if ($p.ContainsKey('sessionHostHealthCheckResults')) { @($p.sessionHostHealthCheckResults) } else { @() }
+    $reported = @(if ($p.ContainsKey('sessionHostHealthCheckResults')) { $p.sessionHostHealthCheckResults })
     foreach ($r in $reported) { $results[[string] $r.healthCheckName] = [string] $r.healthCheckResult }
     $expectedSeen = [System.Collections.Generic.List[string]]::new()
     foreach ($name in @($results.Keys | Sort-Object)) {
@@ -248,7 +248,7 @@ function Wait-RehearsalSessionHost {
             Write-StampLog "session hosts registered: $lastCount; healthy except the expected unjoined checks: $exp; status: $($passed[0].status) (after $polls poll(s))"
             return [ordered]@{ registered = $lastCount; status = $passed[0].status; expected_failed = @($passed[0].expected_failed); polls = $polls }
         }
-        $lastReasons = if ($checked.Count -gt 0) { @($checked[0].reasons) } else { @() }
+        $lastReasons = @(if ($checked.Count -gt 0) { $checked[0].reasons })   # @() keeps one reason an array (StrictMode .Count)
         $elapsed = ([datetime] $Clock.Now()) - $start
         if ($elapsed -ge $cap) { break }
         $why = if ($lastReasons.Count -gt 0) { $lastReasons -join '; ' } else { 'no session host yet' }
