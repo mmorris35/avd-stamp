@@ -1,14 +1,19 @@
 # stamp bootstrap, the identity part (design v1k section 14 "Bootstrap"): the ordered request set that creates ONE
 # single-tenant app registration with ONE certificate credential and NO password credential, its service principal,
 # the application-permission grants from data/identity-permissions.json, and the resource-group role assignments.
-# This file builds and executes the plan against a client object; it makes no call itself. The live client is a
-# later job; tests use tests/pester/fakes/IdentityGraph.ps1.
+# This file builds and executes the plan against a client object; it makes no call itself. The live client is
+# lib/identity/AzRestClient.ps1 (az rest under the operator's own sign-in); tests use tests/pester/fakes/IdentityGraph.ps1.
+# Fleet identity design v2 section 1: the plan takes a permission PROFILE from data (default 'product', unchanged);
+# 'fleet-test' adds a subscription-scope custom role (section 2). There is no second bootstrap path.
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'IdentityPermissions.ps1')
 
 $script:GraphBase = 'https://graph.microsoft.com/v1.0'
 $script:ArmBase = 'https://management.azure.com'
 $script:ArmRoleAssignmentsApi = '2022-04-01'
+# Role Definitions - Create Or Update (PUT .../providers/Microsoft.Authorization/roleDefinitions/{id}):
+# https://learn.microsoft.com/en-us/rest/api/authorization/role-definitions/create-or-update
+$script:ArmRoleDefinitionsApi = '2022-04-01'
 
 function New-IdentityBootstrapPlan {
     <#
@@ -21,12 +26,15 @@ function New-IdentityBootstrapPlan {
         [Parameter(Mandatory)][System.Security.Cryptography.X509Certificates.X509Certificate2] $Certificate,
         [Parameter(Mandatory)][string] $SubscriptionId,
         [Parameter(Mandatory)][string] $ResourceGroupName,
-        [string] $PermissionsPath
+        [string] $PermissionsPath,
+        # Fleet identity design v2 section 1: which profile in data/identity-permissions.json "profiles" to build.
+        [Alias('Profile')][string] $PermissionProfile = 'product'
     )
     if ($SubscriptionId -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw "refused: subscription-id-shape: '$SubscriptionId' is not a lowercase GUID" }
     if ($ResourceGroupName -notmatch '^[-\w\.\(\)]{1,90}$') { throw "refused: resource-group-shape: '$ResourceGroupName'" }
     if ([string]::IsNullOrWhiteSpace($DisplayName)) { throw 'refused: display-name-empty' }
     $perms = Get-IdentityPermissions -Path $PermissionsPath
+    $selected = Get-IdentityProfile -Name $PermissionProfile -Data $perms
     $graphAppId = [string] $perms.graph_resource_app_id
     $steps = [System.Collections.Generic.List[object]]::new()
 
@@ -56,7 +64,7 @@ function New-IdentityBootstrapPlan {
         requiredResourceAccess           = @(
             [ordered]@{
                 resourceAppId  = $graphAppId
-                resourceAccess = @(foreach ($p in @($perms.graph_application_permissions)) { [ordered]@{ id = [string] $p.id; type = 'Role' } })
+                resourceAccess = @(foreach ($p in @($selected.Graph)) { [ordered]@{ id = [string] $p.id; type = 'Role' } })
             }
         )
         # App instance property lock (section 14): credentials cannot be added by someone with app-owner rights only.
@@ -78,7 +86,7 @@ function New-IdentityBootstrapPlan {
         SaveAs  = 'servicePrincipal'
         Take    = $null
     })
-    foreach ($p in @($perms.graph_application_permissions)) {
+    foreach ($p in @($selected.Graph)) {
         $steps.Add([pscustomobject]@{
             Purpose = "Grant application permission $($p.name) (admin consent as an app role assignment)"
             Method  = 'POST'
@@ -89,7 +97,7 @@ function New-IdentityBootstrapPlan {
         })
     }
     $rgScope = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroupName"
-    foreach ($r in @($perms.azure_roles)) {
+    foreach ($r in @($selected.AzureRoles)) {
         $properties = [ordered]@{
             roleDefinitionId = "/subscriptions/$SubscriptionId/providers/Microsoft.Authorization/roleDefinitions/$($r.id)"
             principalId      = '{{servicePrincipal.id}}'
@@ -106,6 +114,38 @@ function New-IdentityBootstrapPlan {
             Url     = "$script:ArmBase$rgScope/providers/Microsoft.Authorization/roleAssignments/{{newGuid}}?api-version=$script:ArmRoleAssignmentsApi"
             Body    = [ordered]@{ properties = $properties }
             SaveAs  = "role:$($r.name)"
+            Take    = $null
+        })
+    }
+    # Fleet identity design v2 section 2 (S1): each custom role of the profile is defined at subscription scope with
+    # its fixed id from data, assignable at that subscription only, then assigned there to the new principal.
+    # Role Definitions - Create Or Update: https://learn.microsoft.com/en-us/rest/api/authorization/role-definitions/create-or-update
+    # Role Assignments - Create: https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/create
+    $subScope = "/subscriptions/$SubscriptionId"
+    foreach ($c in @($selected.CustomRoles)) {
+        $definitionId = "$subScope/providers/Microsoft.Authorization/roleDefinitions/$($c.id)"
+        $steps.Add([pscustomobject]@{
+            Purpose = "Define the custom role $($c.name) at subscription scope"
+            Method  = 'PUT'
+            Url     = "$script:ArmBase$definitionId`?api-version=$script:ArmRoleDefinitionsApi"
+            Body    = [ordered]@{
+                properties = [ordered]@{
+                    roleName         = [string] $c.name
+                    description      = [string] $c.reason
+                    type             = 'CustomRole'
+                    permissions      = @([ordered]@{ actions = @($c.actions | ForEach-Object { [string] $_ }); notActions = @() })
+                    assignableScopes = @($subScope)
+                }
+            }
+            SaveAs  = "roleDefinition:$($c.name)"
+            Take    = $null
+        })
+        $steps.Add([pscustomobject]@{
+            Purpose = "Assign the custom role $($c.name) on the subscription"
+            Method  = 'PUT'
+            Url     = "$script:ArmBase$subScope/providers/Microsoft.Authorization/roleAssignments/{{newGuid}}?api-version=$script:ArmRoleAssignmentsApi"
+            Body    = [ordered]@{ properties = [ordered]@{ roleDefinitionId = $definitionId; principalId = '{{servicePrincipal.id}}'; principalType = 'ServicePrincipal' } }
+            SaveAs  = "customRole:$($c.name)"
             Take    = $null
         })
     }
@@ -137,6 +177,23 @@ function Resolve-PlanPlaceholders {
     })
 }
 
+function Assert-IdentityPlanNoPassword {
+    # Section 14 and fleet identity design v2 section 1: the identity holds a certificate credential only. Refuses,
+    # before any request is sent, a plan with an addPassword step, a non-empty passwordCredentials or any secret field.
+    param([Parameter(Mandatory)] $Plan)
+    foreach ($step in @($Plan.Steps)) {
+        if ([string] $step.Url -match '(?i)addPassword|passwordCredentials') {
+            throw "refused: plan-password-credential: step '$($step.Purpose)' calls $($step.Url); the identity never holds a password credential"
+        }
+        if ($null -ne $step.Body) {
+            $json = $step.Body | ConvertTo-Json -Depth 10 -Compress
+            if ($json -match '"passwordCredentials":\[(?!\])' -or $json -match '(?i)"(secretText|password|clientSecret|client_secret)"\s*:') {
+                throw "refused: plan-password-credential: step '$($step.Purpose)' carries a password credential or secret; the identity never holds one"
+            }
+        }
+    }
+}
+
 function Invoke-IdentityBootstrapPlan {
     <#
       .SYNOPSIS
@@ -144,6 +201,7 @@ function Invoke-IdentityBootstrapPlan {
       per-step responses keyed by SaveAs. The client decides whether that is a fake or, in a later job, live.
     #>
     param([Parameter(Mandatory)] $Plan, [Parameter(Mandatory)] $Client)
+    Assert-IdentityPlanNoPassword -Plan $Plan
     $results = @{}
     $sent = [System.Collections.Generic.List[object]]::new()
     foreach ($step in $Plan.Steps) {

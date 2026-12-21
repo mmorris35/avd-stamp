@@ -93,6 +93,6 @@
     "session_host_poll_seconds": 30,
     "network_watcher_resource_group": "NetworkWatcherRG",
     "network_watcher_name_prefix": "NetworkWatcher_",
-    "values_keys": ["subscription_id", "resource_group_name", "location", "state_dir", "vm_size"]
+    "values_keys": ["subscription_id", "resource_group_name", "location", "state_dir", "vm_size", "use_existing_group"]
   }
 }

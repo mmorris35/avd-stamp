@@ -1,0 +1,23 @@
+{
+  "comment": "The live Graph and ARM client for the identity bootstrap (lib/identity/AzRestClient.ps1, fleet identity design v2 section 6). Every request is one `az rest` process under the operator's own Azure CLI sign-in, so our code never handles a token. allowed_url_prefixes: the only endpoints the client will call; anything else is refused before az runs. retry: a role assignment made seconds after its service principal was created can fail with PrincipalNotFound while the directory replicates; only the error codes listed here are retried, the stated number of times.",
+  "learn": "https://learn.microsoft.com/en-us/cli/azure/reference-index#az-rest",
+  "allowed_url_prefixes": [
+    "https://graph.microsoft.com/v1.0/",
+    "https://management.azure.com/"
+  ],
+  "methods": [
+    "get",
+    "put",
+    "post",
+    "patch",
+    "delete"
+  ],
+  "retry": {
+    "error_codes": [
+      "PrincipalNotFound"
+    ],
+    "attempts": 6,
+    "wait_seconds": 10,
+    "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/troubleshooting#symptom---assigning-a-role-to-a-new-principal-sometimes-fails"
+  }
+}
