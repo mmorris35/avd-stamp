@@ -78,8 +78,26 @@ run "intune_plans_compliance_and_catalog_unassigned" {
     error_message = "the assignment body enforce posts has exactly one target: the device group, as a groupAssignmentTarget"
   }
   assert {
-    condition     = length(output.assignment_urls) == 4 && alltrue([for k, u in output.assignment_urls : endswith(u, "/assign")])
-    error_message = "one assign URL per object (compliance plus three catalog policies)"
+    condition     = sort(keys(output.assignment_urls)) == tolist(["block-microsoft-accounts", "compliance", "local-administrator-disabled", "screen-lock-inactivity"])
+    error_message = "one assign URL per object (compliance plus three catalog policies); the ids themselves are known only after apply"
+  }
+}
+
+# Check 4 and 6 (mock apply): with ids known, every enforce URL is the object's own /assign action, and still nothing was assigned.
+run "intune_assign_urls_end_in_assign_after_apply" {
+  command = apply
+
+  module {
+    source = "./modules/intune"
+  }
+
+  assert {
+    condition     = length(output.assignment_urls) == 4 && alltrue([for k, u in output.assignment_urls : endswith(u, "/assign")]) && output.assigned_count == 0
+    error_message = "every enforce URL ends in /assign, and apply assigned nothing"
+  }
+  assert {
+    condition     = startswith(output.assignment_urls["compliance"], "/deviceManagement/deviceCompliancePolicies/") && alltrue([for k in keys(msgraph_resource.catalog) : startswith(output.assignment_urls[k], "/deviceManagement/configurationPolicies/")])
+    error_message = "each URL is under its object's own collection"
   }
 }
 
