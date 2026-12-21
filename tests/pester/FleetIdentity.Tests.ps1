@@ -382,7 +382,7 @@ Describe 'the sudo wrapper fleet-az (static: design v2 section 3 with the v3 del
         # az only ever runs agent-side, as "$FLEET_AZ": "$AZ_BIN" appears only in the tool map and as FLEET_AZ on the drop line
         $drop = '    "$RUNUSER_BIN" -u "$AGENT_USER" -- "$ENV_BIN" -i HOME="$AGENT_HOME" PATH="$AGENT_PATH" AZURE_CONFIG_DIR="$dir" CHECKPOINT_DISABLE=1 AZURE_CORE_COLLECT_TELEMETRY=0 POWERSHELL_TELEMETRY_OPTOUT=1 FLEET_AZ="$AZ_BIN" FLEET_APP_ID="$APP_ID" FLEET_TENANT_ID="$TENANT_ID" "$BASH_BIN" -c "$script" fleet-az "$@"'
         @($Code | Where-Object { $_ -match '"\$AZ_BIN"' -and $_ -ne '    az) tool="$AZ_BIN" ;;' -and $_ -ne $drop }).Count | Should -Be 0   # exact lines only (review note on 805e4ef)
-        @($Code | Where-Object { $_ -match '"\$pem"' }).Count | Should -Be 2       # build_assertion: x509 -outform der, dgst -sign
+        @($Code | Where-Object { $_ -match '"\$pem"' }).Count | Should -Be 3       # build_assertion: x509 -noout (NB11 parse check), x509 -outform der, dgst -sign
     }
     It 'C1: after the assertion is written and before the chown, scans for PRIVATE KEY and the PEM key lines; a hit or scan error deletes the dir and refuses' {
         $iWrite = [array]::IndexOf($Code, @($Code | Where-Object { $_ -match '^\s*printf ''%s'' "\$assertion" > "\$work_dir/assertion"' })[0])
