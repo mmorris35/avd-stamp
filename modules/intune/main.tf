@@ -41,7 +41,7 @@ locals {
   )
 
   # Check 3: settings-catalog policies, one deviceManagementConfigurationPolicy each; the settings and their ids are data.
-  catalog_kinds = keys(local.graph.settings_catalog.instance_types)
+  catalog_kinds     = keys(local.graph.settings_catalog.instance_types)
   catalog_bad_kinds = { for k, p in local.catalog.policies : k => [for s in p.settings : s.kind if !contains(local.catalog_kinds, s.kind)] }
   catalog_bodies = { for k, p in local.catalog.policies : k => {
     "@odata.type" = local.graph.settings_catalog.odata_type
