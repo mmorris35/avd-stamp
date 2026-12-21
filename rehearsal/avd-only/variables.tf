@@ -36,3 +36,9 @@ variable "vm_size" {
   type        = string
   default     = "Standard_D4as_v5"
 }
+
+variable "use_existing_group" {
+  description = "Existing-group mode: deploy into a resource group that already exists (for example one made by the fleet-test identity bootstrap) instead of creating it. Stop-Rehearsal then keeps the group and verifies only that nothing tagged is left."
+  type        = bool
+  default     = false
+}

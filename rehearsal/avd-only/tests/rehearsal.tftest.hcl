@@ -61,3 +61,30 @@ run "rehearsal_refuses_a_malformed_subscription_id" {
 
   expect_failures = [var.subscription_id]
 }
+
+# Existing-group mode (fleet identity design v2 section 6): the module reads the group instead of creating it.
+run "rehearsal_existing_group_mode_reads_the_group" {
+  command = plan
+
+  variables {
+    use_existing_group = true
+  }
+
+  override_data {
+    target = module.avd.data.azurerm_resource_group.existing
+    values = {
+      name     = "stamp-rehearsal-test"
+      location = "eastus"
+    }
+  }
+
+  assert {
+    condition     = output.resource_group_name == "stamp-rehearsal-test"
+    error_message = "existing-group mode deploys into the existing group, read by the data source"
+  }
+
+  assert {
+    condition     = output.entra_join_extension_count == 0
+    error_message = "existing-group mode still plans no Entra-join extension"
+  }
+}

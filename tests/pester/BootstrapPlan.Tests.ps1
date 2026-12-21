@@ -5,6 +5,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'fakes' 'IdentityGraph.ps1')
     $script:Pair = New-TestSignerPair
     $script:Perms = Get-IdentityPermissions
+    $script:Product = Get-IdentityProfile -Name product
     $script:Plan = New-IdentityBootstrapPlan -DisplayName 'stamp identity (test)' -Certificate $script:Pair.Info.Certificate -SubscriptionId $script:TestSubscriptionId -ResourceGroupName 'rg-stamp-test'
     $script:Client = New-FakeIdentityClient
     $script:Run = Invoke-IdentityBootstrapPlan -Plan $script:Plan -Client $script:Client
@@ -33,7 +34,7 @@ Describe 'application request (unit, fake Graph)' {
         $rra.Count | Should -Be 1
         $rra[0].resourceAppId | Should -Be $script:Perms.graph_resource_app_id
         $ids = @($rra[0].resourceAccess | ForEach-Object id) | Sort-Object
-        $expected = @($script:Perms.graph_application_permissions | ForEach-Object id) | Sort-Object
+        $expected = @($script:Product.Graph | ForEach-Object id) | Sort-Object
         $ids | Should -Be $expected
         foreach ($a in $rra[0].resourceAccess) { $a.type | Should -Be 'Role' }
     }
@@ -57,9 +58,9 @@ Describe 'service principal, grants and roles (unit, fake Graph)' {
     }
     It 'grants one app role per data-file permission to the new principal on the Graph resource, nothing else' {
         $grants = @($script:Client.Requests | Where-Object { $_.Url -like '*/appRoleAssignments' })
-        $grants.Count | Should -Be @($script:Perms.graph_application_permissions).Count
+        $grants.Count | Should -Be @($script:Product.Graph).Count
         $roleIds = @($grants | ForEach-Object { $_.Body.appRoleId }) | Sort-Object
-        $roleIds | Should -Be (@($script:Perms.graph_application_permissions | ForEach-Object id) | Sort-Object)
+        $roleIds | Should -Be (@($script:Product.Graph | ForEach-Object id) | Sort-Object)
         foreach ($g in $grants) {
             $g.Url | Should -Be "https://graph.microsoft.com/v1.0/servicePrincipals/$($script:Client.ServicePrincipalId)/appRoleAssignments"
             $g.Body.principalId | Should -Be $script:Client.ServicePrincipalId
@@ -68,7 +69,7 @@ Describe 'service principal, grants and roles (unit, fake Graph)' {
     }
     It 'assigns each Azure role on the resource group scope only, to the service principal' {
         $roles = @($script:Client.Requests | Where-Object Method -eq 'PUT')
-        $roles.Count | Should -Be @($script:Perms.azure_roles).Count
+        $roles.Count | Should -Be @($script:Product.AzureRoles).Count
         foreach ($r in $roles) {
             $r.Url | Should -BeLike "https://management.azure.com/subscriptions/$($script:TestSubscriptionId)/resourceGroups/rg-stamp-test/providers/Microsoft.Authorization/roleAssignments/*api-version=2022-04-01"
             $r.Body.properties.principalId | Should -Be $script:Client.ServicePrincipalId
@@ -76,10 +77,10 @@ Describe 'service principal, grants and roles (unit, fake Graph)' {
             $r.Body.properties.roleDefinitionId | Should -Not -Match '/resourceGroups/'
         }
         $defs = @($roles | ForEach-Object { ($_.Body.properties.roleDefinitionId -split '/')[-1] }) | Sort-Object
-        $defs | Should -Be (@($script:Perms.azure_roles | ForEach-Object id) | Sort-Object)
+        $defs | Should -Be (@($script:Product.AzureRoles | ForEach-Object id) | Sort-Object)
     }
     It 'the RBAC Administrator assignment carries the constraint naming only the three constrained roles' {
-        $rbac = @($script:Perms.azure_roles | Where-Object name -eq 'Role Based Access Control Administrator')[0]
+        $rbac = @($script:Product.AzureRoles | Where-Object name -eq 'Role Based Access Control Administrator')[0]
         $req = @($script:Client.Requests | Where-Object { $_.Method -eq 'PUT' -and $_.Body.properties.roleDefinitionId -like "*/$($rbac.id)" })
         $req.Count | Should -Be 1
         $req[0].Body.properties.conditionVersion | Should -Be '2.0'
@@ -91,7 +92,7 @@ Describe 'service principal, grants and roles (unit, fake Graph)' {
         $guids | Should -Be (@($rbac.constrained_role_ids) | Sort-Object)
     }
     It 'the Contributor assignment has no condition' {
-        $c = @($script:Perms.azure_roles | Where-Object name -eq 'Contributor')[0]
+        $c = @($script:Product.AzureRoles | Where-Object name -eq 'Contributor')[0]
         $req = @($script:Client.Requests | Where-Object { $_.Method -eq 'PUT' -and $_.Body.properties.roleDefinitionId -like "*/$($c.id)" })
         $req[0].Body.properties.PSObject.Properties['condition'] | Should -BeNullOrEmpty
     }
@@ -118,5 +119,99 @@ Describe 'plan refusals (unit, twins)' {
     }
     It 'refuses a subscription id that is not a GUID' {
         { New-IdentityBootstrapPlan -DisplayName 'x' -Certificate $script:Pair.Info.Certificate -SubscriptionId 'not-a-guid' -ResourceGroupName 'rg' } | Should -Throw '*subscription-id-shape*'
+    }
+}
+
+Describe 'permission profiles in the plan (fleet identity design v2 sections 1 and 2)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'fixtures' 'BootstrapPlan.32d56b0.ps1')
+        $script:Frozen = Join-Path $PSScriptRoot 'fixtures' 'identity-permissions.32d56b0.json'
+        $script:PlanArgs = @{ DisplayName = 'stamp identity (test)'; Certificate = $script:Pair.Info.Certificate; SubscriptionId = $script:TestSubscriptionId; ResourceGroupName = 'rg-stamp-test' }
+    }
+    It 'product: the plan is byte for byte the one the 32d56b0 code built from the 32d56b0 data, by default and with -Profile product' {
+        $then = New-IdentityBootstrapPlan32d56b0 @PlanArgs -PermissionsPath $script:Frozen | ConvertTo-Json -Depth 12
+        $default = New-IdentityBootstrapPlan @PlanArgs | ConvertTo-Json -Depth 12
+        $named = New-IdentityBootstrapPlan @PlanArgs -Profile product | ConvertTo-Json -Depth 12
+        $then.Length | Should -BeGreaterThan 1000
+        $default | Should -BeExactly $then
+        $named | Should -BeExactly $then
+    }
+    It 'twin: the byte-for-byte check sees a change (fleet-test differs from the frozen product plan)' {
+        $then = New-IdentityBootstrapPlan32d56b0 @PlanArgs -PermissionsPath $script:Frozen | ConvertTo-Json -Depth 12
+        (New-IdentityBootstrapPlan @PlanArgs -Profile fleet-test | ConvertTo-Json -Depth 12) | Should -Not -BeExactly $then
+    }
+    It 'refuses an unknown profile by name' {
+        { New-IdentityBootstrapPlan @PlanArgs -Profile 'no-such-profile' } | Should -Throw "*identity-profile-unknown*'no-such-profile'*"
+    }
+    Context 'fleet-test, run against the fake' {
+        BeforeAll {
+            $script:FleetPlan = New-IdentityBootstrapPlan @PlanArgs -Profile fleet-test
+            $script:FleetClient = New-FakeIdentityClient
+            $null = Invoke-IdentityBootstrapPlan -Plan $script:FleetPlan -Client $script:FleetClient
+            $script:FleetProfile = Get-IdentityProfile -Name fleet-test
+            $script:CustomRole = $script:FleetProfile.CustomRoles[0]
+        }
+        It 'exactly 4 grants, the four read permissions, and requiredResourceAccess names the same four' {
+            $grants = @($script:FleetClient.Requests | Where-Object { $_.Url -like '*/appRoleAssignments' })
+            $grants.Count | Should -Be 4
+            $want = @('Policy.Read.All', 'Group.Read.All', 'Organization.Read.All', 'DeviceManagementConfiguration.Read.All' | ForEach-Object { $n = $_; @($script:Perms.graph_application_permissions | Where-Object name -eq $n)[0].id } | Sort-Object)
+            @($grants | ForEach-Object { $_.Body.appRoleId } | Sort-Object) | Should -Be $want
+            $app = @($script:FleetClient.Requests | Where-Object { $_.Method -eq 'POST' -and $_.Url -like '*/applications' })[0]
+            @($app.Body.requiredResourceAccess[0].resourceAccess | ForEach-Object id | Sort-Object) | Should -Be $want
+        }
+        It 'exactly 1 resource-group role assignment, Contributor' {
+            $rg = @($script:FleetClient.Requests | Where-Object { $_.Method -eq 'PUT' -and $_.Url -like '*/resourceGroups/rg-stamp-test/providers/Microsoft.Authorization/roleAssignments/*' })
+            $rg.Count | Should -Be 1
+            $rg[0].Body.properties.roleDefinitionId | Should -BeLike '*/b24988ac-6180-42a0-ab88-20f7382dd24c'
+        }
+        It 'exactly 1 custom role definition PUT with the data actions at the subscription, then 1 subscription-scope assignment of it' {
+            $defs = @($script:FleetClient.Requests | Where-Object { $_.Method -eq 'PUT' -and $_.Url -like '*/providers/Microsoft.Authorization/roleDefinitions/*' })
+            $defs.Count | Should -Be 1
+            $defs[0].Url | Should -BeExactly "https://management.azure.com/subscriptions/$($script:TestSubscriptionId)/providers/Microsoft.Authorization/roleDefinitions/$($script:CustomRole.id)?api-version=2022-04-01"
+            $p = $defs[0].Body.properties
+            $p.roleName | Should -BeExactly 'stamp fleet-test reader'
+            $p.type | Should -BeExactly 'CustomRole'
+            @($p.permissions).Count | Should -Be 1
+            @($p.permissions[0].actions | Sort-Object) | Should -Be @($script:CustomRole.actions | Sort-Object)
+            @($p.permissions[0].notActions).Count | Should -Be 0
+            @($p.assignableScopes) | Should -Be @("/subscriptions/$($script:TestSubscriptionId)")
+            $subAssign = @($script:FleetClient.Requests | Where-Object { $_.Method -eq 'PUT' -and $_.Url -like "https://management.azure.com/subscriptions/$($script:TestSubscriptionId)/providers/Microsoft.Authorization/roleAssignments/*" })
+            $subAssign.Count | Should -Be 1
+            $subAssign[0].Body.properties.roleDefinitionId | Should -BeExactly "/subscriptions/$($script:TestSubscriptionId)/providers/Microsoft.Authorization/roleDefinitions/$($script:CustomRole.id)"
+            $subAssign[0].Body.properties.principalId | Should -Be $script:FleetClient.ServicePrincipalId
+            $order = @($script:FleetClient.Requests | ForEach-Object Url)
+            [array]::IndexOf($order, $defs[0].Url) | Should -BeLessThan ([array]::IndexOf($order, $subAssign[0].Url))
+        }
+        It 'no Role Based Access Control Administrator, no other PUT, and passwordCredentials is the empty array only' {
+            @($script:FleetClient.Requests | Where-Object Method -eq 'PUT').Count | Should -Be 3
+            @($script:FleetClient.Requests | Where-Object { $_.BodyJson -match 'f58310d9-a9f6-439a-9e8d-f62e7b41a168' }).Count | Should -Be 0
+            $app = @($script:FleetClient.Requests | Where-Object { $_.Method -eq 'POST' -and $_.Url -like '*/applications' })[0]
+            $app.BodyJson | Should -Match '"passwordCredentials":\[\]'
+            foreach ($r in $script:FleetClient.Requests) {
+                $r.Url | Should -Not -Match '(?i)addPassword'
+                if ($r.BodyJson) { ([regex]::Matches($r.BodyJson, 'passwordCredentials')).Count | Should -BeLessOrEqual 1 }
+            }
+        }
+    }
+}
+
+Describe 'a plan with a password credential is refused before any request (twins)' {
+    It 'the unmodified plan runs' {
+        $plan = New-IdentityBootstrapPlan -DisplayName 'x' -Certificate $script:Pair.Info.Certificate -SubscriptionId $script:TestSubscriptionId -ResourceGroupName 'rg'
+        { Assert-IdentityPlanNoPassword -Plan $plan } | Should -Not -Throw
+    }
+    It 'refuses a non-empty passwordCredentials on the application, and sends nothing' {
+        $plan = New-IdentityBootstrapPlan -DisplayName 'x' -Certificate $script:Pair.Info.Certificate -SubscriptionId $script:TestSubscriptionId -ResourceGroupName 'rg'
+        $plan.Steps[1].Body.passwordCredentials = @([ordered]@{ displayName = 'sneaky' })
+        $client = New-FakeIdentityClient
+        { Invoke-IdentityBootstrapPlan -Plan $plan -Client $client } | Should -Throw '*plan-password-credential*'
+        $client.Requests.Count | Should -Be 0
+    }
+    It 'refuses an addPassword step, and sends nothing' {
+        $plan = New-IdentityBootstrapPlan -DisplayName 'x' -Certificate $script:Pair.Info.Certificate -SubscriptionId $script:TestSubscriptionId -ResourceGroupName 'rg'
+        $plan.Steps += [pscustomobject]@{ Purpose = 'add a secret'; Method = 'POST'; Url = 'https://graph.microsoft.com/v1.0/applications/{{application.id}}/addPassword'; Body = [ordered]@{ passwordCredential = @{ displayName = 'x' } }; SaveAs = 'pw'; Take = $null }
+        $client = New-FakeIdentityClient
+        { Invoke-IdentityBootstrapPlan -Plan $plan -Client $client } | Should -Throw '*plan-password-credential*'
+        $client.Requests.Count | Should -Be 0
     }
 }

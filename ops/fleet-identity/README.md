@@ -1,0 +1,67 @@
+# ops/fleet-identity
+
+The fleet-test workload identity: one single-tenant app registration and service principal that an automation agent uses to rehearse the AVD side inside ONE resource group and to READ the identity side, never to write it (fleet identity design v2). It is the product's own bootstrap (`lib/identity/BootstrapPlan.ps1`) run with the `fleet-test` permission profile from `data/identity-permissions.json`; there is no second bootstrap path.
+
+| file | role |
+|---|---|
+| `Invoke-FleetIdentityBootstrap.ps1` | design section 4: pre-checks, resource group, the plan with `-Profile fleet-test`, the named location, the report-only location policy, the section 2 read-back; `-EnableLocationPolicy` switches the policy on (separate run) |
+| `Remove-FleetIdentity.ps1` | design section 5: removes everything above and verifies every count is 0 |
+| `lib/FleetIdentity.ps1` | the logic; every Graph and ARM call goes through the client object (`lib/identity/AzRestClient.ps1` live, `tests/pester/fakes/FleetIdentityAzure.ps1` in tests) |
+| `fleet-az` | the root-owned sudo wrapper for the key host (design section 3, with C1). NOT installed by this repository |
+| `values.example.json` | the shape of the operator's private values file |
+
+## What the identity holds (profile fleet-test)
+
+- Graph application permissions: Policy.Read.All, Group.Read.All, Organization.Read.All, DeviceManagementConfiguration.Read.All. No `*ReadWrite*` permission: `lib/identity/IdentityPermissions.ps1` refuses one in a profile named fleet-test, in code, and the read-back refuses one after the bootstrap.
+- Azure: Contributor on the one resource group; the custom role `stamp fleet-test reader` on the subscription, with exactly four read actions (data `custom_roles`). No other role; the read-back compares the role's actions with the data file as a set.
+- Credential: one certificate (public `.cer` only crosses). No password credential: the plan refuses one before any request, and the read-back refuses one after.
+
+## Values file (outside the repository)
+
+The tenant id, subscription id, group, names and egress address are the operator's own and never live in this public repository. Copy `values.example.json` somewhere private, fill it in, and pass its path with `-Values`. `data/fleet-identity.json` lists exactly the keys it holds and the rules each must meet (lowercase GUIDs, the rehearsal group prefix, a region on the AVD list, one IPv4 address as `/32`).
+
+## Run (operator, Linux or macOS)
+
+The scripts never sign in and never handle a token: every call is one `az rest` process under the operator's own Azure CLI sign-in. The live client refuses to run on Windows (cmd.exe re-parses URLs passed to `az.cmd`).
+
+```bash
+az login --use-device-code --tenant <tenant id>   # the page must show the app "Microsoft Azure CLI" and no other (S2)
+az account set --subscription <subscription id>
+pwsh ops/fleet-identity/Invoke-FleetIdentityBootstrap.ps1 -Values /private/fleet-identity.values.json -Certificate /private/stamp-fleet-test.cer
+# ... the section 7 proof as the identity, through the wrapper on the key host ...
+pwsh ops/fleet-identity/Invoke-FleetIdentityBootstrap.ps1 -Values /private/fleet-identity.values.json -EnableLocationPolicy
+# and, to remove everything:
+pwsh ops/fleet-identity/Remove-FleetIdentity.ps1 -Values /private/fleet-identity.values.json
+```
+
+Both scripts print the S2 line first, then refuse unless `az account show` returns the values file's tenant and subscription, before any request. Exit codes: 0 ok, 1 error, 2 named refusal.
+
+The bootstrap: (1) read-only pre-checks: a Workload ID licence in `subscribedSkus` (skuPartNumber from data, capabilityStatus Enabled), no application with the display name, no group with the name; (2) the group, tagged `stamp-rehearsal=<group>`; (3 to 5) the plan: application with the certificate, service principal, four app-role grants, Contributor on the group, the custom role defined at and assigned on the subscription; (6) the named location (the egress address) and the location policy (the one service principal, all resources, every location except the named one, block), created report-only; then the read-back; (8) counts only. A partial run is cleaned up by the remover, then run again.
+
+`-EnableLocationPolicy` refuses unless exactly one policy has the name, it is still report-only, and it targets exactly the identity's own service principal; then it asks the operator to type the tenant's default domain and tenant id (`lib/Confirm.ps1`), switches it on, and reads the state back.
+
+The remover checks the group FIRST: it refuses, before deleting anything, a group that does not carry the tag `stamp-rehearsal=<group>` or that holds any resource without it (run `Stop-Rehearsal` first). Then it deletes the location policy, the named location, the role assignments, the custom role, the group (and waits until it is gone), the service principal and the application, hard-deletes both from `deletedItems`, and verifies every count is 0. It is safe to run again.
+
+The section 7 proof (as the identity, through the wrapper): `az account show` returns the tenant and subscription; a Graph GET `/identity/conditionalAccess/policies?$top=1` returns 200; a Graph POST of a named location returns 403; `az group create` in another group name returns AuthorizationFailed.
+
+## The wrapper (`fleet-az`) and the key host
+
+The key pair is made on the key host by root, RSA 3072, with a 30-day self-signed certificate; the private key stays in a root-only 0600 file in a root-only 0700 directory. Root installs `fleet-az` with the four `@...@` values filled in (agent user, tenant id, app id, PEM path; it refuses to run while any placeholder remains), as root:root 0755 under the name the sudoers line uses, and records its sha256. Sudoers holds exactly one line for the agent user, naming the wrapper, with no wildcard and no argument pattern.
+
+What the wrapper does: refuses unless `SUDO_USER` is the agent user; allows exactly `az` or `terraform` (literal compare, fixed absolute paths `/usr/bin/az`, `/usr/local/bin/terraform`) or `--whoami`; makes a fresh 0700 dir with `mktemp -d`, removed by a trap on EXIT, INT and TERM; as root runs only `az login --service-principal --certificate <pem>` into that dir; **C1**: scans the dir for `PRIVATE KEY` and for every line of the PEM's private key block (32+ characters), and on any hit or scan error deletes the dir and refuses (`c1-key-material`); chowns the dir to the agent user; drops with `runuser -u <agent> -- env -i HOME=... PATH=/usr/bin:/usr/local/bin AZURE_CONFIG_DIR=<dir> CHECKPOINT_DISABLE=1 <tool> "$@"`, the one function every path (az, terraform, `--whoami`) calls; returns the tool's exit code.
+
+**One call is good for one token lifetime (C2).** The wrapper signs in once per call and the token it gets lives about one hour. A refresh would need the PEM again, which the agent user cannot read, so a run longer than that fails closed with an authorization error. Keep each wrapped call under an hour; if a rehearsal apply outlives its token, run `Stop-Rehearsal` (a fresh call, a fresh token) to clean up.
+
+Install proofs (root, after install):
+- `sudo <wrapper> az account show` works (as the agent user);
+- `sudo <wrapper> --whoami` prints the agent user's uid, not 0 (it runs `id -u` through the same drop function as az and terraform);
+- `sudo <wrapper> bash` is refused (`tool-not-allowed`);
+- after a call, no `/tmp/fleet-az.*` dir remains;
+- the C1 scan reports `key-material scan of the config dir: 0 hits` on stderr for a real sign-in;
+- `sudo -l -U <agent>` shows exactly the one line.
+
+Rotation: when the 30 days are up the sign-in fails closed. Renewal is a new certificate and a keyCredential swap under the owner's sign-in.
+
+## Mappings
+
+Least privilege and separate identities (NIST SP 800-53 AC-6, AC-2); certificate credential, no shared secret (IA-5); location restriction on a workload identity (AC-17, SC-7); verified removal (AC-2(3)).
