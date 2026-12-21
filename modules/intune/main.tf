@@ -49,18 +49,26 @@ locals {
     description   = p.description
     platforms     = local.graph.settings_catalog.platforms
     technologies  = local.graph.settings_catalog.technologies
-    settings = [for s in p.settings : {
-      "@odata.type" = local.graph.settings_catalog.setting_odata_type
-      settingInstance = s.kind == "choice" ? {
-        "@odata.type"       = local.graph.settings_catalog.instance_types.choice
-        settingDefinitionId = s.setting_definition_id
-        choiceSettingValue  = { value = s.value, children = [] }
-        } : {
-        "@odata.type"       = local.graph.settings_catalog.instance_types.integer
-        settingDefinitionId = s.setting_definition_id
-        simpleSettingValue  = { "@odata.type" = local.graph.settings_catalog.integer_value_type, value = s.value }
-      }
-    }]
+    # The two instance shapes differ (choiceSettingValue vs simpleSettingValue), so each kind is its own list and the
+    # two are concatenated (a conditional would need one unified object type). Data keeps one setting per policy.
+    settings = concat(
+      [for s in p.settings : {
+        "@odata.type" = local.graph.settings_catalog.setting_odata_type
+        settingInstance = {
+          "@odata.type"       = local.graph.settings_catalog.instance_types.choice
+          settingDefinitionId = s.setting_definition_id
+          choiceSettingValue  = { value = s.value, children = [] }
+        }
+      } if s.kind == "choice"],
+      [for s in p.settings : {
+        "@odata.type" = local.graph.settings_catalog.setting_odata_type
+        settingInstance = {
+          "@odata.type"       = local.graph.settings_catalog.instance_types.integer
+          settingDefinitionId = s.setting_definition_id
+          simpleSettingValue  = { "@odata.type" = local.graph.settings_catalog.integer_value_type, value = s.value }
+        }
+      } if s.kind == "integer"],
+    )
   } }
 
   # Check 4: the one assignment target, from the input. Deny by default: the type must be on the allow list and off the
