@@ -121,19 +121,23 @@ Describe 'ReadWrite.All classifier (property, 400 generated names, seed 20261220
         $suffixes = '.Read.All', '.ReadWrite.All', '.ReadWrite', '.Read', '.ReadBasic.All', '.ReadWrite.OwnedBy', '.Create', '.Send'
         $base = Get-Content -LiteralPath $script:DataPath -Raw | ConvertFrom-Json
         $allow = @($base.readwrite_all_allow_list)
-        $refusedCount = 0; $acceptedCount = 0
+        $present = @($base.graph_application_permissions | ForEach-Object { ([string] $_.name).ToLowerInvariant() })
+        $refusedCount = 0; $acceptedCount = 0; $duplicateCount = 0
         for ($i = 0; $i -lt 400; $i++) {
             $name = $resources[$rng.Next($resources.Count)] + $suffixes[$rng.Next($suffixes.Count)]
             if ($rng.Next(10) -eq 0) { $name = $name.ToLowerInvariant() }
+            # A generated name that is already a data row (J9 added Device.Read.All) is the duplicate refusal, not the classifier's.
+            $duplicate = $present -contains $name.ToLowerInvariant()
             $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row $name) }
             $threw = $false
-            try { Get-IdentityPermissions -Path $p | Out-Null } catch { $threw = $true; $_.Exception.Message | Should -Match 'identity-readwrite-all-not-allowed' }
+            try { Get-IdentityPermissions -Path $p | Out-Null } catch { $threw = $true; $_.Exception.Message | Should -Match $(if ($duplicate) { 'identity-row-duplicate' } else { 'identity-readwrite-all-not-allowed' }) }
             # B2: case-insensitive, so a lowercase spelling is the same permission.
-            $expected = ($name -like '*.ReadWrite.All') -and ($allow -notcontains $name)
+            $expected = $duplicate -or (($name -like '*.ReadWrite.All') -and ($allow -notcontains $name))
             $threw | Should -Be $expected -Because "$name"
-            if ($threw) { $refusedCount++ } else { $acceptedCount++ }
+            if ($duplicate) { $duplicateCount++ } elseif ($threw) { $refusedCount++ } else { $acceptedCount++ }
             Remove-Item -LiteralPath $p -Force
         }
+        Write-Host "classifier: duplicates of a data row $duplicateCount of 400"
         Write-Host "classifier: refused $refusedCount, accepted $acceptedCount of 400"
         $refusedCount | Should -BeGreaterThan 20
         $acceptedCount | Should -BeGreaterThan 20
@@ -141,9 +145,10 @@ Describe 'ReadWrite.All classifier (property, 400 generated names, seed 20261220
 }
 
 Describe 'permission profiles (fleet identity design v2 sections 1 and 2)' {
-    It 'product is exactly the five rows it held before profiles, in file order, with both Azure roles and no custom role' {
+    It 'product is exactly the five rows it held before profiles plus Device.Read.All (J9 enforce gate), in file order, with both Azure roles and no custom role' {
         $p = Get-IdentityProfile -Name product
-        @($p.Graph | ForEach-Object name) | Should -Be @('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess', 'DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementApps.ReadWrite.All', 'Group.Read.All')
+        @($p.Graph | ForEach-Object name) | Should -Be @('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess', 'DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementApps.ReadWrite.All', 'Group.Read.All', 'Device.Read.All')
+        @($p.Graph | Where-Object { $_.name -eq 'Device.Read.All' })[0].id | Should -Be '7438b122-aefc-4978-80ed-43db9fcc7715'
         @($p.AzureRoles | ForEach-Object name) | Should -Be @('Contributor', 'Role Based Access Control Administrator')
         @($p.CustomRoles).Count | Should -Be 0
     }

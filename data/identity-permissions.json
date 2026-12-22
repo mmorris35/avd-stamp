@@ -42,6 +42,13 @@
       "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#groupreadall"
     },
     {
+      "name": "Device.Read.All",
+      "id": "7438b122-aefc-4978-80ed-43db9fcc7715",
+      "scope": "tenant",
+      "reason": "J9 enforce gate: read the stamp VM's Entra device (GET /devices by displayName; data/live-clients.json FindDevicesByDisplayName) to check the values file's vm_device_ids against the deviceId Graph holds (data/gates.json enforce.vm_device). Read only.",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#devicereadall"
+    },
+    {
       "name": "Organization.Read.All",
       "id": "498476ce-e0fe-48b0-b801-37ba7e2685c6",
       "scope": "tenant",
@@ -124,7 +131,8 @@
         "Policy.ReadWrite.ConditionalAccess",
         "DeviceManagementConfiguration.ReadWrite.All",
         "DeviceManagementApps.ReadWrite.All",
-        "Group.Read.All"
+        "Group.Read.All",
+        "Device.Read.All"
       ],
       "azure_roles": [
         "Contributor",

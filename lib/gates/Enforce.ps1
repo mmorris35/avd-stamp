@@ -9,9 +9,12 @@
 # What this file reads, and who can edit it (rule 7):
 #   data/gates.json, data/ca-templates.json, data/intune.json, data/singletons.json, data/confirmations.json
 #                                 reviewed pull request only
-#   the operator's values file   the operator (device_group_id, stamp_admin_group_id, operator_user_object_id)
+#   the operator's values file   the operator (device_group_id, stamp_admin_group_id, operator_user_object_id, emergency_group_id,
+#                                 vm_device_ids, resource_group_name)
 #   Graph: auditLogs/signIns (AuditLog.Read.All plus Policy.Read.All for the applied policies), conditionalAccess/policies,
-#          deviceManagement policies, identitySecurityDefaultsEnforcementPolicy   the tenant, through the stamp identity
+#          deviceManagement policies, identitySecurityDefaultsEnforcementPolicy, devices by displayName (Device.Read.All, J9)
+#                                 the tenant, through the stamp identity
+#   ARM: the stamp-tagged resource listing (the VM name whose device is read back, J9)   the tenant, through the stamp identity
 #   the state storage account    the prior record (lib/Singletons.ps1)
 Set-StrictMode -Version Latest
 
@@ -56,6 +59,44 @@ function Test-SignInEvidence {
         Write-StampLog "sign-in evidence: policy $id evaluated $($results.Count) time(s), all accepted"
     }
     Write-StampLog "sign-in evidence: $($rows.Count) operator sign-in(s) in the window, read with Prefer: $((Get-PreferHeaders)['Prefer'])"
+}
+
+function Get-ValuesList {
+    # A values key holding a list: the trimmed, lowercased, distinct non-empty entries, sorted. Absent, null or empty is @().
+    param([Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $Key)
+    if (-not $V.ContainsKey($Key) -or $null -eq $V[$Key]) { return @() }
+    return @(@($V[$Key]) | Where-Object { $null -ne $_ } | ForEach-Object { ([string] $_).Trim().ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
+}
+
+function Assert-VmDeviceIdsMatch {
+    # J9 (J8b owner review point 1; design 13): vm_device_ids is optional at plan and apply (the policies are report-only, so
+    # the filter has no effect yet), but enforce turns the block-all policy on, and that policy excludes ONLY the devices the
+    # filter names. So: the list must be non-empty AND equal, as a set, the Entra deviceId(s) Graph holds for the stamp's VM(s)
+    # (the ARM stamp listing gives the VM name(s); GET /devices by displayName gives each deviceId), or refuse naming both.
+    # Rules: data/gates.json enforce.vm_device. Read-only; runs before the first write of enforce.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][hashtable] $V)
+    $gates = Get-GateRules
+    $rules = $gates.enforce.vm_device
+    $tag = [string] $gates.verify_clean.tag_key
+    $type = [string] $rules.resource_type
+    $want = @(Get-ValuesList -V $V -Key 'vm_device_ids')
+    if ($want.Count -eq 0) {
+        throw (New-Refusal 'enforce-vm-device-ids-empty' "refused: the values file's vm_device_ids is empty; the device-class block-all policy would exclude no VM, so enabling it would lock the stamped session host out (design 13; data/gates.json enforce.vm_device). Put the VM's Entra device id in vm_device_ids, run stamp apply, then enforce again")
+    }
+    $rg = Get-RequiredValue -V $V -Key 'resource_group_name'
+    $vms = @($Arm.ListStampResources($rg, $tag) | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'type') -ieq $type })
+    if ($vms.Count -eq 0) { throw (New-Refusal 'enforce-vm-not-found' "refused: no $type carrying the tag '$tag' exists in resource group $rg; the stamp's VM must exist before its device id can be read back") }
+    $names = @($vms | ForEach-Object { (([string] (Get-ReadbackField -Object $_ -Name 'id')) -split '/')[-1] } | Where-Object { $_ } | Sort-Object -Unique)
+    $read = [System.Collections.Generic.List[string]]::new()
+    foreach ($n in $names) {
+        foreach ($d in @($Graph.FindDevicesByDisplayName($n))) { if ($null -ne $d) { $read.Add(([string] (Get-ReadbackField -Object $d -Name 'deviceId')).Trim().ToLowerInvariant()) } }
+    }
+    $found = @($read | Where-Object { $_ } | Sort-Object -Unique)
+    if ($found.Count -eq 0) { throw (New-Refusal 'enforce-vm-device-missing' "refused: Graph holds no device named $($names -join ', ') (GET /devices by displayName); the stamp's VM has not registered with Entra, so vm_device_ids cannot be checked (data/gates.json enforce.vm_device)") }
+    if (($want -join ',') -cne ($found -join ',')) {
+        throw (New-Refusal 'enforce-vm-device-mismatch' "refused: the values file's vm_device_ids [$($want -join ', ')] differ from the device id(s) Graph holds for the stamp's VM $($names -join ', ') [$($found -join ', ')]; the block-all filter would not exclude the real VM (design 13). Fix the values file, run stamp apply, then enforce again")
+    }
+    Write-StampLog "vm device ids: values vm_device_ids equal the Entra device id(s) of $($names -join ', ') ($($found.Count) id(s)), read back through Graph"
 }
 
 function Assert-BreakGlassSignInTest {
@@ -148,6 +189,10 @@ function Invoke-Enforce {
     # The break-glass sign-in test inside the cadence.
     $emergency = Assert-EmergencyGroupReady -Graph $graph -V $V -Readback $Readback
     Assert-BreakGlassSignInTest -Graph $graph -Clock $Clients.clock -Members $emergency.members
+
+    # J9: the VM device id(s) in the values file must be the ones Graph holds for the stamp's VM, or the block-all policy,
+    # once enabled, would not exclude the real VM. The last read before the first write.
+    Assert-VmDeviceIdsMatch -Graph $graph -Arm $Clients.arm -V $V
 
     # Order (review B1), step 1: Terraform, the only writer of CA state, applies the CA stage with the enforced flag on;
     # every stamped policy is read back enabled; the flag is recorded so every later apply holds enabled.

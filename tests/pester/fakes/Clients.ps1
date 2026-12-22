@@ -51,6 +51,8 @@ function New-FakeState {
         # conditions.users.excludeGroups). auth_strengths: /policies/authenticationStrengthPolicies rows (id, displayName,
         # allowedCombinations). operator_scopes: the scp claim of the operator's delegated token.
         groups              = @()
+        # devices: /devices rows (id, deviceId, displayName, trustType, operatingSystem); the fake apply registers the stamp VM's device (J9).
+        devices             = @()
         users               = @()
         ca_policies         = @()
         auth_strengths      = @()
@@ -127,6 +129,8 @@ function New-FakeClients {
     $graph | Add-Member ScriptMethod ListAuthenticationStrengthPolicies { @((Read-FakeState).auth_strengths) }
     # GET /groups/{id} : the group, or $null (404).
     $graph | Add-Member ScriptMethod GetGroup { param($id) $g = @((Read-FakeState).groups | Where-Object { $_.id -eq $id }); if ($g.Count -eq 1) { $g[0] } else { $null } }
+    # GET /devices?$filter=displayName eq '<name>' : the rows (id, deviceId, displayName).
+    $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name) $s = Read-FakeState; @($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { $_.displayName -eq $name }) }
     # GET /groups/{id}/members : directoryObject rows (id); a missing group is an error (404), never an empty list.
     $graph | Add-Member ScriptMethod ListGroupMembers { param($groupId)
         $s = Read-FakeState; $g = @($s.groups | Where-Object { $_.id -eq $groupId })
@@ -446,6 +450,11 @@ function Add-FakeStampDeviceObjects {
             [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/hostPools/hp-stamp"; type = 'Microsoft.DesktopVirtualization/hostPools'; resourceGroup = $rg; tags = @{ $tag = 'true' } },
             [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/vm-stamp-01"; type = 'Microsoft.Compute/virtualMachines'; resourceGroup = $rg; tags = @{ $tag = 'true' } }
         )
+    }
+    # The VM joins Entra and registers a device named after it (J9): deviceId is the value the device filter compares.
+    if (-not $State.Contains('devices')) { $State['devices'] = @() }
+    if (@($State.devices | Where-Object { $_.displayName -eq 'vm-stamp-01' }).Count -eq 0) {
+        $State.devices = @($State.devices) + @([ordered]@{ id = 'de01de01-0000-4000-8000-000000000001'; deviceId = '55555555-5555-5555-5555-555555555555'; displayName = 'vm-stamp-01'; trustType = 'AzureAd'; operatingSystem = 'Windows' })
     }
 }
 

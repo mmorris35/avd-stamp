@@ -69,6 +69,10 @@ function New-GraphClientRequest {
             $id = Test-GraphId ([string] $Arguments.id) 'group id'
             return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id))) -Resource 'graph' -What "$what $id"
         }
+        'FindDevicesByDisplayName' {
+            $path = ([string] $call.path).Replace('{name}', (ConvertTo-ODataLiteral ([string] $Arguments.name))).Replace(' ', '%20')
+            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $path) -Resource 'graph' -What $what
+        }
         'ListSubscribedSkus' { return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $call.path) -Resource 'graph' -What $what }
         'ListSignIns' {
             $id = Test-GraphId ([string] $Arguments.userId) 'user id'
@@ -157,6 +161,8 @@ function New-LiveGraphClient {
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'FindGroupByDisplayName' -Arguments @{ name = $name })) }
     $graph | Add-Member ScriptMethod GetGroup { param($groupId)
         Invoke-LiveJson -Client $this.Transport -Request (New-GraphClientRequest -Name 'GetGroup' -Arguments @{ id = $groupId }) }
+    $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name)
+        @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'FindDevicesByDisplayName' -Arguments @{ name = $name })) }
     $graph | Add-Member ScriptMethod ListGroupMembers { param($groupId)
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'ListGroupMembers' -Arguments @{ id = $groupId })) }
     $graph | Add-Member ScriptMethod ListSubscribedSkus {

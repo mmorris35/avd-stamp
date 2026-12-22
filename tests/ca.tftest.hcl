@@ -459,3 +459,32 @@ run "twin_templates_file_outside_fixtures_is_refused" {
 
   expect_failures = [var.templates_file]
 }
+
+# J9 (J8b owner review point 1): with no VM id yet, the block-all exclude rule is the data template WITHOUT the deviceId
+# clause, byte for byte: never `device.deviceId -in []` (the filter syntax has no empty list).
+run "ca_block_all_without_vm_ids_omits_the_deviceId_clause" {
+  command = plan
+
+  module {
+    source = "./modules/ca"
+  }
+
+  variables {
+    vm_device_ids = []
+  }
+
+  assert {
+    condition     = azuread_conditional_access_policy.this["device-class-block-all"].conditions[0].devices[0].filter[0].rule == "(device.enrollmentProfileName -in [\"Stamp Autopilot\"] -and device.trustType -eq \"AzureAD\" -and device.operatingSystem -eq \"Windows\")"
+    error_message = "with vm_device_ids empty the block-all filter must be the data template without the VM clause, byte for byte"
+  }
+
+  assert {
+    condition     = !strcontains(azuread_conditional_access_policy.this["device-class-block-all"].conditions[0].devices[0].filter[0].rule, "deviceId") && !strcontains(azuread_conditional_access_policy.this["device-class-block-all"].conditions[0].devices[0].filter[0].rule, "[]")
+    error_message = "an empty vm_device_ids must render no deviceId term and no empty list"
+  }
+
+  assert {
+    condition     = azuread_conditional_access_policy.this["device-class-block-all"].conditions[0].devices[0].filter[0].mode == "exclude" && azuread_conditional_access_policy.this["device-class-block-all"].state == "enabledForReportingButNotEnforced"
+    error_message = "the policy is still the exclude-mode block, report-only"
+  }
+}

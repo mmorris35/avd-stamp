@@ -58,7 +58,15 @@
       "GetSingleton": { "method": "GET", "path": "{url}", "api_version": "from data/singletons.json api_version", "learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-get?view=graph-rest-1.0" },
       "UpdateSingleton": { "method": "PATCH", "path": "{url}", "api_version": "from data/singletons.json api_version", "learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-update?view=graph-rest-1.0 (204 No Content)" },
       "FindGroupByDisplayName": { "method": "GET", "path": "/groups?$filter=displayName eq '{name}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0" },
-      "GetGroup": { "method": "GET", "path": "/groups/{id}", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0" },
+      "FindDevicesByDisplayName": {
+      "method": "GET",
+      "path": "/devices?$filter=displayName eq '{name}'&$select=id,deviceId,displayName,trustType,operatingSystem",
+      "api_version": "v1.0",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/device-list?view=graph-rest-1.0",
+      "permission": "Device.Read.All (application; data/identity-permissions.json)",
+      "why": "J9 enforce gate (data/gates.json enforce.vm_device): the Entra deviceId(s) of the stamp's VM, compared with the values file's vm_device_ids"
+    },
+    "GetGroup": { "method": "GET", "path": "/groups/{id}", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0" },
       "ListGroupMembers": { "method": "GET", "path": "/groups/{id}/members", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list-members?view=graph-rest-1.0" },
       "ListSubscribedSkus": { "method": "GET", "path": "/subscribedSkus", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/subscribedsku-list?view=graph-rest-1.0" },
       "ListSignIns": { "method": "GET", "path": "/auditLogs/signIns?$filter=userId eq '{userId}' and createdDateTime ge {from} and createdDateTime le {to}", "api_version": "v1.0", "headers": "the caller's headers (data/gates.json enforce.prefer_header: Prefer include-unknown-enum-members)", "learn": "https://learn.microsoft.com/en-us/graph/api/signin-list?view=graph-rest-1.0" },

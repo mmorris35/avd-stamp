@@ -59,7 +59,10 @@
     ],
     "trust_type": "AzureAD",
     "operating_system": "Windows",
-    "rule_template": "(device.enrollmentProfileName -in [PROFILES] -and device.trustType -eq \"TRUST\" -and device.operatingSystem -eq \"OS\") -or device.deviceId -in [VMIDS]"
+    "rule_template": "(device.enrollmentProfileName -in [PROFILES] -and device.trustType -eq \"TRUST\" -and device.operatingSystem -eq \"OS\") -or device.deviceId -in [VMIDS]",
+    "rule_template_no_vm": "(device.enrollmentProfileName -in [PROFILES] -and device.trustType -eq \"TRUST\" -and device.operatingSystem -eq \"OS\")",
+    "rule_template_no_vm_why": "J9: vm_device_ids is optional at plan and apply (the policies are report-only until enforce, which refuses without the id). The -in operator takes a list of one or more quoted values; the rule syntax has no empty list, so with no VM id the VM clause is left out rather than rendered as `-in []`.",
+    "syntax_learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices#supported-operators-and-device-properties-for-filters"
   },
   "sign_in_frequency": {
     "hours": 12,
