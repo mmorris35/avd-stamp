@@ -57,9 +57,10 @@ if ($Live) {
     $expectedTenant = [string] $(if ($v.ContainsKey('tenant_id')) { $v['tenant_id'] } else { '' })
     if ([string]::IsNullOrWhiteSpace($expectedTenant)) { Write-Error -Message "refused: live-values-missing-key: the values file has no 'tenant_id' (data/gates.json values_keys account_guard)" -ErrorAction Continue; exit 2 }
     $confirm = Get-StampData 'confirmations'
-    $prompts = $confirm.prompts
-    Write-Information -MessageData "[cycle] live: profile $($v.profile), mode $($v.mode), tenant $expectedTenant. Every step runs by itself; this asks once, for the undo phrase, before anything starts. The yes apply asks for is given by starting this cycle."
-    $typedUndo = (Read-TypedLine -Prompt "$($prompts.phrase) for undo ($($confirm.phrases.undo))").Trim()
+    Write-Information -MessageData "[cycle] live: profile $($v.profile), mode $($v.mode), tenant $expectedTenant."
+    # The yes apply asks for is given by starting this cycle.
+    Show-PhraseRequest -Name 'undo' -Data $confirm -About 'cycle'
+    $typedUndo = (Read-TypedLine -Prompt ([string] $confirm.prompts.entry)).Trim()
     if ($typedUndo -cne [string] $confirm.phrases.undo) { Write-Error -Message 'refused: live-undo-phrase-mismatch: the typed phrase is not the undo phrase (data/confirmations.json)' -ErrorAction Continue; exit 2 }
     $liveStateDir = Resolve-PriorRecordsDir -Dir ([string] $v.state_dir)
     if (-not $BundleDir) { $BundleDir = Join-Path $liveStateDir 'cycle-bundles' ((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }

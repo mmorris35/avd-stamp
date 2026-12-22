@@ -65,7 +65,9 @@ Describe 'cycle.ps1 -Live refuses by name before any step (J8b check 4; the live
         $r = Invoke-LiveCycle -Arguments @('-Values', $w.values) -Typed @('nope')
         $r.exit | Should -Be 2
         $r.output | Should -Match 'live-undo-phrase-mismatch'
-        $r.output | Should -Match 'undo this stamp' -Because 'the prompt shows the phrase it wants'
+        $r.output | Should -Match '(?m)^    undo this stamp$' -Because 'the exact words stand alone on their own line'
+        $r.output | Should -Match '15 minutes or more'
+        foreach ($step in 'plan', 'apply', 'readback', 'undo', 'verify-clean') { $r.output | Should -Match "\d\. $step " }
         $r.output | Should -Not -Match "Type the tenant"
         $r.output | Should -Not -Match '\[cycle\] plan'
         Test-Path (Join-Path $w.state 'readback') | Should -BeFalse
