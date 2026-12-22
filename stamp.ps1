@@ -202,9 +202,10 @@ $readback = $null
 $readbackDir = $null
 $exit = 0
 try {
-    $clients = New-StampClients
-    $readback = New-Readback -Verb $Verb -RunId $runId -Clients $clients.kind
+    # J8a: the live clients read the values file (tenant, subscription, client id, signer), so it is parsed first.
     $v = Get-StampValues -Path $Values
+    $clients = New-StampClients -Values $v
+    $readback = New-Readback -Verb $Verb -RunId $runId -Clients $clients.kind
     $readback.profile = $v.profile
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
