@@ -1,0 +1,12 @@
+{
+ "value": [
+  {
+   "id": "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-stamp-example/providers/Microsoft.Compute/virtualMachines/vm-stamp-01",
+   "name": "vm-stamp-01",
+   "type": "Microsoft.Compute/virtualMachines",
+   "tags": {
+    "stamp": "true"
+   }
+  }
+ ]
+}

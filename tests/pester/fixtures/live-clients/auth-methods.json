@@ -1,0 +1,12 @@
+{
+ "value": [
+  {
+   "@odata.type": "#microsoft.graph.passwordAuthenticationMethod",
+   "id": "p"
+  },
+  {
+   "@odata.type": "#microsoft.graph.hardwareOathAuthenticationMethod",
+   "id": "h"
+  }
+ ]
+}

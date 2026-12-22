@@ -1,0 +1,28 @@
+{
+ "@odata.nextLink": "https://graph.microsoft.com/v1.0/subscribedSkus?$skiptoken=page2",
+ "value": [
+  {
+   "skuId": "e0000000-0000-0000-0000-000000000001",
+   "skuPartNumber": "EXAMPLE_E5",
+   "capabilityStatus": "Enabled",
+   "prepaidUnits": {
+    "enabled": 5
+   },
+   "servicePlans": [
+    {
+     "servicePlanName": "AAD_PREMIUM",
+     "provisioningStatus": "Success"
+    }
+   ]
+  },
+  {
+   "skuId": "e0000000-0000-0000-0000-000000000002",
+   "skuPartNumber": "EXAMPLE_E3",
+   "capabilityStatus": "Enabled",
+   "prepaidUnits": {
+    "enabled": 1
+   },
+   "servicePlans": []
+  }
+ ]
+}

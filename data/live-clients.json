@@ -1,0 +1,122 @@
+{
+  "comment": "The live REST clients behind lib/Clients.ps1 (J8a; design v1m sections 1, 3.4, 14, 18.3, 18.4 NB3/NB5). Every URL, API version, cap and retry rule the live Graph, OperatorGraph, Storage, Network and Arm clients use is here: lib/clients/*.ps1 holds no literal of its own. Nothing here is a tenant value or a secret. Read on 2026-12-22. Trusted-path list (brief rule 7): the clients read this file (reviewed PR only), the operator's values file keys in values_keys (the operator), the signer selected by data/profiles.json allowed_signers (reviewed PR only), the per-call token (in memory only, never disk, logs, bundle or argv), and the two egress services below (their owners).",
+  "schema_version": 1,
+  "values_keys": {
+    "comment": "Keys the live clients read from the operator's values file. A missing key is the named refusal values-missing-key, raised on the first call that needs it (construction never reads them, so the test harness can inspect the method surface offline).",
+    "stamp_identity": ["tenant_id", "client_id", "profile", "signer"],
+    "stamp_identity_optional": ["signer_thumbprint"],
+    "arm": ["subscription_id"]
+  },
+  "token": {
+    "comment": "Design 14: the stamp's own calls run as the single-tenant app with a certificate client assertion minted by the selected signer (signers/Signer.ps1, the same NewAssertion the 127.0.0.1 endpoint serves to the Terraform providers). client_credentials, one resource per request (Learn: 'All scopes included must be for a single resource'). A token is cached in memory per resource and renewed refresh_skew_seconds before expires_in runs out; it is never written anywhere.",
+    "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow#second-case-access-token-request-with-a-certificate",
+    "assertion_learn": "https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials",
+    "endpoint_template": "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+    "grant_type": "client_credentials",
+    "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+    "scopes": {
+      "graph": "https://graph.microsoft.com/.default",
+      "arm": "https://management.azure.com/.default",
+      "storage": "https://storage.azure.com/.default"
+    },
+    "scopes_learn": {
+      "graph": "https://learn.microsoft.com/en-us/graph/auth-v2-service#4-request-an-access-token (scope https://graph.microsoft.com/.default)",
+      "arm": "https://learn.microsoft.com/en-us/rest/api/azure/#create-the-request (resource https://management.azure.com/; .default per scopes-oidc)",
+      "storage": "https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-azure-active-directory#microsoft-authentication-library-msal (scope https://storage.azure.com/.default)"
+    },
+    "refresh_skew_seconds": 300
+  },
+  "operator": {
+    "comment": "Design v1m section 1: 'az login (browser, with --use-device-code as the fallback) is used only by stamp bootstrap and for the operator's own reads'; section 18.4 NB3/NB5: break-glass creation runs under the operator's own delegated sign-in. The OperatorGraph client therefore runs on the Azure CLI's sign-in: one `az account get-access-token --resource-type ms-graph` per run (the token stays in memory; GetScopes reads its scp claim), then the same Graph transport as the stamp identity. No sign-in is started by the stamp: a missing CLI sign-in is the named refusal operator-not-signed-in.",
+    "learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token",
+    "token_arguments": ["account", "get-access-token", "--resource-type", "ms-graph", "--output", "json"],
+    "token_fields": { "access_token": "accessToken", "expires_on_epoch": "expires_on" }
+  },
+  "http": {
+    "comment": "One transport for every REST call (lib/clients/Http.ps1). retry: Graph throttling Learn says wait the Retry-After seconds and retry; ARM and blob return the same header. Only the listed status codes are retried, at most max_attempts times, and a Retry-After above max_wait_seconds is a named refusal (throttled), never a silent long sleep. A response without Retry-After waits default_wait_seconds. paging: every @odata.nextLink / nextLink is followed to the end; more pages than max_pages or more rows than max_items is the named refusal paging-cap, never a partial list read as complete. A next link is followed only when its parsed scheme, host and port equal the first page's (paging-link otherwise). redirects: never followed (AllowAutoRedirect off); any 3xx answer, on the token path or the egress path, is the named refusal redirected. timeout_seconds is the shared client's timeout for Graph, ARM and blob calls; the egress GETs use egress.timeout_seconds.",
+    "retry_learn": "https://learn.microsoft.com/en-us/graph/throttling#best-practices-to-handle-throttling",
+    "retry": { "status_codes": [429, 503], "max_attempts": 5, "max_wait_seconds": 60, "default_wait_seconds": 5 },
+    "paging_learn": "https://learn.microsoft.com/en-us/graph/paging",
+    "paging": { "max_pages": 50, "max_items": 5000 },
+    "timeout_seconds": 100,
+    "user_agent": "avd-stamp"
+  },
+  "graph": {
+    "base_url": "https://graph.microsoft.com",
+    "default_api_version": "v1.0",
+    "calls": {
+      "comment": "One documented Graph call per client method. path is appended to base_url/api_version; {x} are the method's arguments, OData-escaped where quoted. The Intune calls are beta per data/intune.json (api_version_reason there). Intune list rows carry assignments (and settings for the catalog) from the documented per-policy sub-collections, so the rows have the shape the fakes and lib/Readback.ps1 use.",
+      "GetOrganization": { "method": "GET", "path": "/organization", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0", "maps_to": "tenant_id = value[0].id; default_domain = verifiedDomains[isDefault].name" },
+      "GetSingleton": { "method": "GET", "path": "{url}", "api_version": "from data/singletons.json api_version", "learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-get?view=graph-rest-1.0" },
+      "UpdateSingleton": { "method": "PATCH", "path": "{url}", "api_version": "from data/singletons.json api_version", "learn": "https://learn.microsoft.com/en-us/graph/api/identitysecuritydefaultsenforcementpolicy-update?view=graph-rest-1.0 (204 No Content)" },
+      "FindGroupByDisplayName": { "method": "GET", "path": "/groups?$filter=displayName eq '{name}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0" },
+      "GetGroup": { "method": "GET", "path": "/groups/{id}", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-get?view=graph-rest-1.0" },
+      "ListGroupMembers": { "method": "GET", "path": "/groups/{id}/members", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list-members?view=graph-rest-1.0" },
+      "ListSubscribedSkus": { "method": "GET", "path": "/subscribedSkus", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/subscribedsku-list?view=graph-rest-1.0" },
+      "ListSignIns": { "method": "GET", "path": "/auditLogs/signIns?$filter=userId eq '{userId}' and createdDateTime ge {from} and createdDateTime le {to}", "api_version": "v1.0", "headers": "the caller's headers (data/gates.json enforce.prefer_header: Prefer include-unknown-enum-members)", "learn": "https://learn.microsoft.com/en-us/graph/api/signin-list?view=graph-rest-1.0" },
+      "ListConditionalAccessPolicies": { "method": "GET", "path": "/identity/conditionalAccess/policies", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0" },
+      "ListAuthenticationStrengthPolicies": { "method": "GET", "path": "/policies/authenticationStrengthPolicies", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/authenticationstrengthroot-list-policies?view=graph-rest-1.0" },
+      "ListCompliancePolicies": { "method": "GET", "path": "/deviceManagement/deviceCompliancePolicies", "api_version": "beta", "sub_collections": { "assignments": "/deviceManagement/deviceCompliancePolicies/{id}/assignments" }, "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicy-list?view=graph-rest-beta", "sub_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicyassignment-list?view=graph-rest-beta" },
+      "ListConfigurationPolicies": { "method": "GET", "path": "/deviceManagement/configurationPolicies", "api_version": "beta", "sub_collections": { "assignments": "/deviceManagement/configurationPolicies/{id}/assignments", "settings": "/deviceManagement/configurationPolicies/{id}/settings" }, "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-list?view=graph-rest-beta", "sub_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicyassignment-list?view=graph-rest-beta ; https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationsetting-list?view=graph-rest-beta" },
+      "AssignCompliancePolicy": { "method": "POST", "path": "/deviceManagement/deviceCompliancePolicies/{id}/assign", "api_version": "beta", "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicy-assign?view=graph-rest-beta" },
+      "AssignConfigurationPolicy": { "method": "POST", "path": "/deviceManagement/configurationPolicies/{id}/assign", "api_version": "beta", "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-assign?view=graph-rest-beta" },
+      "ListStampObjects": { "method": "GET (four listings)", "path": "the four List* calls above, filtered to the stamp's name prefix (data/gates.json name_conflicts.policy_prefix)", "api_version": "v1.0 and beta", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0 (and the authenticationStrength, deviceCompliancePolicies and configurationPolicies list pages above)", "maps_to": "rows {id, type} with type conditionalAccessPolicy | authenticationStrengthPolicy | deviceCompliancePolicy | configurationPolicy" }
+    },
+    "stamp_object_types": {
+      "ListConditionalAccessPolicies": { "type": "conditionalAccessPolicy", "name_field": "displayName" },
+      "ListAuthenticationStrengthPolicies": { "type": "authenticationStrengthPolicy", "name_field": "displayName" },
+      "ListCompliancePolicies": { "type": "deviceCompliancePolicy", "name_field": "displayName" },
+      "ListConfigurationPolicies": { "type": "configurationPolicy", "name_field": "name" }
+    },
+    "operator_calls": {
+      "GetDefaultDomain": { "method": "GET", "path": "/organization", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0", "maps_to": "verifiedDomains[isDefault].name" },
+      "GetScopes": { "method": "(none)", "path": "the scp claim of the operator's Graph token", "api_version": "n/a", "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference#payload-claims (scp)" },
+      "GetMyObjectId": { "method": "GET", "path": "/me?$select=id", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0" },
+      "FindGroupByDisplayName": { "method": "GET", "path": "/groups?$filter=displayName eq '{name}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0" },
+      "ListGroupMembers": { "method": "GET", "path": "/groups/{id}/members", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list-members?view=graph-rest-1.0" },
+      "CreateGroup": { "method": "POST", "path": "/groups", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-groups?view=graph-rest-1.0" },
+      "CreateUser": { "method": "POST", "path": "/users", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/user-post-users?view=graph-rest-1.0" },
+      "AddGroupMember": { "method": "POST", "path": "/groups/{id}/members/$ref", "api_version": "v1.0", "body": "{\"@odata.id\": \"https://graph.microsoft.com/v1.0/directoryObjects/{userId}\"}", "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0 (204 No Content)" },
+      "ListUserAuthenticationMethods": { "method": "GET", "path": "/users/{id}/authentication/methods", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/authentication-list-methods?view=graph-rest-1.0" },
+      "AssignDirectoryRole": { "method": "POST", "path": "/roleManagement/directory/roleAssignments", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-post-roleassignments?view=graph-rest-1.0" },
+      "ListRoleAssignmentScheduleInstances": { "method": "GET", "path": "/roleManagement/directory/roleAssignmentScheduleInstances?$filter=principalId eq '{id}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleassignmentscheduleinstances?view=graph-rest-1.0" },
+      "ListRoleEligibility": { "method": "GET", "path": "/roleManagement/directory/roleEligibilitySchedules?$filter=principalId eq '{id}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleeligibilityschedules?view=graph-rest-1.0" }
+    },
+    "directory_object_template": "https://graph.microsoft.com/v1.0/directoryObjects/{id}"
+  },
+  "arm": {
+    "base_url": "https://management.azure.com",
+    "calls": {
+      "GetAccount": { "method": "GET", "path": "/subscriptions/{subscription_id}", "api_version": "2022-12-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01", "maps_to": "tenantId = tenantId; id = subscriptionId; name = displayName; state = state (the shape az account show gives, which data/gates.json account_guard compares)" },
+      "ListStampResources": { "method": "GET", "path": "/subscriptions/{subscription_id}/resourceGroups/{rg}/resources?$filter=tagName eq '{tag}'", "api_version": "2021-04-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/resources/list-by-resource-group?view=rest-resources-2021-04-01 ($filter tagName eq 'tag1'; nextLink paging)" }
+    },
+    "storage_accounts": {
+      "comment": "The state account is created by bootstrap outside the stamp's state (design 3.4), so its resource group is not a values key: the account's ARM id is resolved once per run from the subscription listing (globally unique names; 0 or 2+ matches refuse by name).",
+      "list": { "method": "GET", "path": "/subscriptions/{subscription_id}/providers/Microsoft.Storage/storageAccounts", "api_version": "2023-05-01", "learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/list?view=rest-storagerp-2023-05-01" },
+      "get": { "method": "GET", "path": "{account_id}", "api_version": "2023-05-01", "learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/get-properties?view=rest-storagerp-2023-05-01 (properties.networkAcls.ipRules[{value, action}], properties.publicNetworkAccess)" },
+      "update": { "method": "PATCH", "path": "{account_id}", "api_version": "2023-05-01", "learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/update?view=rest-storagerp-2023-05-01 (body {properties:{networkAcls}} or {properties:{publicNetworkAccess}}; networkAcls is sent whole: the read defaultAction, bypass, virtualNetworkRules and resourceAccessRules with the new ipRules)" },
+      "ip_rule_action": "Allow",
+      "public_network_access_values": ["Enabled", "Disabled"]
+    }
+  },
+  "blob": {
+    "comment": "Blob data calls run as the stamp identity with a storage.azure.com token (Entra auth only, shared key off: design 3.4). ProbeBlob lists the account's containers: 200 means the network rule admits this address; 403 is the firewall (or a missing data role), returned as {status, code} for the caller to name.",
+    "endpoint_template": "https://{account}.blob.core.windows.net",
+    "x_ms_version": "2025-01-05",
+    "version_learn": "https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services",
+    "calls": {
+      "ProbeBlob": { "method": "GET", "path": "/?comp=list", "learn": "https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2" },
+      "PutBlobIfAbsent": { "method": "PUT", "path": "/{container}/{name}", "headers": { "x-ms-blob-type": "BlockBlob", "If-None-Match": "*", "Content-Type": "application/json" }, "learn": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob (201 Created; If-None-Match: * fails with 409 BlobAlreadyExists when the blob exists: specifying-conditional-headers-for-blob-service-operations)" },
+      "GetBlob": { "method": "GET", "path": "/{container}/{name}", "learn": "https://learn.microsoft.com/en-us/rest/api/storageservices/get-blob (200 the content; 404 BlobNotFound is returned as null)" }
+    }
+  },
+  "egress": {
+    "comment": "Review N2: the stamp opens the state-account firewall to this address, so its source is trusted. No Azure-owned public echo endpoint exists on Learn (searched 2026-12-22: storage and ARM 403 bodies carry no client address), so TWO independent services must return the same IPv4 or the run refuses by name (egress-disagree); any non-IPv4 answer (text, IPv6, an error) refuses by name (egress-not-ipv4 / egress-unreachable). Both are plain HTTPS GETs with no credentials, each cancelled after timeout_seconds (the transport's per-request cancellation; a 3xx answer is refused as redirected, never followed).",
+    "minimum_services": 2,
+    "timeout_seconds": 10,
+    "services": [
+      { "name": "cloudflare-trace", "owner": "Cloudflare, Inc.", "url": "https://one.one.one.one/cdn-cgi/trace", "format": "key=value lines; the ip= line", "citation": "https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/ (the /cdn-cgi/trace endpoint)" },
+      { "name": "amazon-checkip", "owner": "Amazon Web Services, Inc.", "url": "https://checkip.amazonaws.com/", "format": "one line, the address", "citation": "https://docs.aws.amazon.com/vpc/latest/userguide/work-with-security-group-rules.html (the documented way to find your public IPv4 address: checkip.amazonaws.com)" }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+ "value": [
+  {
+   "id": "cccccccc-0000-0000-0000-000000000001",
+   "displayName": "stamp: MFA for all users",
+   "state": "enabledForReportingButNotEnforced",
+   "conditions": {
+    "users": {
+     "excludeGroups": [
+      "12121212-1212-1212-1212-121212121212"
+     ]
+    }
+   },
+   "grantControls": {
+    "builtInControls": []
+   }
+  },
+  {
+   "id": "cccccccc-0000-0000-0000-000000000009",
+   "displayName": "Legacy policy, not the stamp's",
+   "state": "enabled",
+   "conditions": {
+    "users": {
+     "excludeGroups": []
+    }
+   },
+   "grantControls": {
+    "builtInControls": [
+     "mfa"
+    ]
+   }
+  }
+ ]
+}

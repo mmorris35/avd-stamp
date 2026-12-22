@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "Request_ResourceNotFound",
+  "message": "Resource does not exist."
+ }
+}

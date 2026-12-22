@@ -1,0 +1,12 @@
+{
+ "value": [
+  {
+   "id": "i1",
+   "principalId": "66666666-6666-6666-6666-666666666661",
+   "roleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+   "directoryScopeId": "/",
+   "assignmentType": "Assigned",
+   "endDateTime": null
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "value": [
+  {
+   "@odata.type": "#microsoft.graph.windows10CompliancePolicy",
+   "id": "aaaaaaaa-1111-1111-1111-111111111111",
+   "displayName": "stamp: Windows compliance",
+   "bitLockerEnabled": true
+  }
+ ]
+}

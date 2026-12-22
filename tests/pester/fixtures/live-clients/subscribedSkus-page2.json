@@ -1,0 +1,13 @@
+{
+ "value": [
+  {
+   "skuId": "e0000000-0000-0000-0000-000000000003",
+   "skuPartNumber": "EXAMPLE_F1",
+   "capabilityStatus": "Suspended",
+   "prepaidUnits": {
+    "enabled": 0
+   },
+   "servicePlans": []
+  }
+ ]
+}

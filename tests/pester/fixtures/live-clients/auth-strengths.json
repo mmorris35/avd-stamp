@@ -1,0 +1,11 @@
+{
+ "value": [
+  {
+   "id": "dddddddd-0000-0000-0000-000000000001",
+   "displayName": "stamp: all multifactor",
+   "allowedCombinations": [
+    "fido2"
+   ]
+  }
+ ]
+}

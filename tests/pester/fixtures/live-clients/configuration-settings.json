@@ -1,0 +1,14 @@
+{
+ "value": [
+  {
+   "id": "0",
+   "settingInstance": {
+    "@odata.type": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance",
+    "settingDefinitionId": "device_vendor_msft_policy_config_devicelock_maxinactivitytimedevicelock",
+    "choiceSettingValue": {
+     "value": "device_vendor_msft_policy_config_devicelock_maxinactivitytimedevicelock_5"
+    }
+   }
+  }
+ ]
+}

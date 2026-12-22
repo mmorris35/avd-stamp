@@ -1,0 +1,14 @@
+{
+ "value": [
+  {
+   "id": "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-state-example/providers/Microsoft.Storage/storageAccounts/ststampexample",
+   "name": "ststampexample",
+   "type": "Microsoft.Storage/storageAccounts"
+  },
+  {
+   "id": "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-other/providers/Microsoft.Storage/storageAccounts/stother",
+   "name": "stother",
+   "type": "Microsoft.Storage/storageAccounts"
+  }
+ ]
+}

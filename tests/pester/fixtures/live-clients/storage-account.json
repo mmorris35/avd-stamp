@@ -1,0 +1,20 @@
+{
+ "id": "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-state-example/providers/Microsoft.Storage/storageAccounts/ststampexample",
+ "name": "ststampexample",
+ "properties": {
+  "publicNetworkAccess": "Disabled",
+  "allowSharedKeyAccess": false,
+  "networkAcls": {
+   "bypass": "AzureServices",
+   "defaultAction": "Deny",
+   "virtualNetworkRules": [],
+   "resourceAccessRules": [],
+   "ipRules": [
+    {
+     "value": "198.51.100.7",
+     "action": "Allow"
+    }
+   ]
+  }
+ }
+}

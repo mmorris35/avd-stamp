@@ -1,0 +1,16 @@
+{
+ "value": [
+  {
+   "id": "bbbbbbbb-2222-2222-2222-000000000001",
+   "name": "stamp: Screen lock",
+   "platforms": "windows10",
+   "technologies": "mdm"
+  },
+  {
+   "id": "bbbbbbbb-2222-2222-2222-000000000002",
+   "name": "Someone else's catalog policy",
+   "platforms": "windows10",
+   "technologies": "mdm"
+  }
+ ]
+}

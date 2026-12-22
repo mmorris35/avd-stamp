@@ -1,0 +1,4 @@
+{
+ "error": "invalid_client",
+ "error_description": "AADSTS700027: The certificate with identifier used to sign the client assertion is not registered on application."
+}
