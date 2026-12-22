@@ -53,7 +53,7 @@ function New-StampClients {
         kind      = 'live'
         graph     = New-LiveGraphClient -Transport $stamp
         operator  = New-LiveOperatorGraphClient -Transport $operator
-        storage   = New-LiveStorageClient -Transport $stamp -Management $bootstrap.Transport -Values $Values
+        storage   = New-LiveStorageClient -Transport $stamp -Operator $bootstrap -Values $Values
         network   = New-LiveNetworkClient -Transport $stamp
         terraform = New-LiveTerraformClient -Values $Values -Runner $TerraformRunner -SignerSource $SignerSource
         arm       = New-LiveArmClient -Transport $stamp -Values $Values
