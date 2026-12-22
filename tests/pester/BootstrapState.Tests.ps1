@@ -242,8 +242,9 @@ Describe 'check 2: the stamp-admin and device groups (end-to-end)' {
         $lines = @($r1.lines)
         $start = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -like '*values file: copy this block*' })
         $start.Count | Should -Be 1
-        $block = @($lines | Select-Object -Skip $start[0] -First 7) -join "`n"
+        $block = @($lines | Select-Object -Skip $start[0] -First 8) -join "`n"   # J11: operator_user_object_id joined the block
         $block | Should -Match "client_id: $($s1.apps[0].appId)"
+        $block | Should -Match "operator_user_object_id: $Operator"
         $block | Should -Match "stamp_admin_group_id: $($admin.id)"
         $block | Should -Match "device_group_id: $($device.id)"
         $block | Should -Match 'emergency_group_id: from stamp breakglass \(data/breakglass.json\), not bootstrap'
