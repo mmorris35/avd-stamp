@@ -145,13 +145,26 @@ function Assert-NoNameConflicts {
     Write-StampLog "name conflicts: none ($($existing.Count) existing object(s) compared with $(@(Get-StampDisplayNames).Count) stamp name(s))"
 }
 
+function Assert-StateOutsideStamp {
+    # J10b 1b (design 3.4): the state account lives in its own resource group, never the stamp's, so undo's destroy can never
+    # reach the state it runs from. Equal names (case-insensitive, as ARM compares them) refuse by name. A missing key refuses too.
+    param([Parameter(Mandatory)][hashtable] $V)
+    $stamp = Get-RequiredValue -V $V -Key 'resource_group_name'
+    $state = Get-RequiredValue -V $V -Key ([string] (Get-StampData 'bootstrap').state.values_keys.resource_group)
+    if ($state -ieq $stamp) { throw (New-Refusal 'state-group-is-stamp-group' "refused: state_resource_group_name equals resource_group_name ('$stamp'); the state account lives in its own resource group, outside the stamp's (design 3.4), so undo can never destroy the state it runs from") }
+    Write-StampLog "state group '$state' is not the stamp group '$stamp'"
+    return $state
+}
+
 function Invoke-PlanGates {
-    # Check 1, in order: the account, the licences, the emergency group, the operator, name conflicts. Each refuses by name.
+    # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
+    # operator, name conflicts. Each refuses by name.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
     Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
+    Assert-StateOutsideStamp -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null
     Assert-OperatorInStampAdminGroup -Graph $Clients.graph -V $V
     Assert-NoNameConflicts -Graph $Clients.graph -Current $Current
-    $Readback.counts.gates_passed = 5
+    $Readback.counts.gates_passed = 6
 }

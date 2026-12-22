@@ -58,7 +58,8 @@ Describe 'undo after enforce: the reverse order (check 4, end-to-end)' {
         $rb = Get-LatestReadback $w
         $rb.counts.breakglass_kept | Should -Be 3
         $rb.counts.objects_left | Should -Be 0
-        @($rb.objects | Where-Object { $_.state -eq 'kept' }).Count | Should -Be 3
+        @($rb.objects | Where-Object { $_.state -eq 'kept' -and $_.type -like 'breakglass-*' }).Count | Should -Be 3
+        @($rb.objects | Where-Object { $_.state -eq 'kept' }).Count | Should -Be 7 -Because 'J10b: the stamp-admin and device groups and the state resource group and account are kept too'
     }
 }
 

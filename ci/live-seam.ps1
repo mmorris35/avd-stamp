@@ -4,17 +4,19 @@
   The live-seam check (J8b check 5; review B1): the check that would have caught J1-J7 shipping every live client as a
   placeholder. Runs in CI on both wrapper legs and locally.
 .DESCRIPTION
-  ci/live-seam.ps1            the check (J10: marker-agnostic):
-    1. a case-insensitive grep for `not built`, `NotBuilt` and `not-built` across lib/ (recursive, every file), ops/
-       (recursive, every file), stamp.ps1 and cycle.ps1 finds 0 lines (the count is asserted), and stamp.ps1 has no
-       `exit 69` (the dispatcher's placeholder path is gone);
+  ci/live-seam.ps1            the check (J10: marker-agnostic; J10b: markers, scan roots and the known-unbuilt list are data/live-seam.json):
+    1. a case-insensitive grep for the data markers (`not built`, `NotBuilt`, `not-built`, `Stub:`) across the data scan roots
+       (lib/, ops/, signers/, modules/, recursive, every file; stamp.ps1; cycle.ps1) finds 0 lines outside the data
+       known-unbuilt list (the count is asserted; the list is printed with each entry's reason, and an entry whose file no
+       longer carries a marker is a finding), and stamp.ps1 has no `exit 69` (the dispatcher's placeholder path is gone);
     2. smoke: with STAMP_FAKE_CLIENTS unset, `stamp.ps1 plan` with an example values file (documentation values, no stamp
        identity) runs the LIVE seam, reaches the first live call and refuses by name at SIGN-IN (exit 2, "cannot sign in"),
        never at "not built"; `stamp.ps1 bootstrap` with the same file reaches the operator's sign-in (az account show) and
        refuses by name there (exit 2, the refusal names az login or the Azure CLI), never at "not built".
-  ci/live-seam.ps1 -Twin      the twin: a copy of the tree gets a not-built client put back in place of the first live call;
-    the same check against the copy must FAIL by name (count >= 1; the smoke names "not built yet"). Exit 0 when the twin
-    fails as it should; 1 when the check would have let it through.
+  ci/live-seam.ps1 -Twin      the twins: (a) a copy of the tree gets a not-built client put back in place of the first live call;
+    the same check against the copy must FAIL by name (count >= 1; the smoke names "not built yet"); (b) a second copy gets a
+    `Stub:` line in a file the known-unbuilt list does not name; the check must FAIL naming that file. Exit 0 when both twins
+    fail as they should; 1 when the check would have let either through.
   Exit 1 with one line per finding; 0 when clean. Nothing here touches a tenant: the refusal comes before any request.
 #>
 [CmdletBinding()]
@@ -23,17 +25,41 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pwsh = (Get-Process -Id $PID).Path
-$marker = 'New-NotBuiltClient'   # what the twin puts back (its text carries 'NotBuilt' and 'not built yet', both caught below)
-$pattern = '(?i)not built|notbuilt|not-built'
-$scanned = 'lib/, ops/, stamp.ps1, cycle.ps1'
+$marker = 'New-NotBuiltClient'   # what twin (a) puts back (its text carries 'NotBuilt' and 'not built yet', both caught below)
+$stubLine = '# Stub: twin (b) of ci/live-seam.ps1'   # what twin (b) adds to a file outside the known-unbuilt list
+
+function Get-LiveSeamRules {
+    # data/live-seam.json of the tree under test (the twin copies carry their own).
+    param([Parameter(Mandatory)][string] $Root)
+    $rules = Get-Content -LiteralPath (Join-Path $Root 'data' 'live-seam.json') -Raw | ConvertFrom-Json -AsHashtable -Depth 8
+    foreach ($k in 'markers', 'scan', 'known_unbuilt') { if (-not $rules.ContainsKey($k) -or @($rules[$k]).Count -eq 0 -and $k -ne 'known_unbuilt') { throw "data/live-seam.json lacks '$k'" } }
+    return $rules
+}
+
+function Get-MarkerPattern { param([Parameter(Mandatory)] $Rules) return ('(?i)' + (@($Rules.markers | ForEach-Object { [regex]::Escape([string] $_) }) -join '|')) }
 
 function Get-NotBuiltHits {
-    # Every file under lib/ and ops/ plus the two entry scripts, any spelling of the placeholder, case-insensitive. Tests are not scanned.
-    param([Parameter(Mandatory)][string] $Root)
+    # Every file under the data scan roots (recursive) plus the listed files, any data marker, case-insensitive. Tests are not
+    # scanned. Returns @{ hits = unlisted "path:line" strings; known = per known-unbuilt entry, its hit count; stale = entries with 0 hits }.
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)] $Rules)
+    $pattern = Get-MarkerPattern -Rules $Rules
     $files = @()
-    foreach ($dir in 'lib', 'ops') { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root $dir) -Recurse -File | ForEach-Object FullName) }
-    $files += @((Join-Path $Root 'stamp.ps1'), (Join-Path $Root 'cycle.ps1'))
-    return @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern $pattern } | ForEach-Object { "$($_.Path):$($_.LineNumber)" })
+    foreach ($entry in @($Rules.scan)) {
+        $p = Join-Path $Root ([string] $entry)
+        if (Test-Path -LiteralPath $p -PathType Container) { $files += @(Get-ChildItem -LiteralPath $p -Recurse -File | ForEach-Object FullName) }
+        elseif (Test-Path -LiteralPath $p -PathType Leaf) { $files += @((Get-Item -LiteralPath $p).FullName) }
+    }
+    $known = @{}
+    foreach ($k in @($Rules.known_unbuilt)) { $known[[System.IO.Path]::GetFullPath((Join-Path $Root ([string] $k.path)))] = 0 }
+    $hits = @()
+    foreach ($f in $files) {
+        $full = [System.IO.Path]::GetFullPath($f)
+        $lines = @(Select-String -LiteralPath $f -Pattern $pattern)
+        if ($known.ContainsKey($full)) { $known[$full] = $lines.Count; continue }
+        foreach ($l in $lines) { $hits += "$($l.Path):$($l.LineNumber)" }
+    }
+    $stale = @(foreach ($k in @($Rules.known_unbuilt)) { if ($known[[System.IO.Path]::GetFullPath((Join-Path $Root ([string] $k.path)))] -eq 0) { [string] $k.path } })
+    return [ordered]@{ hits = @($hits); known = $known; stale = @($stale) }
 }
 
 function Get-Exit69Hits {
@@ -56,6 +82,7 @@ function Invoke-Smoke {
             tenant_id = '11111111-2222-3333-4444-555555555555'; subscription_id = '44444444-4444-4444-4444-444444444444'
             stamp_admin_group_id = '22222222-2222-2222-2222-222222222222'; operator_user_object_id = '77777777-7777-7777-7777-777777777777'
             device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'
+            state_resource_group_name = 'rg-stamp-state-example'; location = 'eastus'
         } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
         $saved = $env:STAMP_FAKE_CLIENTS
         try {
@@ -71,9 +98,13 @@ function Test-LiveSeam {
     # Returns the findings (strings) for one tree; empty means the seam is live end to end.
     param([Parameter(Mandatory)][string] $Root)
     $findings = @()
-    $hits = @(Get-NotBuiltHits -Root $Root)
-    Write-Host "live-seam: 'not built' / 'NotBuilt' / 'not-built' hits (case-insensitive) in $scanned = $($hits.Count) (must be 0)"
+    $rules = Get-LiveSeamRules -Root $Root
+    $scan = Get-NotBuiltHits -Root $Root -Rules $rules
+    $hits = @($scan.hits)
+    Write-Host "live-seam: marker hits ($(@($rules.markers) -join ', '); case-insensitive) in $(@($rules.scan) -join ', ') outside the known-unbuilt list = $($hits.Count) (must be 0)"
     foreach ($h in $hits) { $findings += "not-built client in the live tree: $h" }
+    foreach ($k in @($rules.known_unbuilt)) { Write-Host "live-seam: known unbuilt (data/live-seam.json, printed, not counted): $($k.path) [$($k.reason)] $($k.detail)" }
+    foreach ($p in @($scan.stale)) { $findings += "known-unbuilt list names $p but the file carries no marker (stale entry; remove it from data/live-seam.json)" }
     $exit69 = @(Get-Exit69Hits -Root $Root)
     Write-Host "live-seam: 'exit 69' in stamp.ps1 = $($exit69.Count) (must be 0: no verb is a placeholder)"
     foreach ($h in $exit69) { $findings += "dispatcher placeholder exit path: $h" }
@@ -139,7 +170,18 @@ function New-StampClients {
     foreach ($f in $findings) { Write-Host "live-seam twin: finding (expected): $f" }
     $countNamed = @($findings | Where-Object { $_ -like 'not-built client in the live tree:*' }).Count
     $smokeNamed = @($findings | Where-Object { $_ -like 'smoke: stamp bootstrap refused at a placeholder' }).Count
-    if ($countNamed -ge 1 -and $smokeNamed -eq 1) { Write-Host "live-seam twin: ok (the check failed by name: count $countNamed, smoke named 'not built')"; exit 0 }
-    Write-Host "live-seam twin: FAILED: the check let a not-built client through (count findings $countNamed, smoke findings $smokeNamed)"
+    if ($countNamed -ge 1 -and $smokeNamed -eq 1) { Write-Host "live-seam twin (a): ok (the check failed by name: count $countNamed, smoke named 'not built')" }
+    else { Write-Host "live-seam twin (a): FAILED: the check let a not-built client through (count findings $countNamed, smoke findings $smokeNamed)"; exit 1 }
+
+    # Twin (b) (J10b check 5): the same copy, the client restored, and a `Stub:` line in a file the known-unbuilt list does not
+    # name. The check must fail naming that file (the smoke stays green: the stub is a comment).
+    Set-Content -LiteralPath $seam -Value (Get-Content -LiteralPath (Join-Path $repo 'lib' 'Clients.ps1') -Raw) -Encoding utf8 -NoNewline
+    $stubbed = Join-Path $copy 'lib' 'Common.ps1'
+    Add-Content -LiteralPath $stubbed -Value "`n$stubLine" -Encoding utf8
+    $findings = @(Test-LiveSeam -Root $copy)
+    foreach ($f in $findings) { Write-Host "live-seam twin (b): finding (expected): $f" }
+    $stubNamed = @($findings | Where-Object { $_ -like 'not-built client in the live tree:*' -and $_ -like "*$(Join-Path 'lib' 'Common.ps1'):*" }).Count
+    if ($stubNamed -eq 1 -and $findings.Count -eq 1) { Write-Host "live-seam twin (b): ok (the check failed by name: an unlisted 'Stub:' in lib/Common.ps1, 1 finding)"; exit 0 }
+    Write-Host "live-seam twin (b): FAILED: an unlisted stub was not refused by name (stub findings $stubNamed of $($findings.Count))"
     exit 1
 } finally { Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue }

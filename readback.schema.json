@@ -286,6 +286,22 @@
         "identity_certificates": {
           "type": "integer",
           "minimum": 0
+        },
+        "state_writes_sent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "group_writes_sent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "groups_kept": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_kept": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },

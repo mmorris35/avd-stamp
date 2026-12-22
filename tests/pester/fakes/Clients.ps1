@@ -101,7 +101,16 @@ function New-FakeState {
         azure_role_assignments = @()
         role_definitions    = @()
         bootstrap_writes    = 0
+        # J10b: the state location bootstrap makes outside the stamp's state. resource_groups: ARM rows {id, name, location}.
+        # storage_accounts: ARM rows {id, name, location, sku, kind, properties{provisioningState, allowSharedKeyAccess, ...}}.
+        # blob_services[<account>]: {isVersioningEnabled}. containers[<account>]: names. The operator holds Owner on the
+        # subscription (azure_role_assignments; the N1 twin removes it).
+        resource_groups     = @()
+        storage_accounts    = @()
+        blob_services       = [ordered]@{}
+        containers          = [ordered]@{}
     }
+    $state.azure_role_assignments = @([ordered]@{ id = '/subscriptions/44444444-4444-4444-4444-444444444444/providers/Microsoft.Authorization/roleAssignments/0f0f0f0f-0000-4000-8000-0000000000aa'; name = '0f0f0f0f-0000-4000-8000-0000000000aa'; properties = [ordered]@{ roleDefinitionId = '/subscriptions/44444444-4444-4444-4444-444444444444/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'; principalId = [string] $state.operator_object_id; principalType = 'User'; scope = '/subscriptions/44444444-4444-4444-4444-444444444444' } })
     $env:STAMP_FAKE_STATE_DIR = $Dir
     [System.IO.File]::WriteAllText((Join-Path $Dir 'fake-state.json'), ($state | ConvertTo-Json -Depth 16))
     return $state
@@ -463,14 +472,89 @@ function Invoke-FakeBootstrapRequest {
             return [pscustomobject] $a
         }
         "^GET $G/servicePrincipals/([^/]+)/appRoleAssignments$" { $sp = $Matches[1]; return (& $out @($s.app_role_assignments | Where-Object { $_.principalId -ceq $sp })) }
-        '^PUT https://management\.azure\.com(/subscriptions/[^/]+(?:/resourceGroups/[^/]+)?)/providers/Microsoft\.Authorization/roleAssignments/([^/]+)$' {
+        '^PUT https://management\.azure\.com(/subscriptions/.+)/providers/Microsoft\.Authorization/roleAssignments/([^/]+)$' {
+            # Any scope: the subscription, a resource group, or the state storage account (J10b).
             $scope = $Matches[1]; $guid = $Matches[2]
             $props = [ordered]@{}; foreach ($k in $body.properties.Keys) { $props[$k] = $body.properties[$k] }; $props['scope'] = $scope
             $a = [ordered]@{ id = $path.Replace('https://management.azure.com', ''); name = $guid; properties = $props }
             $s.azure_role_assignments = @($s.azure_role_assignments) + @($a); & $write "PUT roleAssignments $scope $($props.roleDefinitionId)"
             return [pscustomobject] $a
         }
-        '^GET https://management\.azure\.com/subscriptions/[^/]+/providers/Microsoft\.Authorization/roleAssignments$' { return (& $out @($s.azure_role_assignments | Where-Object { $null -eq $principalFilter -or $_.properties.principalId -ceq $principalFilter })) }
+        '^GET https://management\.azure\.com(/subscriptions/.+?)/providers/Microsoft\.Authorization/roleAssignments$' {
+            # $filter: principalId eq 'x' (the identity read-back), assignedTo('x') (N1: the operator's, direct and inherited),
+            # atScope() (J10b: at or above the requested scope).
+            $scope = $Matches[1].TrimEnd('/')
+            $assignedTo = if ($query -match "assignedTo\('([^']*)'\)") { $Matches[1] } else { $null }
+            $atScope = $query -match 'atScope\(\)'
+            $rows = @($s.azure_role_assignments | Where-Object {
+                    $p = $_.properties
+                    ($null -eq $principalFilter -or $p.principalId -ceq $principalFilter) -and ($null -eq $assignedTo -or $p.principalId -ieq $assignedTo) -and
+                    (-not $atScope -or $scope.ToLowerInvariant().StartsWith(([string] $p.scope).TrimEnd('/').ToLowerInvariant()))
+                })
+            return (& $out $rows)
+        }
+        "^GET $G/me$" { return [pscustomobject]@{ id = [string] $s.operator_object_id } }
+        "^GET $G/groups$" { return (& $out @($s.groups | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter } | ForEach-Object { [ordered]@{ id = $_.id; displayName = $_.displayName; mailNickname = $_.mailNickname; securityEnabled = $_.securityEnabled; mailEnabled = $false } })) }
+        "^POST $G/groups$" {
+            $g = [ordered]@{ id = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; mailNickname = [string] $body.mailNickname; securityEnabled = [bool] $body.securityEnabled; members = @() }
+            $s.groups = @($s.groups) + @($g); & $write "POST groups $($g.id)"
+            return [pscustomobject]@{ id = $g.id; displayName = $g.displayName; mailNickname = $g.mailNickname; securityEnabled = $g.securityEnabled; mailEnabled = $false }
+        }
+        "^GET $G/groups/([^/]+)/members$" {
+            $g = @($s.groups | Where-Object { $_.id -eq $Matches[1] })
+            if ($g.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            return (& $out @(@($g[0].members) | ForEach-Object { [ordered]@{ id = $_ } }))
+        }
+        "^POST $G/groups/([^/]+)/members/\`$ref$" {
+            $gid = $Matches[1]; $member = ([string] $body['@odata.id'] -split '/')[-1]
+            $g = @($s.groups | Where-Object { $_.id -eq $gid })
+            if ($g.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            foreach ($row in $s.groups) { if ($row.id -eq $gid) { $row.members = @($row.members) + @($member) } }
+            & $write "POST groups/$gid/members/`$ref $member"
+            return $null
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/resourcegroups$' { return (& $out $s.resource_groups) }
+        '^PUT https://management\.azure\.com(/subscriptions/[^/]+)/resourcegroups/([^/]+)$' {
+            $rg = [ordered]@{ id = "$($Matches[1])/resourceGroups/$($Matches[2])"; name = $Matches[2]; location = [string] $body.location }
+            $s.resource_groups = @($s.resource_groups | Where-Object { $_.name -ine $rg.name }) + @($rg); & $write "PUT resourceGroups $($rg.name)"
+            return [pscustomobject] $rg
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/providers/Microsoft\.Storage/storageAccounts$' { return (& $out $s.storage_accounts) }
+        '^PUT https://management\.azure\.com(/subscriptions/[^/]+/resourcegroups/[^/]+)/providers/Microsoft\.Storage/storageAccounts/([^/]+)$' {
+            $name = $Matches[2]
+            $props = [ordered]@{}; foreach ($k in $body.properties.Keys) { $props[$k] = $body.properties[$k] }; $props['provisioningState'] = 'Succeeded'
+            $acct = [ordered]@{ id = "$($Matches[1])/providers/Microsoft.Storage/storageAccounts/$name"; name = $name; location = [string] $body.location; sku = $body.sku; kind = [string] $body.kind; properties = $props }
+            $s.storage_accounts = @($s.storage_accounts) + @($acct)
+            $s.blob_services[$name] = [ordered]@{ isVersioningEnabled = $false }
+            $s.containers[$name] = @()
+            & $write "PUT storageAccounts $name"
+            return [pscustomobject] $acct
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/resourcegroups/[^/]+/providers/Microsoft\.Storage/storageAccounts/([^/]+)$' {
+            $hit = @($s.storage_accounts | Where-Object { $_.name -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            return [pscustomobject] $hit[0]
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/resourcegroups/[^/]+/providers/Microsoft\.Storage/storageAccounts/([^/]+)/blobServices/default$' {
+            if (-not $s.blob_services.Contains($Matches[1])) { throw "fake bootstrap: 404 $path" }
+            return [pscustomobject]@{ properties = $s.blob_services[$Matches[1]] }
+        }
+        '^PUT https://management\.azure\.com/subscriptions/[^/]+/resourcegroups/[^/]+/providers/Microsoft\.Storage/storageAccounts/([^/]+)/blobServices/default$' {
+            if (-not $s.blob_services.Contains($Matches[1])) { throw "fake bootstrap: 404 $path" }
+            foreach ($k in $body.properties.Keys) { $s.blob_services[$Matches[1]][$k] = $body.properties[$k] }
+            & $write "PUT blobServices $($Matches[1])"
+            return [pscustomobject]@{ properties = $s.blob_services[$Matches[1]] }
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/resourcegroups/[^/]+/providers/Microsoft\.Storage/storageAccounts/([^/]+)/blobServices/default/containers$' {
+            if (-not $s.containers.Contains($Matches[1])) { throw "fake bootstrap: 404 $path" }
+            return (& $out @(@($s.containers[$Matches[1]]) | ForEach-Object { [ordered]@{ name = $_ } }))
+        }
+        '^PUT https://management\.azure\.com/subscriptions/[^/]+/resourcegroups/[^/]+/providers/Microsoft\.Storage/storageAccounts/([^/]+)/blobServices/default/containers/([^/]+)$' {
+            if (-not $s.containers.Contains($Matches[1])) { throw "fake bootstrap: 404 $path" }
+            $s.containers[$Matches[1]] = @($s.containers[$Matches[1]]) + @($Matches[2])
+            & $write "PUT containers $($Matches[1])/$($Matches[2])"
+            return [pscustomobject]@{ name = $Matches[2] }
+        }
         '^PUT https://management\.azure\.com(/subscriptions/[^/]+)/providers/Microsoft\.Authorization/roleDefinitions/([^/]+)$' {
             $d = [ordered]@{ id = $path.Replace('https://management.azure.com', ''); name = $Matches[2]; properties = $body.properties }
             $s.role_definitions = @($s.role_definitions | Where-Object { $_.id -ne $d.id }) + @($d); & $write "PUT roleDefinitions $($d.name)"

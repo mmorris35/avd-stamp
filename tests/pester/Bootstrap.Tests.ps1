@@ -31,9 +31,14 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         @($Product.Graph | Where-Object { $_.name -ceq 'Device.Read.All' }).Count | Should -Be 1
         @($s1.app_role_assignments | Where-Object { $_.resourceId -ne (Get-FakeGraphServicePrincipalId) }).Count | Should -Be 0
     }
-    It 'assigns EXACTLY the profile''s Azure roles, on the resource group only' {
-        @($s1.azure_role_assignments | ForEach-Object { ([string] $_.properties.roleDefinitionId -split '/')[-1] } | Sort-Object) | Should -Be @($Product.AzureRoles | ForEach-Object { [string] $_.id } | Sort-Object)
-        @($s1.azure_role_assignments | Where-Object { $_.properties.scope -ne $RgScope }).Count | Should -Be 0
+    It 'assigns EXACTLY the profile''s Azure roles to the service principal on the resource group; its only other assignment is the state account''s data role (J10b)' {
+        $spId = [string] $s1.sps[0].id
+        $mine = @($s1.azure_role_assignments | Where-Object { $_.properties.principalId -eq $spId })
+        @($mine | Where-Object { $_.properties.scope -eq $RgScope } | ForEach-Object { ([string] $_.properties.roleDefinitionId -split '/')[-1] } | Sort-Object) | Should -Be @($Product.AzureRoles | ForEach-Object { [string] $_.id } | Sort-Object)
+        $other = @($mine | Where-Object { $_.properties.scope -ne $RgScope })
+        $other.Count | Should -Be 1
+        ([string] $other[0].properties.roleDefinitionId -split '/')[-1] | Should -Be ([string] $Rules.state.data_role.id)
+        $other[0].properties.scope | Should -Match '/providers/Microsoft\.Storage/storageAccounts/ststampexample$'
     }
     It 'prints the client_id (the app id, the one value the operator copies in) and records the read-back: 0 secrets, 1 certificate, the roles, the objects' {
         $r1.output | Should -Match "client_id: $($s1.apps[0].appId)"
@@ -44,8 +49,10 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $rb.counts.identity_secrets | Should -Be 0
         $rb.counts.identity_certificates | Should -Be 1
         $rb.counts.identity_graph_roles | Should -Be @($Product.Graph).Count
-        $rb.counts.identity_azure_roles | Should -Be @($Product.AzureRoles).Count
-        $rb.counts.bootstrap_writes_sent | Should -Be (2 + @($Product.Graph).Count + @($Product.AzureRoles).Count) -Because 'the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write)'
+        $rb.counts.identity_azure_roles | Should -Be (@($Product.AzureRoles).Count + 1) -Because 'the profile roles on the stamp group plus (J10b) Storage Blob Data Contributor on the state account'
+        $rb.counts.bootstrap_writes_sent | Should -Be (2 + @($Product.Graph).Count + @($Product.AzureRoles).Count + 7 + 3) -Because 'the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write); J10b: the state group, the account, its blob service, 2 containers, 2 data roles (7); 2 groups and the operator membership (3)'
+        $rb.counts.state_writes_sent | Should -Be 7
+        $rb.counts.group_writes_sent | Should -Be 3
         @($rb.objects | Where-Object { $_.type -eq 'application' -and $_.id -eq $s1.apps[0].appId -and $_.state -eq 'created' }).Count | Should -Be 1
         @($rb.objects | Where-Object { $_.type -eq 'servicePrincipal' -and $_.state -eq 'created' }).Count | Should -Be 1
     }
@@ -54,7 +61,7 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $before = [int] $s1.bootstrap_writes
         $r2 = Invoke-Bootstrap -World $w
         $r2.exit | Should -Be 0 -Because $r2.output
-        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\)\), \d+ step\(s\) already in place; no change'
+        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\) in the identity plan; identity 0, state 0, groups 0\), \d+ identity step\(s\) already in place; no change'
         $s2 = Read-FakeState
         [int] $s2.bootstrap_writes | Should -Be $before
         @($s2.apps).Count | Should -Be 1

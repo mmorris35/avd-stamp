@@ -4,7 +4,8 @@
 # default_signer names unless the values file says otherwise (signers/Signer.ps1 Select-Signer holds the profile's signer
 # rule). Order: the account guard (D1), the typed tenant pair (before any write), the signer and its key, one read of what the
 # tenant holds, the J3 plan (lib/identity/BootstrapPlan.ps1) with every held object standing in for its step, then the
-# read-back. A second run sends 0 writes and says so. The plan-time check (stamp plan) refuses by name unless client_id
+# read-back; then (J10b, lib/identity/BootstrapState.ps1) the state group and account and the stamp-admin and device groups,
+# all outside Terraform state. A second run sends 0 writes and says so. The plan-time check (stamp plan) refuses by name unless client_id
 # resolves to exactly one app registration carrying the data display name AND the stamp signer's certificate.
 #
 # What this file reads, and who can edit it (rule 7):
@@ -15,6 +16,7 @@
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'BootstrapPlan.ps1')
 . (Join-Path $PSScriptRoot 'BootstrapClient.ps1')
+. (Join-Path $PSScriptRoot 'BootstrapState.ps1')
 . (Join-Path $PSScriptRoot '..' 'clients' 'Graph.ps1')
 
 $script:BootstrapGraph = 'https://graph.microsoft.com/v1.0'
@@ -173,7 +175,9 @@ function Assert-BootstrapReadback {
     param(
         [Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)] $SelectedProfile, [Parameter(Mandatory)][string] $Thumbprint,
         [Parameter(Mandatory)][string] $ApplicationObjectId, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)][string] $GraphServicePrincipalId,
-        [Parameter(Mandatory)][string] $SubscriptionId, [Parameter(Mandatory)][string] $ResourceGroupName
+        [Parameter(Mandatory)][string] $SubscriptionId, [Parameter(Mandatory)][string] $ResourceGroupName,
+        # J10b: the one data-plane role the state step assigns to the principal on the state account (role id|scope), allowed here.
+        [string[]] $AlsoAllowed = @()
     )
     $app = $Client.Invoke('GET', "$script:BootstrapGraph/applications/$ApplicationObjectId`?`$select=id,appId,displayName,passwordCredentials,keyCredentials", $null)
     $secrets = @(Get-LiveField $app 'passwordCredentials' | Where-Object { $null -ne $_ }).Count
@@ -196,20 +200,22 @@ function Assert-BootstrapReadback {
     $allowed = @(
         foreach ($r in @($SelectedProfile.AzureRoles)) { "$(([string] $r.id).ToLowerInvariant())|$rgScope" }
         foreach ($c in @($SelectedProfile.CustomRoles)) { "$(([string] $c.id).ToLowerInvariant())|$subScope" }
+        foreach ($x in $AlsoAllowed) { $x.ToLowerInvariant() }
     ) | Sort-Object -Unique
     $held = @(foreach ($a in $assignments) {
             $p = Get-LiveField $a 'properties'
             "$(((Get-RoleAssignmentDefinitionId -Assignment $a) -split '/')[-1])|$(([string] (Get-LiveField $p 'scope')).TrimEnd('/').ToLowerInvariant())"
         }) | Sort-Object -Unique
-    if ((@($allowed) -join "`n") -cne (@($held) -join "`n") -or @($held).Count -ne $assignments.Count) { throw (New-Refusal 'bootstrap-readback-azure-roles' "refused: the service principal holds $($assignments.Count) Azure role assignment(s); the profile names $(@($allowed).Count) (resource group and subscription scopes) and the sets differ") }
+    if ((@($allowed) -join "`n") -cne (@($held) -join "`n") -or @($held).Count -ne $assignments.Count) { throw (New-Refusal 'bootstrap-readback-azure-roles' "refused: the service principal holds $($assignments.Count) Azure role assignment(s); the profile names $(@($allowed).Count) (resource group and subscription scopes, plus the state account's data role) and the sets differ") }
     return [ordered]@{ graph_roles = $grants.Count; azure_roles = $assignments.Count; secrets = $secrets; certificates = $certs.Count }
 }
 
 function Invoke-StampBootstrap {
     <#
       .SYNOPSIS
-      The verb. Account guard, typed pair, signer, one read, the plan with held objects standing in, the read-back; prints the
-      client_id (the one value the operator copies into the values file). Idempotent: a second run sends 0 writes and says so.
+      The verb. Account guard, typed pair, signer, one read, the operator's role check (N1), the identity plan with held objects
+      standing in, the state location (check 1), the groups (check 2), the read-back; prints every id the operator copies into
+      the values file in one block (check 3). Idempotent: a second run sends 0 writes and says so.
     #>
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
     $rules = Get-BootstrapRules
@@ -217,6 +223,8 @@ function Invoke-StampBootstrap {
     $displayName = [string] $rules.display_name
     $subscriptionId = Get-BootstrapRequiredValue -V $V -Key 'subscription_id'
     $resourceGroup = Get-BootstrapRequiredValue -V $V -Key 'resource_group_name'
+    $stateGroup = Get-BootstrapRequiredValue -V $V -Key ([string] $rules.state.values_keys.resource_group)
+    Assert-StateOutsideStamp -V $V | Out-Null                                                     # 1b, a values check: before anything
 
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $client) -V $V | Out-Null   # design 18.1 D1, under the operator's sign-in
     $tenant = Confirm-TypedTenant -Graph (New-BootstrapOrganizationReader -Client $client)       # before any write (and before any key is made)
@@ -240,11 +248,19 @@ function Invoke-StampBootstrap {
     }
     else { Write-StampLog 'bootstrap: no app registration carries the display name; the identity is created' }
 
+    # N1 (J10b): before ANY write, the operator can make the role assignments the plan and the state step need.
+    $operatorId = Get-OperatorObjectId -Client $client
+    Assert-OperatorCanAssignRoles -Client $client -Rules $rules -SubscriptionId $subscriptionId -StateResourceGroup $stateGroup -OperatorId $operatorId | Out-Null
+    # J10b checks 1 and 2, the reads (lib/identity/BootstrapState.ps1): what the state location and the groups hold, every
+    # refusal they can raise (an account that differs, one outside the state group, a duplicated group name) BEFORE any write.
+    $stateSnapshot = Read-StateLocation -Client $client -Rules $rules -V $V -SubscriptionId $subscriptionId
+    $groupSnapshot = Find-StampGroups -Client $client -Rules $rules -OperatorId $operatorId
+
     $plan = New-IdentityBootstrapPlan -DisplayName $displayName -Certificate $pair.Info.Certificate -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup -PermissionProfile ([string] $rules.permission_profile)
     $run = Invoke-IdentityBootstrapPlan -Plan $plan -Client $client -Existing { param($Step) Resolve-BootstrapExistingStep -State $bootstrapExistingState -Step $Step }
     # Writes are what change the tenant; the plan's one read (the Microsoft Graph service principal) is sent on every run.
-    $writes = @($run.Sent | Where-Object { [string] $_.Method -cne 'GET' }).Count
-    $reads = @($run.Sent).Count - $writes
+    $identityWrites = @($run.Sent | Where-Object { [string] $_.Method -cne 'GET' }).Count
+    $reads = @($run.Sent).Count - $identityWrites
     $kept = @($run.Kept).Count
     $app = $run.Results['application']
     $sp = $run.Results['servicePrincipal']
@@ -254,8 +270,14 @@ function Invoke-StampBootstrap {
     $graphSpId = [string] (Get-LiveField $run.Results['graphServicePrincipal'] 'id')
     $sentNames = @($run.Sent | ForEach-Object { [string] $_.SaveAs })
 
+    # J10b checks 1 and 2, the writes: the state location completed (the service principal now exists for its data role), then the groups.
+    $state = Complete-StateLocation -Client $client -Clock $Clients.clock -Rules $rules -Snapshot $stateSnapshot -SubscriptionId $subscriptionId -StampPrincipalId $spId -OperatorId $operatorId -Readback $Readback
+    $groups = Complete-StampGroups -Client $client -Snapshot $groupSnapshot -OperatorId $operatorId -Readback $Readback
+    $writes = $identityWrites + [int] $state.writes + [int] $groups.writes
+
     $selected = Get-IdentityProfile -Name ([string] $rules.permission_profile)
-    $rb = Assert-BootstrapReadback -Client $client -Rules $rules -SelectedProfile $selected -Thumbprint $thumbprint -ApplicationObjectId $appObjectId -ServicePrincipalId $spId -GraphServicePrincipalId $graphSpId -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup
+    $stateAccountScope = "/subscriptions/$subscriptionId/resourcegroups/$($state.resource_group)/providers/Microsoft.Storage/storageAccounts/$($state.account)"
+    $rb = Assert-BootstrapReadback -Client $client -Rules $rules -SelectedProfile $selected -Thumbprint $thumbprint -ApplicationObjectId $appObjectId -ServicePrincipalId $spId -GraphServicePrincipalId $graphSpId -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup -AlsoAllowed @("$($rules.state.data_role.id)|$stateAccountScope")
     $Readback.counts.bootstrap_writes_sent = $writes
     $Readback.counts.bootstrap_steps_held = $kept
     $Readback.counts.identity_graph_roles = [int] $rb.graph_roles
@@ -266,8 +288,14 @@ function Invoke-StampBootstrap {
         [ordered]@{ id = $appId; type = 'application'; state = $(if ($sentNames -ccontains 'application') { 'created' } else { 'OK' }) },
         [ordered]@{ id = $spId; type = 'servicePrincipal'; state = $(if ($sentNames -ccontains 'servicePrincipal') { 'created' } else { 'OK' }) }
     )
-    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s)), $kept step(s) already in place$(if ($writes -eq 0) { '; no change' })"
+    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s) in the identity plan; identity $identityWrites, state $($state.writes), groups $($groups.writes)), $kept identity step(s) already in place$(if ($writes -eq 0) { '; no change' })"
     Write-StampLog "read-back: $($rb.graph_roles) Graph application permission(s) (the profile's, exactly), $($rb.azure_roles) Azure role assignment(s), $($rb.secrets) secret(s), $($rb.certificates) certificate(s), signer $($pair.Signer.Name)"
-    Write-StampLog "client_id: $appId   (the one value to copy into the values file; signer_thumbprint: $thumbprint)"
-    return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept }
+    # Check 3: every id the operator copies into the values file, in one block.
+    Write-StampLog 'values file: copy this block'
+    Write-StampLog "client_id: $appId"
+    Write-StampLog "signer_thumbprint: $thumbprint"
+    foreach ($k in @($groups.ids.Keys)) { Write-StampLog "$k`: $($groups.ids[$k])" }
+    Write-StampLog "$($rules.groups.emergency_values_key): from $($rules.groups.emergency_from), not bootstrap"
+    Write-StampLog "$($rules.state.values_keys.resource_group): $($state.resource_group) (as given); $($rules.state.values_keys.account): $($state.account) (as given)"
+    return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept; group_ids = $groups.ids; state = $state }
 }

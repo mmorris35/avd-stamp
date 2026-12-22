@@ -2,13 +2,7 @@ terraform {
   required_version = "~> 1.15.0"
 }
 
-# Stub: records the intended backend settings so plan and validate have
-# something to evaluate. No Azure resource is created here.
-resource "terraform_data" "backend_settings" {
-  input = {
-    resource_group_name = var.resource_group_name
-    location            = var.location
-    container_name      = var.container_name
-    key                 = var.state_key
-  }
-}
+# Read-only references (J10b, design 3.4): the backend settings the wrapper passes at init. No resource is declared here.
+# The state resource group, the storage account, its containers and its data-plane roles are made once by `stamp bootstrap`
+# (lib/identity/BootstrapState.ps1, every setting from data/bootstrap.json state), outside the stamp's own state, so undo can
+# never destroy the state it runs from. One owner: bootstrap.

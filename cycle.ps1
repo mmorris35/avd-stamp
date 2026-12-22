@@ -117,6 +117,7 @@ $values = Join-Path $root 'values.json'
     tenant_id = '11111111-2222-3333-4444-555555555555'; subscription_id = '44444444-4444-4444-4444-444444444444'
     stamp_admin_group_id = '22222222-2222-2222-2222-222222222222'; operator_user_object_id = '77777777-7777-7777-7777-777777777777'
     device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'
+    state_resource_group_name = 'rg-stamp-state-example'; location = 'eastus'
     # J9: the emergency group id the fake seeds (cross-checked against the group found by name) and the fake VM's device id.
     emergency_group_id = '12121212-1212-1212-1212-121212121212'; vm_device_ids = @('55555555-5555-5555-5555-555555555555')
     # J10: the stamp identity the fake tenant holds (stamp plan resolves client_id to it) and the signer the profile allows.
