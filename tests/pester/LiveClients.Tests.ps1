@@ -3,13 +3,19 @@
 # only); a fixed assertion source stands in for the signer; a scripted az stands in for the operator's CLI sign-in.
 # No Azure, Graph or tenant call is made here. Kinds: unit (request shapes), end-to-end through the seam (parsing,
 # paging, retry, refusals), contract twin (fake vs live surface).
+# Constants used in -ForEach tables are set at the top level, so they exist at discovery as well as at run time.
+$script:T = '11111111-2222-3333-4444-555555555555'
+$script:S = '44444444-4444-4444-4444-444444444444'
+$script:C = '0c0c0c0c-0000-4000-8000-00000000000c'
+$script:G = 'https://graph.microsoft.com/v1.0'
+$script:GB = 'https://graph.microsoft.com/beta'
+$script:A = 'https://management.azure.com'
+$script:StAcct = "/subscriptions/$script:S/resourceGroups/rg-state-example/providers/Microsoft.Storage/storageAccounts/ststampexample"
+$script:LiveValues = @{ profile = 'personal-research'; mode = 'CMMC'; signer = 'software'; tenant_id = $script:T; subscription_id = $script:S; client_id = $script:C; state_storage_account = 'ststampexample' }
+
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:Fx = Join-Path $PSScriptRoot 'fixtures' 'live-clients'
-    $script:T = '11111111-2222-3333-4444-555555555555'
-    $script:S = '44444444-4444-4444-4444-444444444444'
-    $script:C = '0c0c0c0c-0000-4000-8000-00000000000c'
-    $script:LiveValues = @{ profile = 'personal-research'; mode = 'CMMC'; signer = 'software'; tenant_id = $script:T; subscription_id = $script:S; client_id = $script:C; state_storage_account = 'ststampexample' }
     function Get-Fixture { param([string] $Name) Get-Content -LiteralPath (Join-Path $script:Fx $Name) -Raw }
     function New-Jwt {
         # A live-shaped (unsigned) JWT built at run time, so no token-shaped literal sits in the tree.
@@ -24,7 +30,7 @@ BeforeAll {
     function Get-Ok { param([string] $Body = '{}', [hashtable] $Headers = @{}) [ordered]@{ status = 200; headers = $Headers; body = $Body } }
     function Get-Status { param([int] $Status, [string] $Body = '', [hashtable] $Headers = @{}) [ordered]@{ status = $Status; headers = $Headers; body = $Body } }
     function New-ScriptedTransport {
-        # Routes: an ordered list of @{ match = 'METHOD url-wildcard'; reply = <response or scriptblock(request, n)> }; the first
+        # Routes: an ordered list of @{ match = 'METHOD url-wildcard'; reply = <response or scriptblock(n = hit count)> }; the first
         # match answers. Records every request (headers as sent, so the Authorization header is visible to the token tests).
         param([object[]] $Routes)
         $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new(); Routes = $Routes; Sleeps = [System.Collections.Generic.List[int]]::new(); Hits = @{} }
@@ -37,7 +43,7 @@ BeforeAll {
                     if ($key -like $r.match) {
                         $n = if ($self.Hits.ContainsKey($r.match)) { $self.Hits[$r.match] + 1 } else { 1 }
                         $self.Hits[$r.match] = $n
-                        if ($r.reply -is [scriptblock]) { return (& $r.reply $Request $n) }
+                        if ($r.reply -is [scriptblock]) { return (& $r.reply $n) }
                         return $r.reply
                     }
                 }
@@ -53,18 +59,18 @@ BeforeAll {
     $script:TokenRoute = @{ match = "POST https://login.microsoftonline.com/$script:T/oauth2/v2.0/token"; reply = (Get-Ok ([ordered]@{ token_type = 'Bearer'; expires_in = 3599; access_token = $script:StampToken } | ConvertTo-Json -Compress)) }
     function New-ScriptedAz {
         param([int] $Exit = 0, [string] $Stdout = (([ordered]@{ accessToken = $script:OperatorToken; expires_on = 4102444800; tokenType = 'Bearer' }) | ConvertTo-Json -Compress), [string] $Stderr = '')
-        $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new() }
+        $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new(); Reply = [pscustomobject]@{ exit = $Exit; stdout = $Stdout; stderr = $Stderr } }
         $rec | Add-Member -MemberType ScriptProperty -Name Invoker -Value {
             $self = $this
-            { param([string[]] $Arguments) $self.Calls.Add(@($Arguments)); [pscustomobject]@{ exit = $Exit; stdout = $Stdout; stderr = $Stderr } }.GetNewClosure()
+            { param([string[]] $Arguments) $self.Calls.Add(@($Arguments)); $self.Reply }.GetNewClosure()
         }
         return $rec
     }
     function New-LiveSet {
         # The live client set through New-StampClients with the fake switch OFF and every seam scripted.
-        param([object[]] $Routes = @(), [hashtable] $Values = $script:LiveValues, $Az = (New-ScriptedAz), [scriptblock] $AssertionSource)
+        param([object[]] $Routes = @(), [hashtable] $Values = $script:LiveValues, $Az = (New-ScriptedAz), $AssertionSource)
         $t = New-ScriptedTransport -Routes (@($script:TokenRoute) + @($Routes))
-        if (-not $AssertionSource) { $AssertionSource = { $script:Assertion }.GetNewClosure() }
+        if (-not $AssertionSource) { $AssertionSource = { $script:Assertion } }
         $saved = $env:STAMP_FAKE_CLIENTS
         try {
             $env:STAMP_FAKE_CLIENTS = $null
@@ -98,10 +104,6 @@ BeforeAll {
         }
         return $out
     }
-    $script:G = 'https://graph.microsoft.com/v1.0'
-    $script:GB = 'https://graph.microsoft.com/beta'
-    $script:A = 'https://management.azure.com'
-    $script:StAcct = "/subscriptions/$script:S/resourceGroups/rg-state-example/providers/Microsoft.Storage/storageAccounts/ststampexample"
     function Get-StorageRoutes {
         param([string] $Account = (Get-Fixture 'storage-account.json'))
         @(
@@ -149,7 +151,7 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
     It 'every data file the live clients read exists and names its sources' {
         $rules = Get-StampData 'live-clients'
         foreach ($k in 'token', 'operator', 'http', 'graph', 'arm', 'blob', 'egress', 'values_keys') { $rules.ContainsKey($k) | Should -BeTrue -Because "data/live-clients.json needs '$k'" }
-        foreach ($name in $rules.graph.calls.Keys) { [string] $rules.graph.calls[$name].learn | Should -Match '^https://learn\.microsoft\.com/' }
+        foreach ($name in @($rules.graph.calls.Keys | Where-Object { $_ -ne 'comment' })) { [string] $rules.graph.calls[$name].learn | Should -Match '^https://learn\.microsoft\.com/' }
         foreach ($name in $rules.graph.operator_calls.Keys) { [string] $rules.graph.operator_calls[$name].learn | Should -Match '^https://learn\.microsoft\.com/' }
         foreach ($name in $rules.arm.calls.Keys) { [string] $rules.arm.calls[$name].learn | Should -Match '^https://learn\.microsoft\.com/' }
         foreach ($name in $rules.blob.calls.Keys) { [string] $rules.blob.calls[$name].learn | Should -Match '^https://learn\.microsoft\.com/' }
@@ -296,7 +298,7 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         @($tokenCalls[0].headers.Keys | Where-Object { $_ -ieq 'Authorization' }).Count | Should -Be 0
         $armForm = @{}; foreach ($pair in ($tokenCalls[1].body -split '&')) { $kv = $pair -split '=', 2; $armForm[$kv[0]] = [uri]::UnescapeDataString($kv[1]) }
         $armForm['scope'] | Should -Be 'https://management.azure.com/.default'
-        # The token reaches the wire as a Bearer header on every resource call and nowhere else.
+        # The token reaches the wire in the Authorization header on every resource call and nowhere else.
         foreach ($c in @($set.transport.Calls | Where-Object { $_.url -notlike 'https://login.microsoftonline.com/*' })) { $c.headers['Authorization'] | Should -Be ('Bearer ' + $StampToken) }
     }
     It 'the default assertion source is the profile''s signer through signers/Signer.ps1 (software, test-only key): a real PS256 assertion with the tenant token endpoint as aud' {
@@ -308,7 +310,7 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $C -Audience (Get-AssertionAudience -TenantId $T)
         $check = Test-ClientAssertion -Jwt $jwt -Certificate $info.Certificate -ClientId $C -Audience "https://login.microsoftonline.com/$T/oauth2/v2.0/token"
         $check.Valid | Should -BeTrue -Because ($check.Reasons -join '; ')
-        $source | Should -BeOfType [scriptblock]
+        $source.PSObject.Methods['Mint'] | Should -Not -BeNullOrEmpty
         # Without a Windows certificate store, the default source refuses by name and nothing is sent: a named refusal, not a wrong token.
         if (-not $IsWindows) {
             $set = New-LiveSet -AssertionSource $source -Routes @(@{ match = "GET $G/subscribedSkus"; reply = (Get-Ok (Get-Fixture 'subscribedSkus-page2.json')) })
@@ -326,7 +328,7 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
     It 'a refused token request is a named refusal carrying the error code, never the assertion' {
         $t = New-ScriptedTransport -Routes @(@{ match = "POST https://login.microsoftonline.com/$T/oauth2/v2.0/token"; reply = (Get-Status 401 (Get-Fixture 'token-error-401.json')) })
         $saved = $env:STAMP_FAKE_CLIENTS
-        try { $env:STAMP_FAKE_CLIENTS = $null; $c = New-StampClients -Values $LiveValues -Transport $t.Transport -AssertionSource { $script:Assertion }.GetNewClosure() -Sleeper $t.Sleeper } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+        try { $env:STAMP_FAKE_CLIENTS = $null; $c = New-StampClients -Values $LiveValues -Transport $t.Transport -AssertionSource { $script:Assertion } -Sleeper $t.Sleeper } finally { $env:STAMP_FAKE_CLIENTS = $saved }
         Get-RefusalReason { $c.graph.ListSubscribedSkus() } | Should -Be 'token-request-failed'
         $msg = Get-ThrownMessage { $c.graph.ListSubscribedSkus() }
         $msg | Should -Match 'invalid_client'
@@ -347,13 +349,13 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
     It 'twin: no az sign-in is a named refusal, and the operator token is never used for ARM or blob' {
         $set = New-LiveSet -Az (New-ScriptedAz -Exit 1 -Stderr "ERROR: Please run 'az login' to setup account.")
         Get-RefusalReason { $set.clients.operator.GetScopes() } | Should -Be 'operator-not-signed-in'
-        Get-RefusalReason { & $set.clients.operator.Transport.TokenProvider 'arm' } | Should -Be 'token-resource'
+        Get-RefusalReason { $set.clients.operator.Transport.TokenProvider.Get('arm') } | Should -Be 'token-resource'
     }
     It 'tokens never reach the log, a thrown message, the request records (minus the header) or disk: the J7 bundle patterns stay at 0 hits with live-shaped tokens' {
         $w = New-TestWorld
         Start-StampLogCapture
         $set = New-LiveSet -Routes @(
-            @{ match = "GET $G/subscribedSkus"; reply = { param($r, $n) if ($n -eq 1) { Get-Status 429 (Get-Fixture 'graph-error-429.json') @{ 'Retry-After' = '2' } } else { Get-Ok (Get-Fixture 'subscribedSkus-page2.json') } } },
+            @{ match = "GET $G/subscribedSkus"; reply = { param($n) if ($n -eq 1) { Get-Status 429 (Get-Fixture 'graph-error-429.json') @{ 'Retry-After' = '2' } } else { Get-Ok (Get-Fixture 'subscribedSkus-page2.json') } } },
             @{ match = "GET $G/organization"; reply = (Get-Status 403 (Get-Fixture 'graph-error-403.json')) },
             @{ match = "GET $G/me?`$select=id"; reply = (Get-Ok (Get-Fixture 'me.json')) }
         )
@@ -396,7 +398,7 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
     }
     It 'twin: more pages than the data cap is the named refusal paging-cap, never a partial list; a next link to another host is refused' {
         $cap = [int] (Get-StampData 'live-clients').http.paging.max_pages
-        $set = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus*"; reply = { param($r, $n) Get-Ok ('{"@odata.nextLink":"' + $G + '/subscribedSkus?$skiptoken=' + $n + '","value":[{"skuId":"' + $n + '"}]}') } })
+        $set = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus*"; reply = { param($n) Get-Ok ('{"@odata.nextLink":"' + $G + '/subscribedSkus?$skiptoken=' + $n + '","value":[{"skuId":"' + $n + '"}]}') } })
         Get-RefusalReason { $set.clients.graph.ListSubscribedSkus() } | Should -Be 'paging-cap'
         @($set.transport.Calls | Where-Object { $_.method -eq 'GET' }).Count | Should -Be $cap
         $set2 = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus"; reply = (Get-Ok '{"@odata.nextLink":"https://example.invalid/next","value":[]}') })
@@ -410,7 +412,7 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
     }
     It '429 and 503 are retried after Retry-After (seconds or a date), up to the data attempts; above the data wait cap or past the attempts it refuses by name' {
         $rules = (Get-StampData 'live-clients').http.retry
-        $set = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus"; reply = { param($r, $n) switch ($n) { 1 { Get-Status 429 (Get-Fixture 'graph-error-429.json') @{ 'Retry-After' = '3' } } 2 { Get-Status 503 '' @{} } 3 { Get-Status 429 '' @{ 'Retry-After' = ([datetime]::UtcNow.AddSeconds(7)).ToString('R') } } default { Get-Ok (Get-Fixture 'subscribedSkus-page2.json') } } } })
+        $set = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus"; reply = { param($n) switch ($n) { 1 { Get-Status 429 (Get-Fixture 'graph-error-429.json') @{ 'Retry-After' = '3' } } 2 { Get-Status 503 '' @{} } 3 { Get-Status 429 '' @{ 'Retry-After' = ([datetime]::UtcNow.AddSeconds(7)).ToString('R') } } default { Get-Ok (Get-Fixture 'subscribedSkus-page2.json') } } } })
         @($set.clients.graph.ListSubscribedSkus()).Count | Should -Be 1
         $set.transport.Sleeps.Count | Should -Be 3
         $set.transport.Sleeps[0] | Should -Be 3
@@ -500,9 +502,9 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
     It 'Storage: the probe reports the blob endpoint''s answer (200 admitted, 403 AuthorizationFailure); GetBlob 404 is null; PutBlobIfAbsent 201 passes and 409 BlobAlreadyExists refuses' {
         $blob = 'https://ststampexample.blob.core.windows.net'
         $set = New-LiveSet -Routes @(
-            @{ match = "GET $blob/?comp=list"; reply = { param($r, $n) if ($n -eq 1) { Get-Status 403 (Get-Fixture 'blob-error-403.xml') } else { Get-Ok '<?xml version="1.0"?><EnumerationResults><Containers/></EnumerationResults>' } } },
-            @{ match = "GET $blob/prior/securityDefaults.json"; reply = { param($r, $n) if ($n -eq 1) { Get-Status 404 (Get-Fixture 'blob-error-404.xml') } else { Get-Ok '{"object_id":"securityDefaults"}' } } },
-            @{ match = "PUT $blob/prior/securityDefaults.json"; reply = { param($r, $n) if ($n -eq 1) { Get-Status 201 '' } else { Get-Status 409 (Get-Fixture 'blob-error-409.xml') } } }
+            @{ match = "GET $blob/?comp=list"; reply = { param($n) if ($n -eq 1) { Get-Status 403 (Get-Fixture 'blob-error-403.xml') } else { Get-Ok '<?xml version="1.0"?><EnumerationResults><Containers/></EnumerationResults>' } } },
+            @{ match = "GET $blob/prior/securityDefaults.json"; reply = { param($n) if ($n -eq 1) { Get-Status 404 (Get-Fixture 'blob-error-404.xml') } else { Get-Ok '{"object_id":"securityDefaults"}' } } },
+            @{ match = "PUT $blob/prior/securityDefaults.json"; reply = { param($n) if ($n -eq 1) { Get-Status 201 '' } else { Get-Status 409 (Get-Fixture 'blob-error-409.xml') } } }
         )
         $p1 = $set.clients.storage.ProbeBlob('ststampexample', '203.0.113.10'); $p1.status | Should -Be 403; $p1.code | Should -Match 'AuthorizationFailure'
         $p2 = $set.clients.storage.ProbeBlob('ststampexample', '203.0.113.10'); $p2.status | Should -Be 200
@@ -630,7 +632,7 @@ Describe 'check 5: Network.GetEgressAddress (review N2): two independent service
         Get-RefusalReason { (New-LiveSet -Routes (Get-EgressRoutes -Second '<html>blocked</html>')).clients.network.GetEgressAddress() } | Should -Be 'egress-not-ipv4'
         Get-RefusalReason { (New-LiveSet -Routes (Get-EgressRoutes -Second "2001:db8::10`n")).clients.network.GetEgressAddress() } | Should -Be 'egress-not-ipv4'
         Get-RefusalReason { (New-LiveSet -Routes (Get-EgressRoutes -First "fl=1`nh=x`nts=1`n")).clients.network.GetEgressAddress() } | Should -Be 'egress-not-ipv4'
-        Get-RefusalReason { (New-LiveSet -Routes (Get-EgressRoutes -Second "999.1.1.1`n")).clients.network.GetEgressAddress() } | Should -Be 'egress-not-ipv4'
+        Get-RefusalReason { (New-LiveSet -Routes (Get-EgressRoutes -Second "203.0.113.999`n")).clients.network.GetEgressAddress() } | Should -Be 'egress-not-ipv4'
     }
     It 'twin: a service that fails (HTTP 503 or no route) -> refused egress-unreachable; nothing is guessed from the other' {
         Get-RefusalReason { (New-LiveSet -Routes (Get-EgressRoutes -SecondStatus 503 -Second 'unavailable')).clients.network.GetEgressAddress() } | Should -Be 'egress-unreachable'

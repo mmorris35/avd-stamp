@@ -39,7 +39,7 @@ function New-StampClients {
       -Transport, -AssertionSource, -AzInvoker and -Sleeper exist for the offline tests; the defaults are HttpClient, the
       profile's signer, the az process and Start-Sleep.
     #>
-    param([hashtable] $Values, [scriptblock] $Transport, [scriptblock] $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper)
+    param([hashtable] $Values, [scriptblock] $Transport, $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper)
     if ($env:STAMP_FAKE_CLIENTS) {
         # The fake file is dot-sourced by the entry script (a dot-source inside a function dies with the function).
         if (-not (Get-Command New-FakeClients -ErrorAction SilentlyContinue)) { throw (New-Refusal 'fake-clients-missing' "STAMP_FAKE_CLIENTS is set but New-FakeClients is not loaded: $($env:STAMP_FAKE_CLIENTS)") }

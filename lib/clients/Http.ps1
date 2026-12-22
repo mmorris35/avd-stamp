@@ -115,7 +115,7 @@ function Get-LiveErrorCode {
         }
         $flat = [string] (Get-LiveField $j 'error_description')
         if ($flat) { return ($flat -split "`r?`n")[0] }
-    } catch { }
+    } catch { $null = $_ }   # not JSON: fall through to the XML and status forms
     if ($body -match '<Code>([^<]+)</Code>') { return $Matches[1] }
     return "HTTP $($Response.status)"
 }
@@ -133,7 +133,7 @@ function Send-LiveRequest {
     $attempt = 0
     while ($true) {
         $attempt++
-        $token = & $Client.TokenProvider ([string] $Request.resource)
+        $token = $Client.TokenProvider.Get([string] $Request.resource)
         if ([string]::IsNullOrWhiteSpace([string] $token)) { throw (New-Refusal 'token-empty' "refused: no access token for $($Request.resource) ($($Request.what))") }
         $headers = @{}
         foreach ($k in @($Request.headers.Keys)) { $headers[[string] $k] = [string] $Request.headers[$k] }
@@ -220,8 +220,8 @@ function Invoke-LivePagedList {
 }
 
 function New-LiveTransportClient {
-    # The transport-side object the five clients share: a token provider per resource, the transport, the sleeper.
-    param([Parameter(Mandatory)][scriptblock] $TokenProvider, [scriptblock] $Transport, [scriptblock] $Sleeper)
+    # The transport-side object the five clients share: a token provider (Get(resource)), the transport, the sleeper.
+    param([Parameter(Mandatory)] $TokenProvider, [scriptblock] $Transport, [scriptblock] $Sleeper)
     if (-not $Transport) { $Transport = { param($Request) Invoke-LiveHttpTransport -Request $Request } }
     if (-not $Sleeper) { $Sleeper = { param([int] $Seconds) Start-Sleep -Seconds $Seconds } }
     return [pscustomobject]@{ TokenProvider = $TokenProvider; Transport = $Transport; Sleeper = $Sleeper }

@@ -24,32 +24,43 @@ function Get-TokenEpochNow { return [long] [math]::Floor(([datetime]::UtcNow - [
 
 function New-StampAssertionSource {
     # The default assertion source: the profile's allowed signer, its key found once (Get-SignerInfo), a fresh assertion per
-    # token request (New-Assertion). Returns a script block with no parameters.
+    # token request (New-Assertion). An object with Mint(), so it runs in the caller's scope (a closure would not see the
+    # dot-sourced functions under the test harness). Tests pass a plain script block instead.
     param([Parameter(Mandatory)][hashtable] $Values)
-    $state = @{ Signer = $null; Info = $null }
-    return {
-        $tenant = Get-LiveRequiredValue -Values $Values -Key 'tenant_id'
-        $clientId = Get-LiveRequiredValue -Values $Values -Key 'client_id'
-        if ($null -eq $state.Signer) {
-            $profileName = Get-LiveRequiredValue -Values $Values -Key 'profile'
-            $signerName = Get-LiveRequiredValue -Values $Values -Key 'signer'
-            $state.Signer = Select-Signer -ProfileName $profileName -Name $signerName
+    $source = [pscustomobject]@{ Values = $Values; Signer = $null; Info = $null }
+    $source | Add-Member -MemberType ScriptMethod -Name Mint -Value {
+        $v = $this.Values
+        $tenant = Get-LiveRequiredValue -Values $v -Key 'tenant_id'
+        $clientId = Get-LiveRequiredValue -Values $v -Key 'client_id'
+        if ($null -eq $this.Signer) {
+            $profileName = Get-LiveRequiredValue -Values $v -Key 'profile'
+            $signerName = Get-LiveRequiredValue -Values $v -Key 'signer'
+            $signer = Select-Signer -ProfileName $profileName -Name $signerName
             $options = @{ ClientId = $clientId }
-            if ($Values.ContainsKey('signer_thumbprint') -and -not [string]::IsNullOrWhiteSpace([string] $Values['signer_thumbprint'])) { $options['Thumbprint'] = [string] $Values['signer_thumbprint'] }
-            $state.Info = Get-SignerInfo -Signer $state.Signer -Options $options
+            if ($v.ContainsKey('signer_thumbprint') -and -not [string]::IsNullOrWhiteSpace([string] $v['signer_thumbprint'])) { $options['Thumbprint'] = [string] $v['signer_thumbprint'] }
+            $this.Info = Get-SignerInfo -Signer $signer -Options $options
+            $this.Signer = $signer
         }
-        return (New-Assertion -Signer $state.Signer -SignerInfo $state.Info -ClientId $clientId -Audience (Get-AssertionAudience -TenantId $tenant))
-    }.GetNewClosure()
+        return (New-Assertion -Signer $this.Signer -SignerInfo $this.Info -ClientId $clientId -Audience (Get-AssertionAudience -TenantId $tenant))
+    }
+    return $source
+}
+
+function Get-MintedAssertion {
+    # A fresh assertion from a source: a plain script block (tests) or an object with Mint() (the signer path).
+    param([Parameter(Mandatory)] $Source)
+    if ($Source -is [scriptblock]) { return [string] (& $Source) }
+    return [string] $Source.Mint()
 }
 
 function Request-StampAccessToken {
     # One client_credentials request with a certificate assertion. Returns @{ token; expires_at (epoch) }.
-    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Scope, [Parameter(Mandatory)][scriptblock] $AssertionSource, [Parameter(Mandatory)][scriptblock] $Transport)
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Scope, [Parameter(Mandatory)] $AssertionSource, [Parameter(Mandatory)][scriptblock] $Transport)
     $rules = (Get-LiveClientRules).token
     $tenant = Get-LiveRequiredValue -Values $Values -Key 'tenant_id'
     $clientId = Get-LiveRequiredValue -Values $Values -Key 'client_id'
     if ($tenant -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { throw (New-Refusal 'tenant-id-shape' "refused: tenant_id '$tenant' is not a lowercase GUID") }
-    $assertion = [string] (& $AssertionSource)
+    $assertion = Get-MintedAssertion -Source $AssertionSource
     if ([string]::IsNullOrWhiteSpace($assertion)) { throw (New-Refusal 'assertion-empty' 'refused: the signer returned no client assertion') }
     $form = @(
         "scope=$([uri]::EscapeDataString($Scope))",
@@ -67,7 +78,7 @@ function Request-StampAccessToken {
     $status = [int] $response.status
     if ($status -lt 200 -or $status -ge 300) {
         $code = 'HTTP ' + $status
-        try { $j = ([string] $response.body) | ConvertFrom-Json -Depth 8; $e = [string] (Get-LiveField $j 'error'); if ($e) { $code = $e } } catch { }
+        try { $j = ([string] $response.body) | ConvertFrom-Json -Depth 8; $e = [string] (Get-LiveField $j 'error'); if ($e) { $code = $e } } catch { $null = $_ }
         throw (New-Refusal 'token-request-failed' "refused: the token request for $Scope answered $status ($code); the stamp identity could not sign in")
     }
     $j = ConvertFrom-LiveJson -Response $response -What "token request for $Scope"
@@ -78,20 +89,21 @@ function Request-StampAccessToken {
 }
 
 function New-StampTokenProvider {
-    # param($Resource) -> token for data token.scopes[$Resource], cached per resource in memory.
-    param([Parameter(Mandatory)][hashtable] $Values, [scriptblock] $AssertionSource, [Parameter(Mandatory)][scriptblock] $Transport)
-    if (-not $AssertionSource) { $AssertionSource = New-StampAssertionSource -Values $Values }
-    $cache = @{}
-    return {
+    # Get($Resource) -> token for data token.scopes[$Resource], cached per resource in memory (the Cache property).
+    param([Parameter(Mandatory)][hashtable] $Values, $AssertionSource, [Parameter(Mandatory)][scriptblock] $Transport)
+    if ($null -eq $AssertionSource) { $AssertionSource = New-StampAssertionSource -Values $Values }
+    $provider = [pscustomobject]@{ kind = 'stamp-identity'; Values = $Values; Source = $AssertionSource; Transport = $Transport; Cache = @{} }
+    $provider | Add-Member -MemberType ScriptMethod -Name Get -Value {
         param([string] $Resource)
         $rules = (Get-LiveClientRules).token
         $scope = [string] (Get-LiveField $rules.scopes $Resource)
         if (-not $scope) { throw (New-Refusal 'token-resource' "refused: no token scope named '$Resource' in data/live-clients.json") }
         $now = Get-TokenEpochNow
-        if ($cache.ContainsKey($Resource) -and ([long] $cache[$Resource].expires_at - [int] $rules.refresh_skew_seconds) -gt $now) { return $cache[$Resource].token }
-        $cache[$Resource] = Request-StampAccessToken -Values $Values -Scope $scope -AssertionSource $AssertionSource -Transport $Transport
-        return $cache[$Resource].token
-    }.GetNewClosure()
+        if ($this.Cache.ContainsKey($Resource) -and ([long] $this.Cache[$Resource].expires_at - [int] $rules.refresh_skew_seconds) -gt $now) { return $this.Cache[$Resource].token }
+        $this.Cache[$Resource] = Request-StampAccessToken -Values $this.Values -Scope $scope -AssertionSource $this.Source -Transport $this.Transport
+        return $this.Cache[$Resource].token
+    }
+    return $provider
 }
 
 function Request-OperatorAccessToken {
@@ -110,17 +122,19 @@ function Request-OperatorAccessToken {
 }
 
 function New-OperatorTokenProvider {
+    # Get('graph') -> the operator's delegated Graph token from az, cached in memory for the run. Graph only.
     param([scriptblock] $AzInvoker)
     if (-not $AzInvoker) { $AzInvoker = { param([string[]] $Arguments) Invoke-AzCliProcess -Arguments $Arguments } }
-    $cache = @{}
-    return {
+    $provider = [pscustomobject]@{ kind = 'operator'; AzInvoker = $AzInvoker; Cache = @{} }
+    $provider | Add-Member -MemberType ScriptMethod -Name Get -Value {
         param([string] $Resource)
         if ($Resource -ne 'graph') { throw (New-Refusal 'token-resource' "refused: the operator's sign-in is used for Graph only, not '$Resource'") }
         $skew = [int] (Get-LiveClientRules).token.refresh_skew_seconds
-        if ($cache.ContainsKey('graph') -and ([long] $cache['graph'].expires_at - $skew) -gt (Get-TokenEpochNow)) { return $cache['graph'].token }
-        $cache['graph'] = Request-OperatorAccessToken -AzInvoker $AzInvoker
-        return $cache['graph'].token
-    }.GetNewClosure()
+        if ($this.Cache.ContainsKey('graph') -and ([long] $this.Cache['graph'].expires_at - $skew) -gt (Get-TokenEpochNow)) { return $this.Cache['graph'].token }
+        $this.Cache['graph'] = Request-OperatorAccessToken -AzInvoker $this.AzInvoker
+        return $this.Cache['graph'].token
+    }
+    return $provider
 }
 
 function Get-TokenScopes {

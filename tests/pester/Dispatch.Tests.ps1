@@ -47,14 +47,18 @@ Describe 'stamp.ps1 dispatch' {
         $w = New-TestWorld
         (Invoke-Stamp -Verb 'plan' -Values $w.values).lines[0] | Should -Match 'clients = fake'
     }
-    It 'with no fake clients configured, a built verb refuses with "not built yet: live" rather than touching anything' {
+    It 'with no fake clients configured, a built verb runs the LIVE seam and refuses by name at sign-in (the values file lacks client_id), touching nothing' {
+        # J8a: the live clients are built; with a values file that has no stamp identity the first live call refuses by name
+        # before any request. The not-built refusal is gone for Graph, OperatorGraph, Storage, Network and Arm (J8b: Terraform).
         $w = New-TestWorld
         $saved = $env:STAMP_FAKE_CLIENTS
         try {
             $env:STAMP_FAKE_CLIENTS = $null
             $r = Invoke-Stamp -Verb 'plan' -Values $w.values
             $r.exit | Should -Be 2
-            $r.output | Should -Match 'not built yet: live'
+            $r.output | Should -Match 'clients live'
+            $r.output | Should -Match "refused: the values file has no 'client_id'"
+            $r.output | Should -Not -Match 'not built yet: live'
         } finally { $env:STAMP_FAKE_CLIENTS = $saved }
     }
 }

@@ -135,7 +135,7 @@ function New-LiveStorageClient {
     # 200: this address is admitted; 403: the firewall (AuthorizationFailure) or a missing data role, named by code.
     $storage | Add-Member ScriptMethod ProbeBlob { param($account, $from)
         $r = Send-LiveRequest -Client $this.Transport -Request (New-StorageClientRequest -Name 'ProbeBlob' -Arguments @{ account = $account }) -Expect @(403)
-        [ordered]@{ status = [int] $r.status; code = $(if ([int] $r.status -eq 200) { 'OK' } else { Get-LiveErrorCode -Response $r }) } }
+        [ordered]@{ status = [int] $r.status; code = $(if ([int] $r.status -eq 200) { 'OK' } else { Get-LiveErrorCode -Response $r }); from = [string] $from } }
     $storage | Add-Member ScriptMethod PutBlobIfAbsent { param($account, $container, $name, $content)
         $null = Send-LiveRequest -Client $this.Transport -Request (New-StorageClientRequest -Name 'PutBlobIfAbsent' -Arguments @{ account = $account; container = $container; name = $name; content = [string] $content }) }
     $storage | Add-Member ScriptMethod GetBlob { param($account, $container, $name)

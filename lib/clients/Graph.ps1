@@ -226,7 +226,7 @@ function New-LiveOperatorGraphClient {
     param([Parameter(Mandatory)] $Transport)
     $op = [pscustomobject]@{ kind = 'live'; name = 'OperatorGraph'; Transport = $Transport }
     $op | Add-Member ScriptMethod GetScopes {
-        $token = & $this.Transport.TokenProvider 'graph'
+        $token = $this.Transport.TokenProvider.Get('graph')
         try { @(Get-TokenScopes -Token ([string] $token)) } finally { $token = $null } }
     $op | Add-Member ScriptMethod GetDefaultDomain {
         $rows = @(Invoke-LivePagedList -Client $this.Transport -Request (New-OperatorGraphRequest -Name 'GetDefaultDomain'))
