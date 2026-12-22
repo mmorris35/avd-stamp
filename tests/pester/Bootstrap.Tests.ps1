@@ -23,7 +23,7 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $s1.apps[0].displayName | Should -BeExactly $Rules.display_name
         @($s1.apps[0].passwordCredentials).Count | Should -Be 0
         @($s1.apps[0].keyCredentials).Count | Should -Be 1
-        $s1.apps[0].keyCredentials[0].customKeyIdentifier | Should -Be ([Convert]::ToBase64String((Get-FakeSignerPair).Info.Certificate.GetCertHash()))
+        $s1.apps[0].keyCredentials[0].customKeyIdentifier | Should -Be ([string] (Get-FakeSignerPair).Info.Thumbprint)
     }
     It 'creates the service principal and grants EXACTLY the product profile''s Graph application permissions (Device.Read.All among them), every one on Microsoft Graph' {
         @($s1.sps).Count | Should -Be 1
@@ -117,7 +117,7 @@ Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
     }
     It 'an existing app without this signer''s certificate refuses by name with 0 writes (a second certificate is never added quietly)' {
         $w = New-TestWorld -Bare
-        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
+        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
         Set-TestValues -World $w -Changes @{ client_id = '' }
         $r = Invoke-Bootstrap -World $w
         $r.exit | Should -Be 2
@@ -207,12 +207,23 @@ Describe 'the first live run (2026-12-22): it stopped at the role assignment, be
     }
     It 'twin: the app exists but its key is not on this machine: refuses by name, 0 writes, no key made' {
         $w2 = New-TestWorld -Bare
-        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
+        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
         Set-TestValues -World $w2 -Changes @{ client_id = '' }
         (Invoke-Bootstrap -World $w2).exit | Should -Be 2
         (Get-LatestReadback $w2).refusal | Should -Be 'bootstrap-certificate-missing'
         [int] (Read-FakeState).bootstrap_writes | Should -Be 0
         @(Get-FakeSignerCertificates).Count | Should -Be 0
+    }
+}
+
+Describe 'the certificate an app carries is read in the shape Graph writes it (unit)' {
+    It '<name>' -ForEach @(
+        @{ name = 'the 40 hex characters of Learn''s sample are the thumbprint'; ident = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; want = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73') },
+        @{ name = 'lower case hex reads the same'; ident = '52ed9b5038a47b9e2e2190715cc238359d4f8f73'; want = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73') },
+        @{ name = 'base64 of the 20 bytes reads the same'; ident = 'Uu2bUDike54uIZBxXMI4NZ1Pj3M='; want = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73') },
+        @{ name = 'twin: an identifier that is no thumbprint is not counted'; ident = 'bXktY3VzdG9tLWlk'; want = @() }
+    ) {
+        @(Get-KeyCredentialThumbprints -Application ([pscustomobject]@{ keyCredentials = @([pscustomobject]@{ customKeyIdentifier = $ident }) })) | Should -Be $want
     }
 }
 
@@ -270,7 +281,7 @@ Describe 'check 2: stamp plan refuses unless client_id resolves to EXACTLY ONE a
         (Get-LatestReadback $w).refusal | Should -Be 'identity-certificate-missing'
     }
     It 'twin: the app carrying another certificate refuses by name (identity-certificate-missing)' {
-        Edit-FakeState { param($s) foreach ($a in $s.apps) { $a.keyCredentials = @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); type = 'AsymmetricX509Cert'; usage = 'Verify' }) } }
+        Edit-FakeState { param($s) foreach ($a in $s.apps) { $a.keyCredentials = @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }) } }
         (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'identity-certificate-missing'
     }

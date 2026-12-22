@@ -91,7 +91,7 @@ function New-FakeState {
         # the fake clock (verify-clean polling and the sign-in window): a fixed base plus these seconds.
         clock_seconds       = 0
         # J10 stamp bootstrap, under the operator's delegated sign-in. apps: /applications rows (id, appId, displayName,
-        # passwordCredentials, keyCredentials[].customKeyIdentifier = base64 SHA-1 thumbprint, as Graph returns them, never the key).
+        # passwordCredentials, keyCredentials[].customKeyIdentifier = the SHA-1 thumbprint as 40 hex characters, as Graph returns them, never the key).
         # sps: /servicePrincipals rows (id, appId, displayName). app_role_assignments: {id, principalId, resourceId, appRoleId}.
         # azure_role_assignments: ARM rows {id, name, properties{roleDefinitionId, principalId, principalType, scope}}.
         # bootstrap_writes: every POST or PUT the fake bootstrap client took (the 0-writes twins count it).
@@ -443,9 +443,9 @@ function Get-FakeSignerPair {
 }
 
 function ConvertTo-FakeKeyCredential {
-    # What Graph returns for an uploaded certificate: customKeyIdentifier (base64 SHA-1 thumbprint), keyId, type, usage, displayName; key null.
+    # What Graph returns for an uploaded certificate: customKeyIdentifier (the SHA-1 thumbprint, 40 hex characters), keyId, type, usage, displayName; key null.
     param([Parameter(Mandatory)] $Certificate, [string] $DisplayName = '')
-    return [ordered]@{ customKeyIdentifier = [Convert]::ToBase64String($Certificate.GetCertHash()); keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = $DisplayName; key = $null }
+    return [ordered]@{ customKeyIdentifier = [string] $Certificate.Thumbprint; keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = $DisplayName; key = $null }
 }
 
 function Add-FakeStampIdentity {

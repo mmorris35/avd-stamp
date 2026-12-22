@@ -63,14 +63,18 @@ function New-BootstrapOrganizationReader {
 }
 
 function Get-KeyCredentialThumbprints {
-    # The SHA-1 thumbprints (hex, upper case) of an application's keyCredentials. Graph returns customKeyIdentifier (the
-    # thumbprint bytes, base64) and never the private key; a row without it is not counted. Callers wrap the result in @().
+    # The SHA-1 thumbprints (hex, upper case) of an application's keyCredentials. Graph fills customKeyIdentifier with the
+    # certificate's thumbprint and writes it as the 40 hex characters themselves (Learn: applications-how-to-add-certificate,
+    # the existing credential in its sample), although the property is typed Binary; base64 of the 20 bytes is read too. It never
+    # returns the private key; a row with neither shape is not counted. Callers wrap the result in @().
     param([AllowNull()] $Application)
     $out = @()
     foreach ($k in @(Get-LiveField $Application 'keyCredentials' | Where-Object { $null -ne $_ })) {
         $ident = [string] (Get-LiveField $k 'customKeyIdentifier')
         if ([string]::IsNullOrWhiteSpace($ident)) { continue }
-        try { $out += ([System.BitConverter]::ToString([Convert]::FromBase64String($ident))).Replace('-', '').ToUpperInvariant() } catch { $null = $_ }
+        if ($ident -match '^[0-9A-Fa-f]{40}$') { $out += $ident.ToUpperInvariant(); continue }
+        try { $bytes = [Convert]::FromBase64String($ident) } catch { continue }
+        if ($bytes.Length -eq 20) { $out += [Convert]::ToHexString($bytes) }
     }
     return @($out)
 }
