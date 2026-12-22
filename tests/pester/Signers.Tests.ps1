@@ -36,7 +36,7 @@ BeforeAll {
             return $this.Certificate
         }
         $p | Add-Member -MemberType ScriptMethod -Name Open -Value { param([string] $StorePath, [string] $Thumbprint) $this.Calls.Add("Open $StorePath $Thumbprint"); if ($this.Certificate -and $this.Certificate.Thumbprint -eq $Thumbprint) { return $this.Certificate }; return $null }
-        $p | Add-Member -MemberType ScriptMethod -Name Remove -Value { param($Certificate) $this.Calls.Add('Remove'); $this.Certificate = $null }
+        $p | Add-Member -MemberType ScriptMethod -Name Remove -Value { param($Certificate) $this.Calls.Add("Remove $($Certificate.Thumbprint)"); $this.Certificate = $null }
         return $p
     }
 }

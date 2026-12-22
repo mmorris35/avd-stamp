@@ -87,6 +87,10 @@ function Invoke-StampVerb {
             # J10 check 2: client_id resolves to exactly one app registration carrying the data display name and this signer's
             # certificate (lib/identity/Bootstrap.ps1), read under the operator's sign-in; then J7 check 1: the plan-time
             # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
+            # Design 15.3 first: a stamped profile never changes without stamp undo; this is a values-and-record check, before any read.
+            if ($current -and $current.profile -ne $V.profile) {
+                throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
+            }
             $identity = Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current -Identity $identity
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
@@ -99,9 +103,6 @@ function Invoke-StampVerb {
                 foreach ($line in @(Get-CaStateChangeLines -Changes $caChanges)) { Write-StampLog "plan summary: $line" }
                 $Readback.counts.ca_policies_changing_state = $caChanges.Count
                 $from = if ($current) { [string] $current.mode } else { $null }
-                if ($current -and $current.profile -ne $V.profile) {
-                    throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
-                }
                 if ($from -ne $V.mode) {
                     $Readback.mode_change = [ordered]@{ from = $from; to = [string] $V.mode }
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
