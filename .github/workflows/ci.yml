@@ -8,10 +8,15 @@ permissions:
 jobs:
   gates:
     runs-on: ubuntu-latest
+    outputs:
+      catalog_sha256: ${{ steps.catalog.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Catalog hash on Linux (J11; the Windows leg compares its checkout with this)
+        id: catalog
+        run: echo "sha256=$(sha256sum data/catalog.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Gate twins
         run: python3 ci/test_neutral_names.py && python3 ci/test_repo_gate.py
       - name: Repo gate (state, tfvars, practice ids)
@@ -109,6 +114,7 @@ jobs:
           tflint --init
           tflint --recursive --format compact
   wrapper:
+    needs: gates
     strategy:
       fail-fast: false
       matrix:
@@ -116,6 +122,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: data/catalog.json after checkout hashes the same as on Linux (J11; .gitattributes data/** eol=lf)
+        shell: pwsh
+        env:
+          LINUX_SHA256: ${{ needs.gates.outputs.catalog_sha256 }}
+        run: |
+          $here = (Get-FileHash -LiteralPath data/catalog.json -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "catalog sha256 here $here, on Linux $env:LINUX_SHA256"
+          if ([string]::IsNullOrWhiteSpace($env:LINUX_SHA256)) { Write-Host 'no Linux hash was passed'; exit 1 }
+          if ($here -ne $env:LINUX_SHA256.ToLowerInvariant()) { Write-Host 'the checkout changed data/catalog.json (line endings?): the freshness hash would not match'; exit 1 }
       - name: Live seam (review B1, J8b) - no not-built client in lib/, stamp.ps1 or cycle.ps1; stamp plan with fakes unset refuses at sign-in, never at not built
         shell: pwsh
         run: pwsh -NoProfile -File ci/live-seam.ps1

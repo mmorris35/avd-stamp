@@ -109,6 +109,11 @@ function New-FakeState {
         storage_accounts    = @()
         blob_services       = [ordered]@{}
         containers          = [ordered]@{}
+        # J11: the identity location fence. named_locations: /identity/conditionalAccess/namedLocations rows (id, displayName,
+        # isTrusted, ipRanges[].cidrAddress); the fence policy bootstrap creates lands in ca_policies with its full conditions.
+        # list_named_locations_throws models a 403 on the stamp identity's read (the N2 twin).
+        named_locations     = @()
+        list_named_locations_throws = $false
     }
     $state.azure_role_assignments = @([ordered]@{ id = '/subscriptions/44444444-4444-4444-4444-444444444444/providers/Microsoft.Authorization/roleAssignments/0f0f0f0f-0000-4000-8000-0000000000aa'; name = '0f0f0f0f-0000-4000-8000-0000000000aa'; properties = [ordered]@{ roleDefinitionId = '/subscriptions/44444444-4444-4444-4444-444444444444/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'; principalId = [string] $state.operator_object_id; principalType = 'User'; scope = '/subscriptions/44444444-4444-4444-4444-444444444444' } })
     $env:STAMP_FAKE_STATE_DIR = $Dir
@@ -147,6 +152,11 @@ function New-FakeClients {
     $graph | Add-Member ScriptMethod ListConditionalAccessPolicies { @((Read-FakeState).ca_policies) }
     # GET /policies/authenticationStrengthPolicies : the value array (id, displayName, allowedCombinations).
     $graph | Add-Member ScriptMethod ListAuthenticationStrengthPolicies { @((Read-FakeState).auth_strengths) }
+    # GET /identity/conditionalAccess/namedLocations : the value array (id, displayName, isTrusted, ipRanges). J11.
+    $graph | Add-Member ScriptMethod ListNamedLocations {
+        $s = Read-FakeState
+        if ($s.list_named_locations_throws) { throw 'fake: GET identity/conditionalAccess/namedLocations failed (403 Authorization_RequestDenied)' }
+        @($(if ($s.Contains('named_locations')) { $s.named_locations } else { @() })) }
     # GET /groups/{id} : the group, or $null (404).
     $graph | Add-Member ScriptMethod GetGroup { param($id) $g = @((Read-FakeState).groups | Where-Object { $_.id -eq $id }); if ($g.Count -eq 1) { $g[0] } else { $null } }
     # GET /devices?$filter=displayName eq '<name>' : the rows (id, deviceId, displayName).
@@ -494,6 +504,31 @@ function Invoke-FakeBootstrapRequest {
             return (& $out $rows)
         }
         "^GET $G/me$" { return [pscustomobject]@{ id = [string] $s.operator_object_id } }
+        "^GET $G/subscribedSkus$" { return (& $out @($s.subscribed_skus)) }
+        "^GET $G/identity/conditionalAccess/namedLocations$" { return (& $out @($(if ($s.Contains('named_locations')) { $s.named_locations } else { @() }) | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter })) }
+        "^POST $G/identity/conditionalAccess/namedLocations$" {
+            $loc = [ordered]@{ id = [guid]::NewGuid().ToString(); '@odata.type' = [string] $body['@odata.type']; displayName = [string] $body.displayName; isTrusted = [bool] $body.isTrusted; ipRanges = @($body.ipRanges) }
+            $s.named_locations = @($(if ($s.Contains('named_locations')) { $s.named_locations } else { @() })) + @($loc); & $write "POST namedLocations $($loc.id)"
+            return [pscustomobject] $loc
+        }
+        "^GET $G/identity/conditionalAccess/policies$" { return (& $out @($s.ca_policies | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter })) }
+        "^GET $G/identity/conditionalAccess/policies/([^/]+)$" {
+            $hit = @($s.ca_policies | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            return [pscustomobject] $hit[0]
+        }
+        "^POST $G/identity/conditionalAccess/policies$" {
+            $pol = [ordered]@{ id = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; state = [string] $body.state; conditions = $body.conditions; grantControls = $body.grantControls }
+            $s.ca_policies = @($s.ca_policies) + @($pol); & $write "POST conditionalAccess/policies $($pol.id)"
+            return [pscustomobject] $pol
+        }
+        "^PATCH $G/identity/conditionalAccess/policies/([^/]+)$" {
+            $hit = @($s.ca_policies | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            foreach ($k in $body.Keys) { $hit[0][$k] = $body[$k] }
+            & $write "PATCH conditionalAccess/policies/$($Matches[1]) $(@($body.Keys) -join ',')"
+            return $null
+        }
         "^GET $G/groups$" { return (& $out @($s.groups | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter } | ForEach-Object { [ordered]@{ id = $_.id; displayName = $_.displayName; mailNickname = $_.mailNickname; securityEnabled = $_.securityEnabled; mailEnabled = $false } })) }
         "^POST $G/groups$" {
             $g = [ordered]@{ id = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; mailNickname = [string] $body.mailNickname; securityEnabled = [bool] $body.securityEnabled; members = @() }
@@ -697,6 +732,9 @@ function Add-FakeStampTenant {
     $s.role_assignments = @($s.role_assignments) + @($members | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId; directoryScopeId = '/'; assignmentType = 'Assigned'; endDateTime = $null } })
     $plans = @($gates.licences.required_service_plans.Keys) + @($gates.licences.any_of_service_plans.plans.Keys)
     $s.subscribed_skus = @([ordered]@{ skuId = 'e0000000-0000-0000-0000-000000000001'; skuPartNumber = 'EXAMPLE_E5'; capabilityStatus = [string] $gates.licences.capability_status; prepaidUnits = @{ enabled = 5; suspended = 0; warning = 0 }; consumedUnits = 1; servicePlans = @($plans | ForEach-Object { @{ servicePlanName = $_; servicePlanId = [string] $(if ($gates.licences.required_service_plans.ContainsKey($_)) { $gates.licences.required_service_plans[$_].service_plan_id } else { $gates.licences.any_of_service_plans.plans[$_].service_plan_id }); provisioningStatus = [string] $gates.licences.provisioning_status; appliesTo = 'User' } }) })
+    # J11: the Workload ID Premium SKU the identity location fence needs (data/fleet-identity.json workload_identity_licence, first part number).
+    $wid = (Get-StampData 'fleet-identity').workload_identity_licence
+    $s.subscribed_skus += @([ordered]@{ skuId = 'e0000000-0000-0000-0000-000000000002'; skuPartNumber = [string] $wid.sku_part_numbers[0]; capabilityStatus = [string] $wid.capability_status; prepaidUnits = @{ enabled = 5; suspended = 0; warning = 0 }; consumedUnits = 1; servicePlans = @() })
     # A break-glass sign-in test one day ago for each member (inside the data cadence), with no Conditional Access evaluated (excluded).
     $now = (Get-FakeClockBase).AddSeconds([int] $s.clock_seconds)
     $s.sign_ins = @($s.sign_ins) + @($members | ForEach-Object { [ordered]@{ id = [guid]::NewGuid().ToString(); createdDateTime = $now.AddDays(-1).ToString('o'); userId = $_; status = @{ errorCode = 0 }; appliedConditionalAccessPolicies = @() } })

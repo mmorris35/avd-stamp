@@ -113,7 +113,7 @@ $fresh = Join-Path $root 'freshness.json'
 $stateDir = Join-Path $root 'state'
 $values = Join-Path $root 'values.json'
 [ordered]@{
-    profile = 'personal-research'; mode = 'CMMC'; prior_records_dir = (Join-Path $root 'prior'); state_dir = $stateDir; state_storage_account = 'ststampexample'; freshness_record = $fresh
+    profile = 'personal-research'; mode = 'CMMC'; state_dir = $stateDir; state_storage_account = 'ststampexample'; freshness_record = $fresh
     tenant_id = '11111111-2222-3333-4444-555555555555'; subscription_id = '44444444-4444-4444-4444-444444444444'
     stamp_admin_group_id = '22222222-2222-2222-2222-222222222222'; operator_user_object_id = '77777777-7777-7777-7777-777777777777'
     device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'
@@ -122,6 +122,8 @@ $values = Join-Path $root 'values.json'
     emergency_group_id = '12121212-1212-1212-1212-121212121212'; vm_device_ids = @('55555555-5555-5555-5555-555555555555')
     # J10: the stamp identity the fake tenant holds (stamp plan resolves client_id to it) and the signer the profile allows.
     client_id = (Get-FakeStampClientId); signer = 'software'
+    # J11: the identity location fence's allowed ranges (documentation range).
+    allowed_ip_ranges = @('203.0.113.0/24')
 } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
 if (-not $BundleDir) { $BundleDir = Join-Path $root 'cycle-bundle' }
 New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null

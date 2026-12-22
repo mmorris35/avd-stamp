@@ -1,7 +1,9 @@
 # The signer interface (design v1k section 14 [K]: the signer is pluggable). A signer is one file in this
 # directory that returns an object with Name, GetSignerInfo and NewAssertion. Two implementations: software.ps1
-# (certificate store, non-exportable key) and tpm.ps1 (a stub that refuses until spike S2 passes).
-# Select-Signer is the ONLY reader of allowed_signers in data/profiles.json [X1].
+# (certificate store, software KSP, non-exportable key) and tpm.ps1 (J11: the Microsoft Platform Crypto Provider, non-exportable
+# key; listed on data/live-seam.json known_unbuilt until spike S2 passes on the operator's PC).
+# Select-Signer and Get-AllowedSignerNames are the ONLY readers of allowed_signers in data/profiles.json [X1]; the J11 plan gate
+# (lib/gates/Gates.ps1) asks Get-AllowedSignerNames rather than reading the key itself.
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..' 'lib' 'identity' 'Assertion.ps1')
 
@@ -37,6 +39,23 @@ function Get-Signer {
     $signer
 }
 
+function Get-AllowedSignerNames {
+    <#
+      .SYNOPSIS
+      The profile's signer list from data/profiles.json, as names (the same row Select-Signer enforces). Refuses an unknown
+      profile or a profile without the rule, the same as Select-Signer. Callers wrap the result in @().
+    #>
+    param([Parameter(Mandatory)][string] $ProfileName, [string] $ProfilesPath)
+    if (-not $ProfilesPath) { $ProfilesPath = Get-ProfilesPath }
+    $data = Get-Content -LiteralPath $ProfilesPath -Raw | ConvertFrom-Json
+    $match = $null
+    if ($data.PSObject.Properties['profiles']) { $match = @($data.profiles.PSObject.Properties | Where-Object { $_.Name -ceq $ProfileName }) }
+    if (-not $match -or $match.Count -ne 1) { throw "refused: profile-not-allowed: '$ProfileName' is not a profile in $ProfilesPath (names are case-sensitive)" }
+    $entry = $match[0].Value
+    if (-not $entry.PSObject.Properties['allowed_signers']) { throw "refused: signer-rule-missing: profile '$ProfileName' has no allowed_signers in $ProfilesPath" }
+    return @($entry.allowed_signers | ForEach-Object { [string] $_ })
+}
+
 function Select-Signer {
     <#
       .SYNOPSIS
@@ -48,17 +67,7 @@ function Select-Signer {
         [string] $ProfilesPath
     )
     if (-not $ProfilesPath) { $ProfilesPath = Get-ProfilesPath }
-    $data = Get-Content -LiteralPath $ProfilesPath -Raw | ConvertFrom-Json
-    $match = $null
-    if ($data.PSObject.Properties['profiles']) { $match = @($data.profiles.PSObject.Properties | Where-Object { $_.Name -ceq $ProfileName }) }
-    if (-not $match -or $match.Count -ne 1) {
-        throw "refused: profile-not-allowed: '$ProfileName' is not a profile in $ProfilesPath (names are case-sensitive)"
-    }
-    $entry = $match[0].Value
-    if (-not $entry.PSObject.Properties['allowed_signers']) {
-        throw "refused: signer-rule-missing: profile '$ProfileName' has no allowed_signers in $ProfilesPath"
-    }
-    $allowed = @($entry.allowed_signers | ForEach-Object { [string] $_ })
+    $allowed = @(Get-AllowedSignerNames -ProfileName $ProfileName -ProfilesPath $ProfilesPath)
     if ($allowed -cnotcontains $Name) {
         throw "refused: signer-not-allowed: profile '$ProfileName' allows signers [$($allowed -join ', ')]; the '$Name' signer is not among them"
     }

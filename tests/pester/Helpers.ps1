@@ -30,7 +30,6 @@ function New-TestWorld {
     $values = [ordered]@{
         profile               = $ProfileName
         mode                  = $Mode
-        prior_records_dir     = (Join-Path $root 'prior')
         state_dir             = (Join-Path $root 'state')
         state_storage_account = 'ststampexample'
         freshness_record      = $fresh
@@ -50,10 +49,12 @@ function New-TestWorld {
         # J10: the stamp identity the fake tenant holds (Add-FakeStampIdentity) and the signer name the profile allows.
         client_id             = (Get-FakeStampClientId)
         signer                = 'software'
+        # J11: the identity location fence's allowed ranges (documentation range); bootstrap refuses without them.
+        allowed_ip_ranges     = @('203.0.113.0/24')
     }
     $valuesPath = Join-Path $root 'values.json'
     $values | ConvertTo-Json | Set-Content -LiteralPath $valuesPath -Encoding utf8
-    return [ordered]@{ root = $root; fake = $fakeDir; values = $valuesPath; valuesObject = $values; freshness = $fresh; prior = $values.prior_records_dir; state = $values.state_dir }
+    return [ordered]@{ root = $root; fake = $fakeDir; values = $valuesPath; valuesObject = $values; freshness = $fresh; state = $values.state_dir }
 }
 
 function Set-TestValues {

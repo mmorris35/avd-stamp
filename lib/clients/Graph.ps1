@@ -81,7 +81,7 @@ function New-GraphClientRequest {
             if ($null -ne $Arguments.headers) { foreach ($k in @($Arguments.headers.Keys)) { $headers[[string] $k] = [string] $Arguments.headers[$k] } }
             return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version ($path.Replace(' ', '%20'))) -Headers $headers -Resource 'graph' -What "$what $id"
         }
-        { $_ -in 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies' } {
+        { $_ -in 'ListConditionalAccessPolicies', 'ListAuthenticationStrengthPolicies', 'ListNamedLocations' } {
             return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $call.path) -Resource 'graph' -What $what
         }
         { $_ -in 'ListCompliancePolicies', 'ListConfigurationPolicies' } {
@@ -171,6 +171,8 @@ function New-LiveGraphClient {
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'ListSignIns' -Arguments @{ userId = $userId; fromUtc = $fromUtc; toUtc = $toUtc; headers = $headers })) }
     $graph | Add-Member ScriptMethod ListConditionalAccessPolicies {
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'ListConditionalAccessPolicies')) }
+    $graph | Add-Member ScriptMethod ListNamedLocations {
+        @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'ListNamedLocations')) }
     $graph | Add-Member ScriptMethod ListAuthenticationStrengthPolicies {
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-GraphClientRequest -Name 'ListAuthenticationStrengthPolicies')) }
     $graph | Add-Member ScriptMethod ListCompliancePolicies {

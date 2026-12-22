@@ -58,8 +58,8 @@ run "root_plans" {
   }
 
   assert {
-    condition     = module.identity.location_fence_enabled == false
-    error_message = "no IP ranges were given, so no location fence is expected yet"
+    condition     = module.identity.client_id == var.client_id
+    error_message = "the identity module passes the client id through; the location fence lives outside state (J11, stamp bootstrap)"
   }
 
   # J6: the Intune objects plan unassigned, their one assignment body targets the device group, and without the

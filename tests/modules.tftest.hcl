@@ -34,12 +34,12 @@ run "identity_plans" {
     client_id            = "00000000-0000-0000-0000-000000000000"
     stamp_admin_group_id = "22222222-2222-2222-2222-222222222222"
     profile              = "personal-research"
-    allowed_ip_ranges    = ["203.0.113.0/24"]
   }
 
+  # J11: the module claims no resource; the fence is bootstrap's, outside state (modules/identity/README.md).
   assert {
-    condition     = output.location_fence_enabled == true
-    error_message = "an IP range was given, so the fence should be enabled"
+    condition     = output.client_id == "00000000-0000-0000-0000-000000000000"
+    error_message = "the identity module passes the client id through and claims nothing"
   }
 }
 

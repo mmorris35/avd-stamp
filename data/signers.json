@@ -1,15 +1,45 @@
 {
-  "comment": "Signer and assertion settings (design v1k section 14). software.certificate_lifetime_days is the software signer's certificate lifetime (J2: data, default 30 days). assertion: header algorithm and the claims the Microsoft identity platform documents for certificate credentials (learn.microsoft.com/entra/identity-platform/certificate-credentials); exchange_audience is the audience query the Terraform providers send (go-azure-sdk sdk/auth/github_oidc_authorizer.go).",
+  "comment": "Signer and assertion settings (design v1m section 14, 18.3; J2, J11). software: the software KSP signer (certificate lifetime data, default 30 days). tpm (J11 check 1): the machine-bound signer in the Microsoft Platform Crypto Provider (CNG), its key non-exportable; algorithms is the ORDERED list the signer probes (S1: the operator's TPM refused RSA-PSS and Entra accepted RS256, so RS256 first); ui_protection is decided HERE (W1, design 14 B3(a)): deferred, see data/live-seam.json deferred tpm-ui-protection. assertion: the claims the Microsoft identity platform documents for certificate credentials (learn.microsoft.com/entra/identity-platform/certificate-credentials); algorithms is the set Test-ClientAssertion accepts with the RSA padding each names; the header alg is the one the signer used. exchange_audience is the audience query the Terraform providers send (go-azure-sdk sdk/auth/github_oidc_authorizer.go).",
   "software": {
     "certificate_lifetime_days": 30,
     "key_length": 2048,
     "store_location": "CurrentUser",
     "store_name": "My",
     "provider": "Microsoft Software Key Storage Provider",
-    "subject_prefix": "CN=avd-stamp identity"
+    "subject_prefix": "CN=avd-stamp identity",
+    "algorithms": ["PS256", "RS256"]
+  },
+  "tpm": {
+    "provider": "Microsoft Platform Crypto Provider",
+    "provider_learn": "https://learn.microsoft.com/en-us/windows/win32/seccertenroll/cng-key-storage-providers (Microsoft Platform Crypto Provider: the TPM-backed key storage provider)",
+    "key_algorithm": "RSA",
+    "key_length": 2048,
+    "hash_algorithm": "SHA256",
+    "key_usage": "DigitalSignature",
+    "key_export_policy": "NonExportable",
+    "export_policy_learn": "https://learn.microsoft.com/en-us/powershell/module/pki/new-selfsignedcertificate (-KeyExportPolicy NonExportable, -Provider, -KeyProtection); https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers (NCRYPT_EXPORT_POLICY_PROPERTY without NCRYPT_ALLOW_EXPORT_FLAG: the key cannot be exported; NCRYPT_UI_POLICY_PROPERTY, NCRYPT_UI_PROTECT_KEY_FLAG); https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cngexportpolicies (CngExportPolicies.None, read back from the key)",
+    "store_location": "CurrentUser",
+    "store_name": "My",
+    "subject_prefix": "CN=avd-stamp identity (TPM)",
+    "certificate_lifetime_days": 180,
+    "algorithms": ["RS256", "PS256"],
+    "algorithms_why": "design 18.3 / S1 (2026-12-20, the operator's PC): the Platform Crypto Provider refused RSA-PSS ('Invalid flags specified') and Entra accepted RS256 with x5t#S256. The signer uses the first algorithm here the key accepts and the assertion header names it; the order is data, never code.",
+    "ui_protection": {
+      "decision": "deferred",
+      "key_protection_argument": "None",
+      "key_protection_when_decided": "Protect",
+      "flag": "NCRYPT_UI_PROTECT_KEY_FLAG (New-SelfSignedCertificate -KeyProtection Protect)",
+      "learn": "https://learn.microsoft.com/en-us/windows/win32/seccng/key-storage-property-identifiers (NCRYPT_UI_POLICY_PROPERTY)",
+      "reason": "a UI-protected key prompts on every signing; the unattended cycle steps and the per-request assertion endpoint would block on the prompt, and whether the Platform Crypto Provider honours the flag is unproven (S2)",
+      "blocks": "customer-enclave go-live until decided (design 14 B3(a))"
+    }
   },
   "assertion": {
-    "algorithm": "PS256",
+    "algorithms": ["PS256", "RS256"],
+    "paddings": {
+      "PS256": "Pss",
+      "RS256": "Pkcs1"
+    },
     "audience_template": "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
     "lifetime_seconds": 300,
     "exchange_audience": "api://AzureADTokenExchange",
