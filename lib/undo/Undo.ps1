@@ -28,6 +28,9 @@ function Invoke-Undo {
         Confirm-TypedPhrase -Name ([string] $gates.undo.protection.no_mfa_phrase) -Reader $Reader | Out-Null
     }
     Confirm-TypedPhrase -Name 'undo' -Reader $Reader | Out-Null
+    # J10b N2 / 1b: what undo never touches, said before anything changes: break-glass, the stamp-admin and device groups, the
+    # state resource group and account (none is in Terraform state; the destroy stages name module targets only).
+    Write-StampLog "undo: never touched: break-glass group and accounts; stamp-admin and device groups; state resource group '$(Get-RequiredValue -V $V -Key ([string] (Get-StampData 'bootstrap').state.values_keys.resource_group))' and account '$Account'"
     $profileRow = Get-ProfileSettings -ProfileName $V.profile
     if ($profileRow.ContainsKey('undo_extra_phrase') -and $profileRow.undo_extra_phrase) { Confirm-TypedPhrase -Name ([string] $profileRow.undo_extra_phrase) -Reader $Reader | Out-Null }
 
@@ -118,6 +121,21 @@ function Invoke-VerifyClean {
     }
     $Readback.counts.breakglass_kept = $kept
     Write-StampLog "verify-clean: kept on purpose (never touched): break-glass group and accounts, $kept object(s)"
+    # J10b N2 and 1b: the stamp-admin and device groups (data/bootstrap.json groups) and the state group and account (the values
+    # file) live outside Terraform state like break-glass; never the stamp's to delete, named as kept.
+    $bootstrap = Get-StampData 'bootstrap'
+    $groupsKept = 0
+    foreach ($key in 'stamp_admin', 'device') {
+        $g = @($Clients.graph.FindGroupByDisplayName([string] $bootstrap.groups[$key].display_name) | Where-Object { $null -ne $_ })
+        if ($g.Count -eq 1) { $groupsKept++; $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $g[0] -Name 'id'); type = "$($key.Replace('_', '-'))-group"; state = 'kept' }) }
+    }
+    $Readback.counts.groups_kept = $groupsKept
+    $stateGroup = Get-RequiredValue -V $V -Key ([string] $bootstrap.state.values_keys.resource_group)
+    $stateAccount = Get-RequiredValue -V $V -Key ([string] $bootstrap.state.values_keys.account)
+    $Readback.objects += , ([ordered]@{ id = $stateGroup; type = 'state-resource-group'; state = 'kept' })
+    $Readback.objects += , ([ordered]@{ id = $stateAccount; type = 'state-storage-account'; state = 'kept' })
+    $Readback.counts.state_kept = 2
+    Write-StampLog "verify-clean: kept on purpose (never touched): stamp-admin and device groups, $groupsKept object(s); state resource group and storage account, 2 object(s)"
     $Readback.counts.objects_left = $left.Count + $resources.Count
     $Readback.counts.azure_resources = $resources.Count
     if ($Readback.counts.objects_left -gt 0) { throw (New-Refusal 'objects-left' "refused: $($left.Count) stamp Graph object(s) and $($resources.Count) tagged Azure resource(s) still exist after $polls poll(s) over $([int] $cap.TotalMinutes) minute(s)") }

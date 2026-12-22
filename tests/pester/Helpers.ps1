@@ -42,6 +42,9 @@ function New-TestWorld {
         operator_user_object_id = '77777777-7777-7777-7777-777777777777'
         device_group_id       = '33333333-3333-3333-3333-333333333333'
         resource_group_name   = 'rg-stamp-example'
+        # J10b: the state account's own resource group (never resource_group_name) and the region bootstrap creates it in.
+        state_resource_group_name = 'rg-stamp-state-example'
+        location              = 'eastus'
         # J9: the Entra device id the fake apply registers for the stamp VM (tests/pester/fakes/Clients.ps1); enforce compares it.
         vm_device_ids         = @('55555555-5555-5555-5555-555555555555')
         # J10: the stamp identity the fake tenant holds (Add-FakeStampIdentity) and the signer name the profile allows.

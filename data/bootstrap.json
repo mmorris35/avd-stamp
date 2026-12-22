@@ -1,10 +1,133 @@
 {
-  "comment": "stamp bootstrap (design v1m section 14 'Bootstrap'; J10). display_name: the ONE display name of the product stamp identity's app registration; bootstrap finds or creates the app by it, and stamp plan refuses by name unless the values file's client_id resolves to exactly one app carrying this name AND the stamp signer's certificate (display names are not unique in Entra, so zero or two-plus matches refuse). default_signer: the signer bootstrap uses when the values file has no 'signer' key (the TPM signer; the software signer only when data/profiles.json allowed_signers lists it for the profile, section 14 [J2]). permission_profile: the data/identity-permissions.json profile the plan builds. readback: what the read-back after bootstrap must find on the app (counts).",
+  "comment": "stamp bootstrap (design v1m section 14 'Bootstrap'; J10). display_name: the ONE display name of the product stamp identity's app registration; bootstrap finds or creates the app by it, and stamp plan refuses by name unless the values file's client_id resolves to exactly one app carrying this name AND the stamp signer's certificate (display names are not unique in Entra, so zero or two-plus matches refuse). default_signer: the signer bootstrap uses when the values file has no 'signer' key (the TPM signer; the software signer only when data/profiles.json allowed_signers lists it for the profile, section 14 [J2]). permission_profile: the data/identity-permissions.json profile the plan builds. readback: what the read-back after bootstrap must find on the app (counts). state (J10b, design 3.4): the private state location bootstrap creates or finds OUTSIDE the stamp's own state and resource group, under the operator's sign-in: its own resource group (values state_resource_group_name, never resource_group_name), the storage account (values state_storage_account) hardened as 'account' says, blob versioning, the two containers (names read from data/terraform.json backend.config_fixed.container_name and data/singletons.json record.container, one owner each) and the data-plane role for the stamp service principal and the operator. Nothing in Terraform claims it; undo never touches it. groups (J10b, design 3.2): the stamp-admin and device security groups bootstrap finds or creates by display name (2+ matches refuse), adding the operator to stamp-admin; both ids are printed for the values file. Both live outside Terraform state like break-glass: undo never deletes them and verify-clean names them as kept.",
   "display_name": "avd-stamp identity",
   "default_signer": "tpm",
   "permission_profile": "product",
   "readback": {
     "password_credentials": 0,
     "key_credentials_min": 1
+  },
+  "state": {
+    "comment": "Every setting of the state account, with its Learn page. publicNetworkAccess is NOT here: it is data/state-firewall.json public_network_access_between_runs (the per-run firewall owns that value and opens the account for a run). networkAcls.ipRules is sent empty at creation and never compared on read-back: the per-run firewall owns the rules. Each property under account.properties and blob_service.properties is read back after bootstrap and, on an account that already existed, compared BEFORE any write: a difference refuses by name (bootstrap never silently changes an account someone else configured). Containers and role assignments that are missing are completed on any run.",
+    "values_keys": {
+      "resource_group": "state_resource_group_name",
+      "account": "state_storage_account",
+      "location": "location"
+    },
+    "resource_group": {
+      "api_version": "2021-04-01",
+      "list_learn": "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/list?view=rest-resources-2021-04-01",
+      "create_learn": "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01 (PUT /subscriptions/{id}/resourcegroups/{name}, body {location})"
+    },
+    "account": {
+      "api_version": "2023-05-01",
+      "create_learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/create?view=rest-storagerp-2023-05-01 (PUT; 202 while provisioning, then GET until properties.provisioningState is Succeeded)",
+      "get_learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/get-properties?view=rest-storagerp-2023-05-01",
+      "provisioning_poll": {
+        "attempts": 30,
+        "wait_seconds": 5,
+        "succeeded": "Succeeded"
+      },
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "kind": "StorageV2",
+      "properties": {
+        "allowSharedKeyAccess": {
+          "value": false,
+          "learn": "https://learn.microsoft.com/en-us/azure/storage/common/shared-key-authorization-prevent (design 3.4: Entra ID auth only; the backend uses use_azuread_auth)"
+        },
+        "minimumTlsVersion": {
+          "value": "TLS1_2",
+          "learn": "https://learn.microsoft.com/en-us/azure/storage/common/transport-layer-security-configure-minimum-version"
+        },
+        "allowBlobPublicAccess": {
+          "value": false,
+          "learn": "https://learn.microsoft.com/en-us/azure/storage/blobs/anonymous-read-access-prevent"
+        },
+        "networkAcls.defaultAction": {
+          "value": "Deny",
+          "learn": "https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security (selected networks: default action Deny, no IP rule; the per-run rule is lib/StateFirewall.ps1)"
+        },
+        "networkAcls.bypass": {
+          "value": "AzureServices",
+          "learn": "https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security#grant-access-to-trusted-azure-services"
+        }
+      }
+    },
+    "blob_service": {
+      "api_version": "2023-05-01",
+      "learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/blob-services/set-service-properties?view=rest-storagerp-2023-05-01 (PUT .../blobServices/default, body {properties:{isVersioningEnabled}})",
+      "properties": {
+        "isVersioningEnabled": {
+          "value": true,
+          "learn": "https://learn.microsoft.com/en-us/azure/storage/blobs/versioning-enable (a state file overwritten by mistake is recoverable)"
+        }
+      }
+    },
+    "containers": {
+      "api_version": "2023-05-01",
+      "list_learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/blob-containers/list?view=rest-storagerp-2023-05-01",
+      "create_learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/blob-containers/create?view=rest-storagerp-2023-05-01 (PUT .../blobServices/default/containers/{name}, body {properties:{publicAccess:None}})",
+      "public_access": "None",
+      "names": {
+        "state": {
+          "from": "data/terraform.json backend.config_fixed.container_name",
+          "why": "the Terraform state file"
+        },
+        "prior": {
+          "from": "data/singletons.json record.container",
+          "why": "the write-once prior records (W3)"
+        }
+      }
+    },
+    "data_role": {
+      "name": "Storage Blob Data Contributor",
+      "id": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+      "api_version": "2022-04-01",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-contributor",
+      "backend_learn": "https://developer.hashicorp.com/terraform/language/backend/azurerm#authenticating-using-microsoft-entra-id (use_azuread_auth needs a blob data role on the account; the account key is never used)",
+      "list_learn": "https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-scope?view=rest-authorization-2022-04-01 ($filter=atScope())",
+      "create_learn": "https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/create?view=rest-authorization-2022-04-01",
+      "principals": {
+        "stamp": "ServicePrincipal",
+        "operator": "User"
+      }
+    },
+    "operator_roles": {
+      "comment": "N1: before any write, the operator must hold one of these on the subscription (or above it) or on the state resource group; role assignments cannot be made otherwise, and bootstrap refuses with nothing created.",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-rest#prerequisites (Owner or User Access Administrator)",
+      "list_learn": "https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-subscription?view=rest-authorization-2022-04-01 ($filter=assignedTo('{objectId}'): direct, group-transitive and inherited)",
+      "me_learn": "https://learn.microsoft.com/en-us/graph/api/user-get?view=graph-rest-1.0 (GET /me?$select=id: the operator's object id)",
+      "role_definition_ids": {
+        "8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner",
+        "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9": "User Access Administrator"
+      }
+    }
+  },
+  "groups": {
+    "comment": "Security groups (mailEnabled false, securityEnabled true) found or created by display name under the operator's sign-in. values_key: where the operator copies the printed id. Design 3.2(b): the operator is a member of stamp-admin (stamp plan refuses otherwise, data/gates.json operator). The device group collects the stamp's devices (modules/intune assignments); nothing is added to it here.",
+    "learn": {
+      "list": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0",
+      "create": "https://learn.microsoft.com/en-us/graph/api/group-post-groups?view=graph-rest-1.0",
+      "members": "https://learn.microsoft.com/en-us/graph/api/group-list-members?view=graph-rest-1.0",
+      "add_member": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0 (POST /groups/{id}/members/$ref, body {@odata.id})"
+    },
+    "stamp_admin": {
+      "display_name": "Stamp admins",
+      "mail_nickname": "stampadmins",
+      "description": "Operators of the avd-stamp. Outside the stamp state.",
+      "values_key": "stamp_admin_group_id",
+      "operator_is_member": true
+    },
+    "device": {
+      "display_name": "Stamp devices",
+      "mail_nickname": "stampdevices",
+      "description": "Devices the avd-stamp policies target. Outside the stamp state.",
+      "values_key": "device_group_id",
+      "operator_is_member": false
+    },
+    "emergency_values_key": "emergency_group_id",
+    "emergency_from": "stamp breakglass (data/breakglass.json)"
   }
 }

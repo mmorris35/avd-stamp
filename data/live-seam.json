@@ -1,0 +1,9 @@
+{
+  "comment": "The live-seam check (ci/live-seam.ps1; J8b review B1, J10, J10b check 5). markers: the words that mark a placeholder or a stub, matched case-insensitively in every file under the scan roots (recursive) and the listed files; tests/ is never scanned (its twins carry the words on purpose). The count outside known_unbuilt must be 0. known_unbuilt: the files allowed to carry a marker today, each with its reason; the check prints them and asserts each still carries a marker (a stale entry is a finding too). An unlisted hit fails the check; the -Twin run proves that with a copy of the tree carrying one.",
+  "markers": ["not built", "notbuilt", "not-built", "Stub:"],
+  "scan": ["lib", "ops", "signers", "modules", "stamp.ps1", "cycle.ps1"],
+  "known_unbuilt": [
+    { "path": "signers/tpm.ps1", "reason": "S2", "detail": "the TPM signer is not built until spike S2 passes; every method refuses by name, which blocks every profile except personal-research (data/profiles.json allowed_signers lists the software signer for that profile only)" },
+    { "path": "modules/identity/main.tf", "reason": "J11 fence", "detail": "the workload-identity location fence (design 11 V2, 18.1) is NOT built: no Conditional Access policy limits the stamp identity's sign-ins to allowed_ip_ranges, so it can sign in from anywhere. Blocks every profile except personal-research, and any live use beyond the test tenant. Built in J11." }
+  ]
+}

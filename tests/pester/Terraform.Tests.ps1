@@ -391,14 +391,16 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
-        ($out -join "`n") | Should -Match 'hits \(case-insensitive\) in lib/, ops/, stamp.ps1, cycle.ps1 = 0'
+        ($out -join "`n") | Should -Match 'marker hits \(not built, notbuilt, not-built, Stub:; case-insensitive\) in lib, ops, signers, modules, stamp.ps1, cycle.ps1 outside the known-unbuilt list = 0'
+        ($out -join "`n") | Should -Match 'known unbuilt \(data/live-seam.json, printed, not counted\): signers/tpm.ps1 \[S2\]'
         ($out -join "`n") | Should -Match "'exit 69' in stamp.ps1 = 0"
         ($out -join "`n") | Should -Match 'smoke stamp bootstrap exit 2'
     }
-    It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back, the check fails by name' {
+    It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back (a) and an unlisted Stub: line (b), the check fails by name both times' {
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') -Twin 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
-        ($out -join "`n") | Should -Match 'twin: ok'
+        ($out -join "`n") | Should -Match 'twin \(a\): ok'
+        ($out -join "`n") | Should -Match 'twin \(b\): ok \(the check failed by name: an unlisted ''Stub:'' in lib/Common.ps1, 1 finding\)'
     }
 }
