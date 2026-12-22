@@ -372,7 +372,7 @@ function New-FakeClients {
     $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create) -> @{ Signer; Info }; the fake world's one key.
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
-    $signer | Add-Member ScriptMethod Pair { param([hashtable] $values, [bool] $create) Get-FakeSignerPair }
+    $signer | Add-Member ScriptMethod Pair { param([hashtable] $values, [bool] $create) $null = $values; $null = $create; Get-FakeSignerPair }
     return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock }
 }
 

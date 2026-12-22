@@ -106,8 +106,9 @@ if (-not $Twin) {
     exit 0
 }
 
-# The twin: a copy of the tracked tree with a not-built client in place of the first live call (Arm: the account guard is the
-# first thing stamp plan does). The check against the copy must fail by name.
+# The twin: a copy of the tracked tree with a not-built client in place of the first live call (J10: the bootstrap client, whose
+# AccountShow is the first thing stamp bootstrap does and whose List is the first thing stamp plan does once the values file
+# names a client_id). The check against the copy must fail by name: the count and a smoke naming the placeholder.
 $copy = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-live-seam-twin-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $copy | Out-Null
 try {
@@ -121,8 +122,8 @@ try {
     }
     $seam = Join-Path $copy 'lib' 'Clients.ps1'
     $text = Get-Content -LiteralPath $seam -Raw
-    $liveArm = 'arm       = New-LiveArmClient -Transport $stamp -Values $Values'
-    if (-not $text.Contains($liveArm)) { Write-Host "live-seam twin: lib/Clients.ps1 no longer builds the Arm client as expected; update ci/live-seam.ps1"; exit 1 }
+    $liveArm = 'bootstrap = New-BootstrapClient -Transport $Transport -AzInvoker $AzInvoker -Sleeper $Sleeper'
+    if (-not $text.Contains($liveArm)) { Write-Host "live-seam twin: lib/Clients.ps1 no longer builds the bootstrap client as expected; update ci/live-seam.ps1"; exit 1 }
     $helper = @"
 function $marker {
     param([Parameter(Mandatory)][string] `$Name, [Parameter(Mandatory)][string[]] `$Methods)
@@ -132,12 +133,12 @@ function $marker {
 }
 function New-StampClients {
 "@
-    $text = $text.Replace('function New-StampClients {', $helper).Replace($liveArm, "arm       = $marker -Name 'Arm' -Methods 'GetAccount', 'ListStampResources'")
+    $text = $text.Replace('function New-StampClients {', $helper).Replace($liveArm, "bootstrap = $marker -Name 'Bootstrap' -Methods 'Invoke', 'List', 'AccountShow'")
     Set-Content -LiteralPath $seam -Value $text -Encoding utf8 -NoNewline
     $findings = @(Test-LiveSeam -Root $copy)
     foreach ($f in $findings) { Write-Host "live-seam twin: finding (expected): $f" }
     $countNamed = @($findings | Where-Object { $_ -like 'not-built client in the live tree:*' }).Count
-    $smokeNamed = @($findings | Where-Object { $_ -like 'smoke: stamp plan refused at a not-built client' }).Count
+    $smokeNamed = @($findings | Where-Object { $_ -like 'smoke: stamp bootstrap refused at a placeholder' }).Count
     if ($countNamed -ge 1 -and $smokeNamed -eq 1) { Write-Host "live-seam twin: ok (the check failed by name: count $countNamed, smoke named 'not built')"; exit 0 }
     Write-Host "live-seam twin: FAILED: the check let a not-built client through (count findings $countNamed, smoke findings $smokeNamed)"
     exit 1
