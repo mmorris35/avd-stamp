@@ -5,40 +5,25 @@ BeforeAll {
     function New-Reader { param([string[]] $Lines) $q = [System.Collections.Queue]::new($Lines); return { param($prompt) Write-Debug "prompt: $prompt"; if ($q.Count) { $q.Dequeue() } else { '' } }.GetNewClosure() }
 }
 
-Describe 'Confirm-TypedTenant (apply): domain AND tenant id must match Graph' {
+Describe 'Assert-ValuesTenant: the tenant id comes from the values file and is compared with Graph; nobody types it' {
     BeforeEach { $script:w = New-TestWorld; $script:clients = New-FakeClients }
-    It 'accepts the exact domain and tenant id the fake Graph returns' {
-        $r = Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @($Typed.domain, $Typed.tenant))
-        $r.tenant_id | Should -Be $Typed.tenant
+    It 'accepts the values file''s tenant and returns its id' {
+        (Assert-ValuesTenant -Graph $clients.graph -TenantId $Typed.tenant).tenant_id | Should -Be $Typed.tenant
     }
-    It 'tolerates surrounding whitespace only' {
-        { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @(" $($Typed.domain) ", "$($Typed.tenant)`t")) } | Should -Not -Throw
+    It 'twin: a values file naming another tenant refuses by name, naming both ids and the domain' {
+        $e = { Assert-ValuesTenant -Graph $clients.graph -TenantId '99999999-2222-3333-4444-555555555555' } | Should -Throw -PassThru
+        $e.Exception.Reason | Should -Be 'tenant-mismatch'
+        $e.Exception.Message | Should -Match "example\.onmicrosoft\.com \($($Typed.tenant)\).*99999999-2222"
     }
-    It 'twin: wrong domain refuses by name' {
-        $e = { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @('other.onmicrosoft.com', $Typed.tenant)) } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'confirm-domain-mismatch'
-        $e.Exception.Message | Should -Match 'typed domain does not match'
-    }
-    It 'twin: wrong tenant id refuses by name' {
-        $e = { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @($Typed.domain, '99999999-2222-3333-4444-555555555555')) } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'confirm-tenant-id-mismatch'
-    }
-    It 'twin: empty domain refuses by name' {
-        $e = { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @('', $Typed.tenant)) } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'confirm-domain-empty'
-    }
-    It 'twin: empty tenant id refuses by name' {
-        $e = { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @($Typed.domain, '   ')) } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'confirm-tenant-id-empty'
-    }
-    It 'twin: the domain alone is not enough (the id is asked second, so a wrong id still refuses)' {
-        $e = { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @($Typed.domain)) } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'confirm-tenant-id-empty'
+    It 'twin: a values file with no tenant id refuses by name' {
+        ({ Assert-ValuesTenant -Graph $clients.graph -TenantId '' } | Should -Throw -PassThru).Exception.Reason | Should -Be 'tenant-mismatch'
     }
     It 'refuses when Graph returns no usable organization' {
         Edit-FakeState { param($s) $s.organization.tenant_id = 'not-a-guid' }
-        $e = { Confirm-TypedTenant -Graph $clients.graph -Reader (New-Reader @($Typed.domain, 'not-a-guid')) } | Should -Throw -PassThru
-        $e.Exception.Reason | Should -Be 'graph-organization-invalid'
+        ({ Assert-ValuesTenant -Graph $clients.graph -TenantId 'not-a-guid' } | Should -Throw -PassThru).Exception.Reason | Should -Be 'graph-organization-invalid'
+    }
+    It 'no code asks for a tenant domain or id: the prompts in data are the phrases'' only' {
+        @((Get-StampData 'confirmations').prompts.Keys | Sort-Object) | Should -Be @('apply', 'enable_location_policy', 'phrase')
     }
 }
 
@@ -52,7 +37,7 @@ Describe 'Confirm-TypedPhrase (undo, enforce): phrases are data' {
         Confirm-TypedPhrase -Name $name -Reader (New-Reader @($phrases[$name])) | Should -BeTrue
     }
     It 'twin: wrong phrase for <name> refuses by name' -ForEach @(@{ name = 'undo' }, @{ name = 'enforce' }) {
-        $e = { Confirm-TypedPhrase -Name $name -Reader (New-Reader @('yes')) } | Should -Throw -PassThru
+        $e = { Confirm-TypedPhrase -Name $name -Reader (New-Reader @('no')) } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'confirm-phrase-mismatch'
         $e.Exception.Message | Should -Match $name
     }
@@ -80,24 +65,31 @@ Describe 'Confirm-TypedPhrase (undo, enforce): phrases are data' {
 
 Describe 'apply through stamp.ps1 reads the typed lines from stdin (end-to-end)' {
     BeforeEach { $script:w = New-TestWorld; Invoke-Stamp -Verb plan -Values $w.values | Out-Null }
-    It 'twin: a wrong domain on stdin refuses apply and writes a refused read-back' {
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @('wrong.example', $Typed.tenant)
+    It 'twin: no yes on stdin refuses apply and writes a refused read-back; the tenant was printed before the question' {
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @('no')
         $r.exit | Should -Be 2
-        $r.output | Should -Match 'typed domain does not match'
+        $r.output | Should -Match 'tenant: example\.onmicrosoft\.com \(11111111-2222-3333-4444-555555555555\)'
         (Get-LatestReadback $w).result | Should -Be 'refused'
-        (Get-LatestReadback $w).refusal | Should -Be 'confirm-domain-mismatch'
+        (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-mismatch'
+        (Get-LatestReadback $w).counts.resources_changed | Should -Be 0
     }
-    It 'both values right lets apply proceed' {
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)
+    It 'yes lets apply proceed' {
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
         $r.exit | Should -Be 0
         (Get-LatestReadback $w).tenant_id | Should -Be $Typed.tenant
     }
-    It 'undo needs the tenant pair, the undo phrase from data, and (for customer-enclave) the extra phrase' {
-        Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant) | Out-Null
-        $bad = Invoke-Stamp -Verb undo -Values $w.values -Typed @($Typed.domain, $Typed.tenant, 'please')
+    It 'twin: Graph answering for another tenant than the values file refuses apply by name before the question' {
+        Edit-FakeState { param($s) $s.organization.tenant_id = '99999999-9999-9999-9999-999999999999' }
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'tenant-mismatch'
+    }
+    It 'undo needs the undo phrase from data and (for customer-enclave) the extra phrase' {
+        Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply) | Out-Null
+        $bad = Invoke-Stamp -Verb undo -Values $w.values -Typed @('please')
         $bad.exit | Should -Be 2
         $bad.output | Should -Match 'does not match the undo phrase'
-        $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed @($Typed.domain, $Typed.tenant, $phrases.undo)
+        $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed @($phrases.undo)
         $ok.exit | Should -Be 0
     }
 }

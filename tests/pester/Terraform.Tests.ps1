@@ -339,14 +339,14 @@ Describe 'check 3 (J7 owner N1): the plan summary names every Conditional Access
 Describe 'check 3 twin (end-to-end on the fakes): a policy hand-set to report-only after enforce is named BEFORE the typed apply confirmation' {
     BeforeAll {
         $script:Phrases = (Get-StampData 'confirmations').phrases
-        $script:ApplyTyped = @($Typed.domain, $Typed.tenant)
+        $script:ApplyTyped = @($Typed.apply)
     }
     It 'stamp plan records and prints "will re-enable: <name>"; stamp apply prints it before the prompt and the refusal; the policy is untouched' {
         $w = New-TestWorld
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $script:ApplyTyped
         $a.exit | Should -Be 0 -Because $a.output
-        $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed ($script:ApplyTyped + @([string] $script:Phrases.enforce))
+        $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed @([string] $script:Phrases.enforce)
         $e.exit | Should -Be 0 -Because $e.output
         $name = "stamp: $((Get-StampData 'ca-templates').templates['block-legacy-auth'].display_name)"
         Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $name) { $p.state = 'enabledForReportingButNotEnforced' } } }
@@ -360,11 +360,11 @@ Describe 'check 3 twin (end-to-end on the fakes): a policy hand-set to report-on
         $n = @((Read-FakeState).calls).Count
         $apply = Invoke-Stamp -Verb apply -Values $w.values -Typed @('')
         $apply.exit | Should -Be 2
-        (Get-LatestReadback $w).refusal | Should -Be 'confirm-domain-empty'
+        (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-empty'
         $lines = @($apply.lines)
         $summaryAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match [regex]::Escape("will re-enable: $name") })
-        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'Type the tenant' })
-        $refusalAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'no tenant domain was typed' })
+        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'Apply this plan to the tenant named above' })
+        $refusalAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'no phrase was typed for apply' })
         $summaryAt.Count | Should -Be 1
         $promptAt.Count | Should -BeGreaterThan 0
         $refusalAt.Count | Should -BeGreaterThan 0

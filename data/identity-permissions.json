@@ -52,7 +52,7 @@
       "name": "Organization.Read.All",
       "id": "498476ce-e0fe-48b0-b801-37ba7e2685c6",
       "scope": "tenant",
-      "reason": "Read subscribedSkus for the Workload ID licence pre-check (fleet-test profile only).",
+      "reason": "Read subscribedSkus: the plan-time licence gate (data/gates.json licences, product profile) and the Workload ID licence pre-check (fleet-test profile). Read only.",
       "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference#organizationreadall"
     },
     {
@@ -132,7 +132,8 @@
         "DeviceManagementConfiguration.ReadWrite.All",
         "DeviceManagementApps.ReadWrite.All",
         "Group.Read.All",
-        "Device.Read.All"
+        "Device.Read.All",
+        "Organization.Read.All"
       ],
       "azure_roles": [
         "Contributor",

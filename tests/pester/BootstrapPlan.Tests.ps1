@@ -128,28 +128,31 @@ Describe 'permission profiles in the plan (fleet identity design v2 sections 1 a
         $script:Frozen = Join-Path $PSScriptRoot 'fixtures' 'identity-permissions.32d56b0.json'
         $script:PlanArgs = @{ DisplayName = 'stamp identity (test)'; Certificate = $script:Pair.Info.Certificate; SubscriptionId = $script:TestSubscriptionId; ResourceGroupName = 'rg-stamp-test' }
     }
-    It 'product: the plan is byte for byte the one the 32d56b0 code built from the 32d56b0 data plus exactly one step, the J9 Device.Read.All grant, by default and with -Profile product' {
-        # J9 added Device.Read.All to the product profile (the enforce gate reads the VM's device). The frozen plan is the
-        # 32d56b0 product plan; today's plan must equal it once that ONE grant step is removed, and must carry exactly that step.
-        $deviceReadAll = '7438b122-aefc-4978-80ed-43db9fcc7715'
-        function Remove-DeviceGrant {
+    It 'product: the plan is byte for byte the one the 32d56b0 code built from the 32d56b0 data plus exactly two grants (J9 Device.Read.All, the licence gate''s Organization.Read.All), by default and with -Profile product' {
+        # The frozen plan is the 32d56b0 product plan; today's plan must equal it once the grants added since are removed, and
+        # must carry exactly those: Device.Read.All (the enforce gate reads the VM's device) and Organization.Read.All (plan's
+        # licence gate reads /subscribedSkus).
+        $added = [ordered]@{ 'Device.Read.All' = '7438b122-aefc-4978-80ed-43db9fcc7715'; 'Organization.Read.All' = '498476ce-e0fe-48b0-b801-37ba7e2685c6' }
+        function Remove-AddedGrants {
             param($Plan)
-            $extra = @($Plan.Steps | Where-Object { $_.Purpose -eq 'Grant application permission Device.Read.All (admin consent as an app role assignment)' })
-            $extra.Count | Should -Be 1
-            [string] $extra[0].Body.appRoleId | Should -Be $deviceReadAll
-            $extra[0].SaveAs | Should -Be 'grant:Device.Read.All'
-            $Plan.Steps = @($Plan.Steps | Where-Object { $_.SaveAs -ne 'grant:Device.Read.All' })
-            # The application body lists the same permission under requiredResourceAccess (one Role entry): remove exactly that one.
-            $app = @($Plan.Steps | Where-Object { $_.SaveAs -eq 'application' })[0]
-            $access = @($app.Body.requiredResourceAccess[0].resourceAccess)
-            @($access | Where-Object { [string] $_.id -eq $deviceReadAll }).Count | Should -Be 1
-            $app.Body.requiredResourceAccess[0].resourceAccess = @($access | Where-Object { [string] $_.id -ne $deviceReadAll })
+            foreach ($name in $added.Keys) {
+                $extra = @($Plan.Steps | Where-Object { $_.Purpose -eq "Grant application permission $name (admin consent as an app role assignment)" })
+                $extra.Count | Should -Be 1
+                [string] $extra[0].Body.appRoleId | Should -Be $added[$name]
+                $extra[0].SaveAs | Should -Be "grant:$name"
+                $Plan.Steps = @($Plan.Steps | Where-Object { $_.SaveAs -ne "grant:$name" })
+                # The application body lists the same permission under requiredResourceAccess (one Role entry): remove exactly that one.
+                $app = @($Plan.Steps | Where-Object { $_.SaveAs -eq 'application' })[0]
+                $access = @($app.Body.requiredResourceAccess[0].resourceAccess)
+                @($access | Where-Object { [string] $_.id -eq $added[$name] }).Count | Should -Be 1
+                $app.Body.requiredResourceAccess[0].resourceAccess = @($access | Where-Object { [string] $_.id -ne $added[$name] })
+            }
             return $Plan
         }
         $then = New-IdentityBootstrapPlan32d56b0 @PlanArgs -PermissionsPath $script:Frozen | ConvertTo-Json -Depth 12
-        $then | Should -Not -Match $deviceReadAll -Because 'the frozen plan predates J9'
-        $default = Remove-DeviceGrant (New-IdentityBootstrapPlan @PlanArgs) | ConvertTo-Json -Depth 12
-        $named = Remove-DeviceGrant (New-IdentityBootstrapPlan @PlanArgs -Profile product) | ConvertTo-Json -Depth 12
+        foreach ($id in $added.Values) { $then | Should -Not -Match $id -Because 'the frozen plan predates it' }
+        $default = Remove-AddedGrants (New-IdentityBootstrapPlan @PlanArgs) | ConvertTo-Json -Depth 12
+        $named = Remove-AddedGrants (New-IdentityBootstrapPlan @PlanArgs -Profile product) | ConvertTo-Json -Depth 12
         $then.Length | Should -BeGreaterThan 1000
         $default | Should -BeExactly $then
         $named | Should -BeExactly $then

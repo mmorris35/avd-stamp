@@ -278,7 +278,7 @@ function Get-FleetPolicy {
 }
 
 function New-FleetOrganizationReader {
-    # Adapter so the typed confirmation is lib/Confirm.ps1's Confirm-TypedTenant, unchanged: GetOrganization() from
+    # Adapter so the tenant check is lib/Confirm.ps1's Assert-ValuesTenant, unchanged: GetOrganization() from
     # Graph GET /organization (id, verifiedDomains[].isDefault).
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Urls)
     $o = [pscustomobject]@{ Client = $Client; Url = $Urls.organization }
@@ -294,7 +294,7 @@ function New-FleetOrganizationReader {
 
 function Enable-FleetLocationPolicy {
     # Design v2 section 4 step 6, last bullet: report-only -> on, ONLY after the step 7 proof, as its own run
-    # (-EnableLocationPolicy), after the operator types the tenant's default domain and id (lib/Confirm.ps1). Refuses
+    # (-EnableLocationPolicy), after the tenant id matches the values file and the operator confirms (lib/Confirm.ps1). Refuses
     # unless exactly one policy has the name, it is still report-only, and it targets exactly the identity's own
     # service principal.
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Values, [Parameter(Mandatory)] $Rules, [scriptblock] $Reader)
@@ -311,8 +311,8 @@ function Enable-FleetLocationPolicy {
         throw (New-Refusal 'fleet-policy-scope' "the policy targets $($targets.Count) service principal(s), not exactly the fleet-test identity")
     }
     $org = New-FleetOrganizationReader -Client $Client -Urls $urls
-    $confirmed = Confirm-TypedTenant -Graph $org -Reader $Reader
-    if ([string] $confirmed.tenant_id -cne [string] $Values.tenant_id) { throw (New-Refusal 'fleet-tenant-mismatch' 'Graph /organization is not the values file tenant') }
+    Assert-ValuesTenant -Graph $org -TenantId ([string] $Values.tenant_id) | Out-Null
+    Confirm-TypedPhrase -Name 'enable_location_policy' -Reader $Reader | Out-Null
     $id = [string] (Get-FleetProperty $pol[0] 'id')
     $null = $Client.Invoke('PATCH', "$($urls.policies)/$id", ([ordered]@{ state = [string] $ca.enabled_state } | ConvertTo-Json -Compress))
     $after = [string] (Get-FleetProperty ($Client.Invoke('GET', "$($urls.policies)/$id", $null)) 'state')

@@ -1,5 +1,11 @@
 {
   "comment": "Per-run state-account network rule (design v1k section 3.4). Azure storage IP rules have no names, so the stamp owns a rule only through a write-once run record (<state_dir>/firewall/<run_id>.json) written before the add. Every run first removes the addresses named in leftover records (never an address the account had before the run), adds the operator's egress address, and removes it on exit. public_network_access_between_runs is what the account is restored to. One run per account at a time: a per-account lock file in <state_dir>/firewall/ is held for the whole run. Caveat: if an operator later adds by hand the same address a crashed run recorded, the next run's cleanup removes it (the record names it as the stamp's).",
   "public_network_access_between_runs": "Disabled",
-  "public_network_access_during_run": "Enabled"
+  "public_network_access_during_run": "Enabled",
+  "probe": {
+    "comment": "After the rule is added, the blob endpoint is asked until it answers 200: a firewall change, and a data role bootstrap has just assigned, both take time to reach the data plane. Only a 403 is waited on; any other answer refuses at once, and a 403 still there after the last attempt refuses by name with its code. Role assignments: Learn says up to 10 minutes.",
+    "attempts": 40,
+    "wait_seconds": 15,
+    "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/troubleshooting#symptom---role-assignment-changes-are-not-being-detected"
+  }
 }

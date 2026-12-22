@@ -9,7 +9,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
     }
     It 'adds the operator egress rule for the body and removes it after, restoring Disabled, with no record left' {
         $box = @{ seen = $null; rec = $null }
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body {
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body {
             $s = Read-FakeState; $box.seen = @($s.storage.ststampexample.rules)
             $box.rec = Get-Content -LiteralPath (Join-Path $recDir 'abcdef012345.json') -Raw | ConvertFrom-Json -AsHashtable
             $s.storage.ststampexample.public_network_access
@@ -25,13 +25,13 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         $rb.state_network.public_network_access | Should -Be 'Disabled'
     }
     It 'removes the rule even when the body throws (finally)' {
-        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { throw 'boom' } } | Should -Throw 'boom'
+        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { throw 'boom' } } | Should -Throw 'boom'
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
         (Read-FakeState).storage.ststampexample.public_network_access | Should -Be 'Disabled'
     }
     It 'twin [B3]: AddIpRule throws, and the account still ends Disabled' {
         Edit-FakeState { param($s) $s.add_ip_rule_throws = $true }
-        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw '*AddIpRule failed*'
+        { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { 1 } } | Should -Throw '*AddIpRule failed*'
         (Read-FakeState).storage.ststampexample.public_network_access | Should -Be $fw.public_network_access_between_runs
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
     }
@@ -40,7 +40,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         @{ run_id = 'deadbeef0000'; account = 'ststampexample'; ip = '198.51.100.7'; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir 'deadbeef0000.json')
         Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }) }
         Start-StampLogCapture
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } | Out-Null
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { 1 } | Out-Null
         $rb.state_network.leftover_rules_removed | Should -Be 1
         (Get-StampLogLines) -join "`n" | Should -Match 'removed leftover rule for 198\.51\.100\.7 \(run deadbeef0000'
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
@@ -50,7 +50,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         New-Item -ItemType Directory -Path $recDir -Force | Out-Null
         @{ run_id = 'deadbeef0000'; account = 'ststampexample'; ip = '198.51.100.7'; preexisting = $false } | ConvertTo-Json | Set-Content (Join-Path $recDir 'deadbeef0000.json')
         Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.9'; action = 'Allow' }, @{ value = '198.51.100.7'; action = 'Allow' }) }
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } | Out-Null
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { 1 } | Out-Null
         $rules = @((Read-FakeState).storage.ststampexample.rules)
         $rules.Count | Should -Be 1
         $rules[0].value | Should -Be '198.51.100.9'
@@ -58,7 +58,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
     }
     It 'twin [B2]: an operator rule that equals the egress address is preexisting: nothing added, nothing removed' {
         Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '203.0.113.10'; action = 'Allow' }) }
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 1 } | Out-Null
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 1 } | Out-Null
         $rules = @((Read-FakeState).storage.ststampexample.rules)
         $rules.Count | Should -Be 1
         $rules[0].value | Should -Be '203.0.113.10'
@@ -78,13 +78,13 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         Test-Path (Join-Path $recDir 'deadbeef0000.json') | Should -BeTrue
     }
     It 'the fake models Azure: rules carry no name' {
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body {
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body {
             (Read-FakeState).storage.ststampexample.rules[0].ContainsKey('name') | Should -BeFalse
         } | Out-Null
     }
     It 'twin: an egress change mid-run names the 403 cause (v1k 3.4 [K])' {
         Edit-FakeState { param($s) $s.egress_after_body = '198.51.100.200' }
-        $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { $c.terraform.Apply('x') } } | Should -Throw -PassThru
+        $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { $c.terraform.Apply('x') } } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'egress-changed'
         $e.Exception.Message | Should -Match '403'
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
@@ -100,7 +100,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         Edit-FakeState { param($s) $s.storage.ststampexample.rules = @(@{ value = '198.51.100.7'; action = 'Allow' }); $s.storage.ststampexample.public_network_access = 'Enabled' }
         $held = Lock-StateAccount -Account ststampexample -StateDir $sd
         try {
-            $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw -PassThru
+            $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { 1 } } | Should -Throw -PassThru
             $e.Exception.Reason | Should -Be 'state-run-in-progress'
         } finally { $held.Dispose() }
         @((Read-FakeState).storage.ststampexample.rules)[0].value | Should -Be '198.51.100.7'
@@ -108,12 +108,24 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
         Test-Path (Join-Path $recDir 'first0000000.json') | Should -BeTrue
     }
     It '[R1] the lock is released after a run, so the next run proceeds' {
-        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } | Out-Null
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { 1 } | Out-Null
         $l = Lock-StateAccount -Account ststampexample -StateDir $sd; $l.Dispose()
+    }
+    It 'waits while the rule or a new data role reaches the data plane: a 403 is asked again, then the body runs' {
+        Edit-FakeState { param($s) $s.probe_lag = 3 }
+        Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock $c.clock -Body { 'ran' } | Should -Be 'ran'
+        @((Read-FakeState).calls | Where-Object { $_ -eq "sleep $((Get-StampData 'state-firewall').probe.wait_seconds)" }).Count | Should -Be 3
+    }
+    It 'twin: a 403 that never clears refuses by name after the data attempts, and the rule is removed' {
+        Edit-FakeState { param($s) $s.probe_lag = 9999 }
+        ({ Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock $c.clock -Body { 1 } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'state-probe-failed'
+        @((Read-FakeState).calls | Where-Object { $_ -like 'sleep *' }).Count | Should -Be ([int] (Get-StampData 'state-firewall').probe.attempts - 1)
+        @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
+        (Read-FakeState).storage.ststampexample.public_network_access | Should -Be 'Disabled'
     }
     It 'refuses when the egress address cannot be read' {
         Edit-FakeState { param($s) $s.egress = '' }
-        ({ Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Body { 1 } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'egress-unreadable'
+        ({ Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { 1 } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'egress-unreadable'
     }
 }
 
@@ -124,7 +136,7 @@ Describe 'twin: a run killed mid-way leaves a rule; the next run removes it and 
         Edit-FakeState { param($s) $s.apply_delay_seconds = 60 }
         $pwsh = (Get-Process -Id $PID).Path
         $typedFile = Join-Path $w.root 'typed.txt'
-        Set-Content -LiteralPath $typedFile -Value "$($Typed.domain)`n$($Typed.tenant)`n"
+        Set-Content -LiteralPath $typedFile -Value "$($Typed.apply)`n"
         $proc = Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $StampScript, 'apply', '-Values', $w.values) -RedirectStandardInput $typedFile -RedirectStandardOutput (Join-Path $w.root 'out.txt') -RedirectStandardError (Join-Path $w.root 'err.txt') -PassThru -WorkingDirectory $RepoRoot
         try {
             $deadline = (Get-Date).AddSeconds(45)

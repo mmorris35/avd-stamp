@@ -38,11 +38,15 @@ module "ca" {
   enforced                          = var.ca_enforced
 }
 
+# The resource group is bootstrap's (data/bootstrap.json stamp_resource_group): the stamp identity's roles are scoped to it,
+# so it exists before the first plan and stays after undo. The tag is what readback, enforce and verify-clean list by.
 module "avd" {
   source = "./modules/avd"
 
-  resource_group_name = var.resource_group_name
-  location            = var.location
+  resource_group_name   = var.resource_group_name
+  create_resource_group = false
+  location              = var.location
+  tags                  = { (local.gates.verify_clean.tag_key) = var.resource_group_name }
 }
 
 module "intune" {

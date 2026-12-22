@@ -58,25 +58,19 @@ if ($Live) {
     if ([string]::IsNullOrWhiteSpace($expectedTenant)) { Write-Error -Message "refused: live-values-missing-key: the values file has no 'tenant_id' (data/gates.json values_keys account_guard)" -ErrorAction Continue; exit 2 }
     $confirm = Get-StampData 'confirmations'
     $prompts = $confirm.prompts
-    Write-Information -MessageData "[cycle] live: profile $($v.profile), mode $($v.mode), tenant $expectedTenant. Type the tenant pair and the undo phrase once; they are handed to apply and undo."
-    $typedDomain = (Read-TypedLine -Prompt ([string] $prompts.domain)).Trim()
-    if ([string]::IsNullOrWhiteSpace($typedDomain)) { Write-Error -Message 'refused: live-domain-empty: no tenant domain was typed' -ErrorAction Continue; exit 2 }
-    $typedTenant = (Read-TypedLine -Prompt ([string] $prompts.tenant_id)).Trim()
-    if ([string]::IsNullOrWhiteSpace($typedTenant)) { Write-Error -Message 'refused: live-tenant-id-empty: no tenant id was typed' -ErrorAction Continue; exit 2 }
-    if ($typedTenant -ne $expectedTenant) { Write-Error -Message 'refused: live-tenant-id-mismatch: the typed tenant id does not equal the values file''s tenant_id; nothing runs against a tenant the values file does not name' -ErrorAction Continue; exit 2 }
-    $typedUndo = (Read-TypedLine -Prompt "$($prompts.phrase) for undo").Trim()
+    Write-Information -MessageData "[cycle] live: profile $($v.profile), mode $($v.mode), tenant $expectedTenant. Every step runs by itself; this asks once, for the undo phrase, before anything starts. The yes apply asks for is given by starting this cycle."
+    $typedUndo = (Read-TypedLine -Prompt "$($prompts.phrase) for undo ($($confirm.phrases.undo))").Trim()
     if ($typedUndo -cne [string] $confirm.phrases.undo) { Write-Error -Message 'refused: live-undo-phrase-mismatch: the typed phrase is not the undo phrase (data/confirmations.json)' -ErrorAction Continue; exit 2 }
     $liveStateDir = Resolve-PriorRecordsDir -Dir ([string] $v.state_dir)
     if (-not $BundleDir) { $BundleDir = Join-Path $liveStateDir 'cycle-bundles' ((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
     New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null
     $pwsh = (Get-Process -Id $PID).Path
     $steps = [System.Collections.Generic.List[object]]::new()
-    $pair = @($typedDomain, $typedTenant)
     $plan = @(
         [ordered]@{ name = 'plan'; verb = 'plan'; typed = @() },
-        [ordered]@{ name = 'apply'; verb = 'apply'; typed = $pair },
+        [ordered]@{ name = 'apply'; verb = 'apply'; typed = @([string] $confirm.phrases.apply) },
         [ordered]@{ name = 'readback'; verb = 'readback'; typed = @() },
-        [ordered]@{ name = 'undo'; verb = 'undo'; typed = ($pair + @($typedUndo)) },
+        [ordered]@{ name = 'undo'; verb = 'undo'; typed = @($typedUndo) },
         [ordered]@{ name = 'verify-clean'; verb = 'verify-clean'; typed = @() }
     )
     $stopped = 0
@@ -121,14 +115,13 @@ $values = Join-Path $root 'values.json'
     # J9: the emergency group id the fake seeds (cross-checked against the group found by name) and the fake VM's device id.
     emergency_group_id = '12121212-1212-1212-1212-121212121212'; vm_device_ids = @('55555555-5555-5555-5555-555555555555')
     # J10: the stamp identity the fake tenant holds (stamp plan resolves client_id to it) and the signer the profile allows.
-    client_id = (Get-FakeStampClientId); signer = 'software'
+    client_id = (Get-FakeStampClientId); signer = 'software'; signer_thumbprint = [string] (Get-FakeSignerPair).Info.Thumbprint
 } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
 if (-not $BundleDir) { $BundleDir = Join-Path $root 'cycle-bundle' }
 New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null
 
 $confirm = Get-StampData 'confirmations'
-$org = (Read-FakeState).organization
-$tenantPair = @([string] $org.default_domain, [string] $org.tenant_id)
+$applyTyped = @([string] $confirm.phrases.apply)
 $pwsh = (Get-Process -Id $PID).Path
 $steps = [System.Collections.Generic.List[object]]::new()
 $failed = 0
@@ -147,12 +140,12 @@ function Invoke-CycleStep {
 }
 
 Invoke-CycleStep -Name 'plan' -Verb plan -ExpectExit 0 | Out-Null
-Invoke-CycleStep -Name 'apply' -Verb apply -Typed $tenantPair -ExpectExit 0 | Out-Null
+Invoke-CycleStep -Name 'apply' -Verb apply -Typed $applyTyped -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'readback' -Verb readback -ExpectExit 0 | Out-Null
-Invoke-CycleStep -Name 'undo' -Verb undo -Typed ($tenantPair + @([string] $confirm.phrases.undo)) -ExpectExit 0 | Out-Null
+Invoke-CycleStep -Name 'undo' -Verb undo -Typed @([string] $confirm.phrases.undo) -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'verify-clean' -Verb verify-clean -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 're-plan' -Verb plan -ExpectExit 0 | Out-Null
-Invoke-CycleStep -Name 're-apply' -Verb apply -Typed $tenantPair -ExpectExit 0 | Out-Null
+Invoke-CycleStep -Name 're-apply' -Verb apply -Typed $applyTyped -ExpectExit 0 | Out-Null
 # Review N2: ONE refused enforce inside the cycle. The fake sign-in log shows reportOnlyFailure for one stamped policy
 # (the operator would have been prompted): enforce must refuse (exit 2) and change nothing.
 $s = Read-FakeState
@@ -160,7 +153,7 @@ $firstPolicy = [string] (@($s.ca_policies | Where-Object { ([string] $_.displayN
 $hit = 0
 foreach ($row in $s.sign_ins) { foreach ($a in @($row.appliedConditionalAccessPolicies)) { if ($a.id -eq $firstPolicy -and $hit -eq 0) { $a.result = 'reportOnlyFailure'; $hit = 1 } } }
 Save-FakeState $s
-Invoke-CycleStep -Name 'enforce (refused)' -Verb enforce -Typed ($tenantPair + @([string] $confirm.phrases.enforce)) -ExpectExit 2 | Out-Null
+Invoke-CycleStep -Name 'enforce (refused)' -Verb enforce -Typed @([string] $confirm.phrases.enforce) -ExpectExit 2 | Out-Null
 $afterRefusal = Read-FakeState
 $sdStillOn = [bool] $afterRefusal.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled
 $anyEnabled = @($afterRefusal.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -eq 'enabled' }).Count
@@ -170,14 +163,14 @@ if (-not $sdStillOn -or $anyEnabled -ne 0) { $failed++ }
 $s = Read-FakeState
 foreach ($row in $s.sign_ins) { foreach ($a in @($row.appliedConditionalAccessPolicies)) { if ($a.result -eq 'reportOnlyFailure') { $a.result = [string] $s.signin_result_default } } }
 Save-FakeState $s
-Invoke-CycleStep -Name 'enforce' -Verb enforce -Typed ($tenantPair + @([string] $confirm.phrases.enforce)) -ExpectExit 0 | Out-Null
+Invoke-CycleStep -Name 'enforce' -Verb enforce -Typed @([string] $confirm.phrases.enforce) -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'readback (enforced)' -Verb readback -ExpectExit 0 | Out-Null
 # Review B1 (fix round): a plain plan + apply AFTER the passing enforce. Terraform is the only writer of CA state and the
 # apply carries the recorded flag, so every stamped policy stays enabled, Security Defaults stays off, and the fake
 # Terraform writes no CA state at all (asserted from the fake tenant and its call log, never from text).
 Invoke-CycleStep -Name 're-plan (enforced)' -Verb plan -ExpectExit 0 | Out-Null
 $callsBeforeReapply = @((Read-FakeState).calls).Count
-Invoke-CycleStep -Name 're-apply (enforced)' -Verb apply -Typed $tenantPair -ExpectExit 0 | Out-Null
+Invoke-CycleStep -Name 're-apply (enforced)' -Verb apply -Typed $applyTyped -ExpectExit 0 | Out-Null
 $afterReapply = Read-FakeState
 $sdStillOff = -not [bool] $afterReapply.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled
 $stamped = @($afterReapply.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') })
@@ -186,7 +179,7 @@ $caStateWrites = @($afterReapply.calls | Select-Object -Skip $callsBeforeReapply
 Write-Information -MessageData "[cycle] after the plain re-apply: Security Defaults off = $sdStillOff; stamped policies enabled = $stillEnabled of $($stamped.Count); CA state writes = $caStateWrites (must be 0)"
 if (-not $sdStillOff -or $stamped.Count -eq 0 -or $stillEnabled -ne $stamped.Count -or $caStateWrites -ne 0) { $failed++ }
 # After enforce, Security Defaults is off and undo restores it (the record says on), so no extra phrase is asked.
-Invoke-CycleStep -Name 'undo (after enforce)' -Verb undo -Typed ($tenantPair + @([string] $confirm.phrases.undo)) -ExpectExit 0 | Out-Null
+Invoke-CycleStep -Name 'undo (after enforce)' -Verb undo -Typed @([string] $confirm.phrases.undo) -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'verify-clean (final)' -Verb verify-clean -ExpectExit 0 | Out-Null
 
 # The bundle: every step's run bundle (log + read-back JSON) copied under one dir, plus the step table; scanned for secrets.

@@ -146,9 +146,9 @@ Describe 'ReadWrite.All classifier (property, 400 generated names, seed 20261220
 }
 
 Describe 'permission profiles (fleet identity design v2 sections 1 and 2)' {
-    It 'product is exactly the five rows it held before profiles plus Device.Read.All (J9 enforce gate), in file order, with both Azure roles and no custom role' {
+    It 'product is exactly the five rows it held before profiles plus Device.Read.All (J9 enforce gate) and Organization.Read.All (the licence gate), in file order, with both Azure roles and no custom role' {
         $p = Get-IdentityProfile -Name product
-        @($p.Graph | ForEach-Object name) | Should -Be @('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess', 'DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementApps.ReadWrite.All', 'Group.Read.All', 'Device.Read.All')
+        @($p.Graph | ForEach-Object name) | Should -Be @('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess', 'DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementApps.ReadWrite.All', 'Group.Read.All', 'Device.Read.All', 'Organization.Read.All')
         @($p.Graph | Where-Object { $_.name -eq 'Device.Read.All' })[0].id | Should -Be '7438b122-aefc-4978-80ed-43db9fcc7715'
         @($p.AzureRoles | ForEach-Object name) | Should -Be @('Contributor', 'Role Based Access Control Administrator')
         @($p.CustomRoles).Count | Should -Be 0
