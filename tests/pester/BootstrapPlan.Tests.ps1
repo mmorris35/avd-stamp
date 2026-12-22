@@ -139,6 +139,11 @@ Describe 'permission profiles in the plan (fleet identity design v2 sections 1 a
             [string] $extra[0].Body.appRoleId | Should -Be $deviceReadAll
             $extra[0].SaveAs | Should -Be 'grant:Device.Read.All'
             $Plan.Steps = @($Plan.Steps | Where-Object { $_.SaveAs -ne 'grant:Device.Read.All' })
+            # The application body lists the same permission under requiredResourceAccess (one Role entry): remove exactly that one.
+            $app = @($Plan.Steps | Where-Object { $_.SaveAs -eq 'application' })[0]
+            $access = @($app.Body.requiredResourceAccess[0].resourceAccess)
+            @($access | Where-Object { [string] $_.id -eq $deviceReadAll }).Count | Should -Be 1
+            $app.Body.requiredResourceAccess[0].resourceAccess = @($access | Where-Object { [string] $_.id -ne $deviceReadAll })
             return $Plan
         }
         $then = New-IdentityBootstrapPlan32d56b0 @PlanArgs -PermissionsPath $script:Frozen | ConvertTo-Json -Depth 12

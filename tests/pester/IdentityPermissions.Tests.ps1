@@ -121,13 +121,14 @@ Describe 'ReadWrite.All classifier (property, 400 generated names, seed 20261220
         $suffixes = '.Read.All', '.ReadWrite.All', '.ReadWrite', '.Read', '.ReadBasic.All', '.ReadWrite.OwnedBy', '.Create', '.Send'
         $base = Get-Content -LiteralPath $script:DataPath -Raw | ConvertFrom-Json
         $allow = @($base.readwrite_all_allow_list)
-        $present = @($base.graph_application_permissions | ForEach-Object { ([string] $_.name).ToLowerInvariant() })
+        $present = @($base.graph_application_permissions | ForEach-Object { [string] $_.name })
         $refusedCount = 0; $acceptedCount = 0; $duplicateCount = 0
         for ($i = 0; $i -lt 400; $i++) {
             $name = $resources[$rng.Next($resources.Count)] + $suffixes[$rng.Next($suffixes.Count)]
             if ($rng.Next(10) -eq 0) { $name = $name.ToLowerInvariant() }
-            # A generated name that is already a data row (J9 added Device.Read.All) is the duplicate refusal, not the classifier's.
-            $duplicate = $present -contains $name.ToLowerInvariant()
+            # A generated name that is already a data row (J9 added Device.Read.All) is the duplicate refusal (ordinal, as the
+            # code compares), not the classifier's; its lowercase spelling is a new row the classifier accepts.
+            $duplicate = $present -ccontains $name
             $p = Save-Variant { param($d) $d.graph_application_permissions += (New-Row $name) }
             $threw = $false
             try { Get-IdentityPermissions -Path $p | Out-Null } catch { $threw = $true; $_.Exception.Message | Should -Match $(if ($duplicate) { 'identity-row-duplicate' } else { 'identity-readwrite-all-not-allowed' }) }
