@@ -116,6 +116,14 @@ Every rule below is data (`data/gates.json`): the window, the accepted sign-in r
 - **Run bundle**: every run writes `<state_dir>/bundles/<run_id>/` with the log and the read-back JSON, scanned for secret shapes.
 - **cycle.ps1 -Offline**: plan, apply, readback, undo, verify-clean, re-apply, one refused enforce, a passing enforce, readback, a plain plan + apply after enforce (the policies must stay enabled, Security Defaults off, no CA state write), undo, verify-clean, against the fakes; every step's exit code is asserted.
 
+### The live clients (J8a, J8b)
+
+Behind one seam (`lib/Clients.ps1`), every client has a fake (`tests/pester/fakes/Clients.ps1`, the contract) and a live build, method for method; CI's live-seam check (`ci/live-seam.ps1`) refuses a placeholder in `lib/`, `stamp.ps1` or `cycle.ps1` and proves that `stamp plan` with the fakes unset runs the live seam and refuses at sign-in, never at "not built". Graph, OperatorGraph, Storage, Network and Arm are REST clients ruled by `data/live-clients.json`. Terraform (`lib/clients/Terraform.ps1`, ruled by `data/terraform.json`) runs the pinned CLI (`terraform version -json` must equal the pin) with `-chdir=<repository root>`, `CHECKPOINT_DISABLE=1`, `TF_IN_AUTOMATION=1` and `TF_INPUT=0`: `init` once with the backend names (`state_storage_account`, container `tfstate`, key `avd-stamp.tfstate`, Entra ID auth), then per stage `plan -out=<file>`, `show -json <file>` for the summary, `apply <file>`. The per-run assertion endpoint's URL and token reach Terraform through the child process environment only (`TF_VAR_oidc_request_url` / `TF_VAR_oidc_request_token` for the providers, `ARM_OIDC_REQUEST_URL` / `ARM_OIDC_REQUEST_TOKEN` for the backend), never argv, a second file or the operator's session, and are scrubbed from every logged line. The root inputs (`variables.tf`) are read from the values file as `data/terraform.json` `root_variables` names them (`emergency_group_id`, `vm_device_ids`, `resource_group_name` and the rest); a required one missing refuses by name before any process starts. An optional `terraform_path` names the binary; otherwise `terraform` on PATH.
+
+**Plan summary before the confirmation.** `stamp plan` records, and `stamp apply` prints before the typed tenant pair, every Conditional Access policy whose state the apply would change (`will re-enable: <names>` / `will set report-only: <names>`, from `terraform show -json`), so a policy someone set by hand is never changed back silently.
+
+- **cycle.ps1 -Live -Values <path>**: the operator's first live session (L1): plan, apply, readback, undo, verify-clean as separate `stamp.ps1` processes with the live clients. It refuses by name without a values file, with `STAMP_FAKE_CLIENTS` set, or unless the operator types the tenant pair (the tenant id must equal the values file) and the undo phrase once; the first step with an unexpected exit stops it.
+
 ## Undo
 
 ```mermaid

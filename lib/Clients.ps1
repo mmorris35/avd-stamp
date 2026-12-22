@@ -1,8 +1,10 @@
-# The client seam. Live clients (J8a): Graph, OperatorGraph, Storage, Network and Arm are the REST clients in lib/clients/,
-# method for method with the fakes (tests/pester/fakes/Clients.ps1, the contract); Terraform is still built with
-# New-NotBuiltClient until J8b. Tests set STAMP_FAKE_CLIENTS to a script that defines New-FakeClients.
-# Rules the live clients read: data/live-clients.json (URLs, API versions, caps, retry, egress services); the values file
-# keys it names; the signer data/profiles.json allows for the profile. Tokens live in memory only.
+# The client seam. Live clients (J8a, J8b): Graph, OperatorGraph, Storage, Network and Arm are the REST clients in
+# lib/clients/, Terraform is the CLI client in lib/clients/Terraform.ps1, each method for method with the fakes
+# (tests/pester/fakes/Clients.ps1, the contract). No client is built as a placeholder: the live-seam check (ci/live-seam.ps1)
+# asserts that. Tests set STAMP_FAKE_CLIENTS to a script that defines New-FakeClients.
+# Rules the live clients read: data/live-clients.json (URLs, API versions, caps, retry, egress services) and
+# data/terraform.json (the CLI, the backend names, the root variables, the plan summary); the values file keys they name;
+# the signer data/profiles.json allows for the profile. Tokens live in memory only.
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'clients' 'Http.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Tokens.ps1')
@@ -10,15 +12,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'clients' 'Arm.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Storage.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Network.ps1')
-
-function New-NotBuiltClient {
-    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string[]] $Methods)
-    $client = [pscustomobject]@{ kind = 'live'; name = $Name }
-    foreach ($m in $Methods) {
-        $client | Add-Member -MemberType ScriptMethod -Name $m -Value ([scriptblock]::Create("throw (New-Refusal 'not-built' 'not built yet: live $Name client ($m)')"))
-    }
-    return $client
-}
+. (Join-Path $PSScriptRoot 'clients' 'Terraform.ps1')
 
 function New-WallClock {
     # The live clock. Tests use the fake clock (tests/pester/fakes/Clients.ps1), which advances on Sleep without waiting.
@@ -36,10 +30,10 @@ function New-StampClients {
       the subscription and the resource listing (J7 gates and verify-clean); clock is the wall clock (polls and sign-in windows).
       -Values is the operator's values file (tenant_id, subscription_id, client_id, profile, signer; data/live-clients.json
       values_keys); the live clients read it on their first call, so a set built without it still shows its method surface.
-      -Transport, -AssertionSource, -AzInvoker and -Sleeper exist for the offline tests; the defaults are HttpClient, the
-      profile's signer, the az process and Start-Sleep.
+      -Transport, -AssertionSource, -AzInvoker, -Sleeper, -TerraformRunner and -SignerSource exist for the offline tests; the
+      defaults are HttpClient, the profile's signer, the az process, Start-Sleep, the terraform process and the profile's signer.
     #>
-    param([hashtable] $Values, [scriptblock] $Transport, $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper)
+    param([hashtable] $Values, [scriptblock] $Transport, $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper, [scriptblock] $TerraformRunner, [scriptblock] $SignerSource)
     if ($env:STAMP_FAKE_CLIENTS) {
         # The fake file is dot-sourced by the entry script (a dot-source inside a function dies with the function).
         if (-not (Get-Command New-FakeClients -ErrorAction SilentlyContinue)) { throw (New-Refusal 'fake-clients-missing' "STAMP_FAKE_CLIENTS is set but New-FakeClients is not loaded: $($env:STAMP_FAKE_CLIENTS)") }
@@ -57,7 +51,7 @@ function New-StampClients {
         operator  = New-LiveOperatorGraphClient -Transport $operator
         storage   = New-LiveStorageClient -Transport $stamp -Values $Values
         network   = New-LiveNetworkClient -Transport $stamp
-        terraform = New-NotBuiltClient -Name 'Terraform' -Methods 'Plan', 'Apply', 'Destroy'
+        terraform = New-LiveTerraformClient -Values $Values -Runner $TerraformRunner -SignerSource $SignerSource
         arm       = New-LiveArmClient -Transport $stamp -Values $Values
         clock     = New-WallClock
     }

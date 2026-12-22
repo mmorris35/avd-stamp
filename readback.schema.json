@@ -183,7 +183,8 @@
         "intune_policies_assigned",
         "azure_resources",
         "signins_evaluated",
-        "breakglass_kept"
+        "breakglass_kept",
+        "ca_policies_changing_state"
       ],
       "properties": {
         "resources_planned": {
@@ -255,6 +256,10 @@
           "minimum": 0
         },
         "breakglass_kept": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ca_policies_changing_state": {
           "type": "integer",
           "minimum": 0
         }

@@ -1,0 +1,65 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.15.1",
+  "resource_changes": [
+    {
+      "address": "module.ca.azuread_conditional_access_policy.this[\"block-legacy-auth\"]",
+      "module_address": "module.ca",
+      "mode": "managed",
+      "type": "azuread_conditional_access_policy",
+      "name": "this",
+      "index": "block-legacy-auth",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": {
+        "actions": ["update"],
+        "before": { "id": "cccccccc-0000-0000-0000-000000000003", "display_name": "stamp: Block legacy authentication", "state": "enabledForReportingButNotEnforced" },
+        "after": { "id": "cccccccc-0000-0000-0000-000000000003", "display_name": "stamp: Block legacy authentication", "state": "enabled" },
+        "after_unknown": {}
+      }
+    },
+    {
+      "address": "module.ca.azuread_conditional_access_policy.this[\"mfa-all-users\"]",
+      "module_address": "module.ca",
+      "mode": "managed",
+      "type": "azuread_conditional_access_policy",
+      "name": "this",
+      "index": "mfa-all-users",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": {
+        "actions": ["no-op"],
+        "before": { "id": "cccccccc-0000-0000-0000-000000000001", "display_name": "stamp: MFA for all users (custom strength)", "state": "enabled" },
+        "after": { "id": "cccccccc-0000-0000-0000-000000000001", "display_name": "stamp: MFA for all users (custom strength)", "state": "enabled" },
+        "after_unknown": {}
+      }
+    },
+    {
+      "address": "module.ca.azuread_conditional_access_policy.this[\"sign-in-frequency\"]",
+      "module_address": "module.ca",
+      "mode": "managed",
+      "type": "azuread_conditional_access_policy",
+      "name": "this",
+      "index": "sign-in-frequency",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": { "display_name": "stamp: Sign-in frequency", "state": "enabledForReportingButNotEnforced" },
+        "after_unknown": { "id": true }
+      }
+    },
+    {
+      "address": "module.avd.azurerm_resource_group.this",
+      "module_address": "module.avd",
+      "mode": "managed",
+      "type": "azurerm_resource_group",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/azurerm",
+      "change": {
+        "actions": ["update"],
+        "before": { "name": "rg-stamp-example", "tags": {} },
+        "after": { "name": "rg-stamp-example", "tags": { "stamp": "example" } },
+        "after_unknown": {}
+      }
+    }
+  ]
+}

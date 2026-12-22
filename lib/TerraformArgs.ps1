@@ -40,3 +40,27 @@ function Get-CaStateStage {
     # module.ca at the data parallelism), so there is one definition of how the CA module is applied. Callers wrap in @().
     return @(Get-TerraformApplyStages)[0]
 }
+
+function Get-CaStateChangeLines {
+    # J7 owner N1: the plan summary lines naming every Conditional Access policy whose state the apply would change, from the
+    # rows Plan returns (fake and live alike: id, display_name, from, to). Wording per target state is data/terraform.json
+    # summary.wording; no change is the data none_line. Callers wrap the result in @().
+    param([AllowNull()] $Changes)
+    $rules = (Get-StampData 'terraform').summary
+    $rows = @($Changes | Where-Object { $null -ne $_ })
+    if ($rows.Count -eq 0) { return @([string] $rules.none_line) }
+    $byState = [ordered]@{}
+    foreach ($r in $rows) {
+        $to = [string] (Get-ReadbackField -Object $r -Name 'to')
+        $name = [string] (Get-ReadbackField -Object $r -Name 'display_name')
+        if (-not $name) { $name = [string] (Get-ReadbackField -Object $r -Name 'id') }
+        if (-not $byState.Contains($to)) { $byState[$to] = [System.Collections.Generic.List[string]]::new() }
+        $byState[$to].Add("$name (from $([string] (Get-ReadbackField -Object $r -Name 'from')))")
+    }
+    $lines = @()
+    foreach ($to in @($byState.Keys)) {
+        $wording = $(if ($rules.wording.ContainsKey($to)) { [string] $rules.wording[$to] } else { "$([string] $rules.wording.other) to '$to'" })
+        $lines += "$wording`: $(@($byState[$to]) -join ', ')"
+    }
+    return @($lines)
+}

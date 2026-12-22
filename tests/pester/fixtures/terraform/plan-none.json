@@ -1,0 +1,24 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.15.1",
+  "resource_changes": [
+    {
+      "address": "module.state.azurerm_storage_container.this",
+      "module_address": "module.state",
+      "mode": "managed",
+      "type": "azurerm_storage_container",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/azurerm",
+      "change": { "actions": ["no-op"], "before": { "name": "tfstate" }, "after": { "name": "tfstate" }, "after_unknown": {} }
+    },
+    {
+      "address": "module.ca.data.azuread_group.emergency",
+      "module_address": "module.ca",
+      "mode": "data",
+      "type": "azuread_group",
+      "name": "emergency",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": { "actions": ["read"], "before": null, "after": { "display_name": "Emergency access" }, "after_unknown": {} }
+    }
+  ]
+}

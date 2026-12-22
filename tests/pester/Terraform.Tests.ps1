@@ -1,0 +1,385 @@
+# J8b: the live Terraform client (lib/clients/Terraform.ps1) offline. A scripted terraform stands in for the CLI process (it
+# receives the ProcessStartInfo the client built and answers from tests/pester/fixtures/terraform/, synthetic values only);
+# the real 127.0.0.1 assertion endpoint runs with the test signer pair. No Azure, Graph or tenant call is made, no
+# terraform process starts. Kinds: end-to-end through the seam (check 1, 2), unit (check 3 parser), end-to-end on the fakes
+# (check 3 twin). The contract twin (fake vs live surface, Terraform included) is in LiveClients.Tests.ps1.
+. (Join-Path $PSScriptRoot 'LiveClientsConstants.ps1')
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'Helpers.ps1')
+    . (Join-Path $PSScriptRoot 'IdentityHelpers.ps1')
+    . (Join-Path $PSScriptRoot 'LiveClientsConstants.ps1')
+    $script:Fx = Join-Path $PSScriptRoot 'fixtures' 'terraform'
+    function Get-TfFixture { param([string] $Name) Get-Content -LiteralPath (Join-Path $script:Fx $Name) -Raw }
+    $script:Rules = Get-StampData 'terraform'
+    function New-ScriptedTerraform {
+        # Records every start info (file, arguments, the relevant environment entries) and answers per verb. -Exit overrides the
+        # exit code per verb; -EchoToken writes the token it was handed to stdout and stderr (the scrub twin); -ProbeEndpoint
+        # GETs the assertion endpoint with the URL and token from the environment during plan (the live-token proof).
+        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [switch] $EchoToken, [switch] $ProbeEndpoint)
+        $rec = [pscustomobject]@{
+            Calls = [System.Collections.Generic.List[object]]::new(); Probes = [System.Collections.Generic.List[object]]::new()
+            Version = (Get-TfFixture $VersionFixture); Plan = (Get-TfFixture $PlanFixture); Exit = $Exit; EchoToken = [bool] $EchoToken; ProbeEndpoint = [bool] $ProbeEndpoint
+        }
+        $rec | Add-Member -MemberType ScriptProperty -Name Runner -Value {
+            $self = $this
+            { param($StartInfo)
+                $arguments = @($StartInfo.ArgumentList | ForEach-Object { [string] $_ })
+                $verb = $arguments[1]
+                $environment = @{}
+                foreach ($k in @($StartInfo.Environment.Keys)) { if ($k -like 'TF_VAR_*' -or $k -like 'ARM_*' -or $k -in @('CHECKPOINT_DISABLE', 'TF_IN_AUTOMATION', 'TF_INPUT')) { $environment[[string] $k] = [string] $StartInfo.Environment[$k] } }
+                $tokenFile = $null
+                if ($environment.ContainsKey('TF_VAR_oidc_request_url')) {
+                    # The per-run token file sits beside the plan file: its presence during the run (and absence after) is asserted.
+                    $outArg = @($arguments | Where-Object { $_ -like '-out=*' })
+                    if ($outArg.Count -eq 1) { $tokenFile = Join-Path (Split-Path -Parent $outArg[0].Substring(5)) 'assertion-token' }
+                }
+                $self.Calls.Add([pscustomobject]@{ verb = $verb; arguments = $arguments; environment = $environment; file = $StartInfo.FileName; workdir = $StartInfo.WorkingDirectory; token_file_present = $(if ($tokenFile) { Test-Path -LiteralPath $tokenFile } else { $null }) })
+                if ($self.ProbeEndpoint -and $verb -eq 'plan') {
+                    $r = Invoke-WebRequest -Uri "$($environment['TF_VAR_oidc_request_url'])?audience=api%3A%2F%2FAzureADTokenExchange" -Headers @{ Authorization = "Bearer $($environment['TF_VAR_oidc_request_token'])" } -SkipHttpErrorCheck -UseBasicParsing -TimeoutSec 15
+                    $self.Probes.Add([pscustomobject]@{ status = [int] $r.StatusCode; body = [string] $r.Content })
+                }
+                $code = $(if ($self.Exit.ContainsKey($verb)) { [int] $self.Exit[$verb] } else { 0 })
+                $stdout = switch ($verb) { 'version' { $self.Version } 'show' { $self.Plan } default { '' } }
+                $stderr = ''
+                if ($self.EchoToken -and $environment.ContainsKey('TF_VAR_oidc_request_token')) {
+                    $stdout = "token: $($environment['TF_VAR_oidc_request_token']) url: $($environment['TF_VAR_oidc_request_url'])"
+                    $stderr = "Error: token $($environment['TF_VAR_oidc_request_token']) was refused`nmore"
+                }
+                return [ordered]@{ exit = $code; stdout = $stdout; stderr = $stderr }
+            }.GetNewClosure()
+        }
+        return $rec
+    }
+    function New-TfValues {
+        # A values file's content with the stamp identity, the state dirs and every root input (documentation values).
+        param([hashtable] $Changes = @{}, [switch] $World)
+        $w = New-TestWorld
+        $v = @{}
+        foreach ($k in $w.valuesObject.Keys) { $v[$k] = $w.valuesObject[$k] }
+        $v['client_id'] = $script:C; $v['signer'] = 'software'
+        $v['emergency_group_id'] = '55555555-5555-5555-5555-555555555555'
+        $v['vm_device_ids'] = @('66666666-6666-6666-6666-666666666666')
+        $v['location'] = 'eastus'
+        $v['allow_device_based_push'] = $false
+        foreach ($k in $Changes.Keys) { if ($null -eq $Changes[$k]) { $v.Remove($k) } else { $v[$k] = $Changes[$k] } }
+        if ($World) { return [ordered]@{ values = $v; world = $w } }
+        return $v
+    }
+    function New-TfSet {
+        param([hashtable] $Values = (New-TfValues), $Terraform = (New-ScriptedTerraform))
+        $saved = $env:STAMP_FAKE_CLIENTS
+        try {
+            $env:STAMP_FAKE_CLIENTS = $null
+            $clients = New-StampClients -Values $Values -TerraformRunner $Terraform.Runner -SignerSource { New-TestSignerPair }
+        } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+        return [ordered]@{ clients = $clients; terraform = $Terraform; values = $Values }
+    }
+    function Get-RefusalReason {
+        param([Parameter(Mandatory)][scriptblock] $Block)
+        try { $null = & $Block } catch {
+            $ex = $_.Exception
+            while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+            if ($ex -is [StampRefusal]) { return $ex.Reason }
+            return "OTHER: $($ex.Message)"
+        }
+        return 'NO-THROW'
+    }
+    function Get-RefusalMessage {
+        param([Parameter(Mandatory)][scriptblock] $Block)
+        try { $null = & $Block } catch {
+            $ex = $_.Exception
+            while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+            return $ex.Message
+        }
+        return ''
+    }
+    $script:ChdirArg = "-chdir=$RepoRoot"
+}
+
+Describe 'check 1: the live Terraform client runs the pinned CLI the documented way (end-to-end through a scripted terraform)' {
+    It 'Plan: version -json, init with the backend names, plan -out, show -json, in that order; -chdir=<root> first and the data environment on every run; the root variables and the per-call variables as TF_VAR_; the summary returned' {
+        $set = New-TfSet
+        $r = $set.clients.terraform.Plan($set.values, [ordered]@{ TF_VAR_ca_enforced = 'true' })
+        $calls = @($set.terraform.Calls)
+        @($calls | ForEach-Object { $_.verb }) | Should -Be @('version', 'init', 'plan', 'show')
+        foreach ($c in $calls) {
+            $c.arguments[0] | Should -Be $script:ChdirArg
+            $c.workdir | Should -Be $RepoRoot
+            $c.environment['CHECKPOINT_DISABLE'] | Should -Be '1'
+            $c.environment['TF_IN_AUTOMATION'] | Should -Be '1'
+            $c.environment['TF_INPUT'] | Should -Be '0'
+        }
+        $calls[0].arguments | Should -Be @($script:ChdirArg, 'version', '-json')
+        $init = $calls[1]
+        $init.arguments | Should -Contain '-input=false'
+        $init.arguments | Should -Contain '-lockfile=readonly'
+        $init.arguments | Should -Contain '-backend-config=storage_account_name=ststampexample'
+        $init.arguments | Should -Contain '-backend-config=container_name=tfstate'
+        $init.arguments | Should -Contain '-backend-config=key=avd-stamp.tfstate'
+        $init.arguments | Should -Contain '-backend-config=use_azuread_auth=true'
+        $init.environment['ARM_USE_OIDC'] | Should -Be 'true'
+        $init.environment['ARM_CLIENT_ID'] | Should -Be $script:C
+        $init.environment['ARM_TENANT_ID'] | Should -Be $script:T
+        $init.environment['ARM_SUBSCRIPTION_ID'] | Should -Be $script:S
+        $plan = $calls[2]
+        $plan.arguments[1] | Should -Be 'plan'
+        $plan.arguments | Should -Contain '-input=false'
+        $plan.arguments | Should -Contain '-no-color'
+        $plan.arguments | Should -Not -Contain '-auto-approve'
+        @($plan.arguments | Where-Object { $_ -like '-target=*' }).Count | Should -Be 0
+        $out = @($plan.arguments | Where-Object { $_ -like '-out=*' })
+        $out.Count | Should -Be 1
+        $planFile = $out[0].Substring(5)
+        $planFile | Should -BeLike (Join-Path $set.values.state_dir 'terraform' '*')
+        $plan.environment['TF_VAR_tenant_id'] | Should -Be $script:T
+        $plan.environment['TF_VAR_client_id'] | Should -Be $script:C
+        $plan.environment['TF_VAR_subscription_id'] | Should -Be $script:S
+        $plan.environment['TF_VAR_profile'] | Should -Be 'personal-research'
+        $plan.environment['TF_VAR_emergency_group_id'] | Should -Be '55555555-5555-5555-5555-555555555555'
+        $plan.environment['TF_VAR_vm_device_ids'] | Should -Be '["66666666-6666-6666-6666-666666666666"]'
+        $plan.environment['TF_VAR_allow_device_based_push'] | Should -Be 'false'
+        $plan.environment['TF_VAR_resource_group_name'] | Should -Be 'rg-stamp-example'
+        $plan.environment['TF_VAR_ca_enforced'] | Should -Be 'true'
+        $plan.environment.ContainsKey('TF_VAR_terms_of_use_id') | Should -BeFalse -Because 'an optional key absent from the values file is not passed'
+        $calls[3].arguments | Should -Be @($script:ChdirArg, 'show', '-json', $planFile)
+        $r.resources_planned | Should -Be 3
+        @($r.ca_state_changes).Count | Should -Be 1
+        $r.ca_state_changes[0].display_name | Should -Be 'stamp: Block legacy authentication'
+        $r.ca_state_changes[0].from | Should -Be 'enabledForReportingButNotEnforced'
+        $r.ca_state_changes[0].to | Should -Be 'enabled'
+    }
+    It 'Apply with the data stages: per stage plan -out (targets and -parallelism kept, -auto-approve dropped), show -json, then apply <planfile> with no planning option; init once per client; resources_changed summed' {
+        $set = New-TfSet
+        $stages = @(Get-TerraformApplyStages)
+        $r = $set.clients.terraform.Apply('run0', $stages, [ordered]@{ TF_VAR_ca_enforced = 'false'; TF_VAR_security_defaults_current = 'true' })
+        $calls = @($set.terraform.Calls)
+        @($calls | ForEach-Object { $_.verb }) | Should -Be @('version', 'init', 'plan', 'show', 'apply', 'plan', 'show', 'apply')
+        $caPlan = $calls[2]; $caApply = $calls[4]; $allPlan = $calls[5]; $allApply = $calls[7]
+        $caPlan.arguments | Should -Contain '-target=module.authstrength'
+        $caPlan.arguments | Should -Contain '-target=module.ca'
+        $caPlan.arguments | Should -Contain '-parallelism=1'
+        $caPlan.arguments | Should -Not -Contain '-auto-approve'
+        @($caPlan.arguments | Where-Object { $_ -like '-out=*' }).Count | Should -Be 1
+        $caFile = @($caPlan.arguments | Where-Object { $_ -like '-out=*' })[0].Substring(5)
+        $caApply.arguments | Should -Be @($script:ChdirArg, 'apply', '-input=false', '-no-color', '-parallelism=1', $caFile)
+        @($allPlan.arguments | Where-Object { $_ -like '-target=*' }).Count | Should -Be 0
+        $allFile = @($allPlan.arguments | Where-Object { $_ -like '-out=*' })[0].Substring(5)
+        $allFile | Should -Not -Be $caFile
+        $allApply.arguments | Should -Be @($script:ChdirArg, 'apply', '-input=false', '-no-color', $allFile)
+        foreach ($c in @($calls | Select-Object -Skip 2)) { $c.environment['TF_VAR_ca_enforced'] | Should -Be 'false'; $c.environment['TF_VAR_security_defaults_current'] | Should -Be 'true' }
+        $r.resources_changed | Should -Be 6   # 3 per stage from the fixture
+        # a second call on the same client: no second version check, no second init
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        @($set.terraform.Calls | Where-Object { $_.verb -in @('version', 'init') }).Count | Should -Be 2
+    }
+    It 'Destroy with the undo stages: plan -destroy with the stage targets, show -json, then apply <planfile>' {
+        $set = New-TfSet
+        $gates = Get-StampData 'gates'
+        $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }) } })
+        $stages.Count | Should -BeGreaterThan 0
+        $r = $set.clients.terraform.Destroy($stages)
+        $calls = @($set.terraform.Calls)
+        $plans = @($calls | Where-Object { $_.verb -eq 'plan' })
+        $plans.Count | Should -Be $stages.Count
+        foreach ($p in $plans) { $p.arguments | Should -Contain '-destroy'; $p.arguments | Should -Not -Contain '-auto-approve' }
+        @($plans[0].arguments | Where-Object { $_ -like '-target=*' }).Count | Should -Be @($stages[0].arguments | Where-Object { $_ -like '-target=*' }).Count
+        @($calls | Where-Object { $_.verb -eq 'apply' }).Count | Should -Be $stages.Count
+        foreach ($a in @($calls | Where-Object { $_.verb -eq 'apply' })) { $a.arguments[-1] | Should -BeLike '*.tfplan'; $a.arguments | Should -Not -Contain '-destroy' }
+        $r.resources_changed | Should -Be (3 * $stages.Count)
+    }
+    It 'exit codes are surfaced: a plan that exits 1 is the named refusal terraform-failed carrying the code and the first error line; show and apply never ran' {
+        $tf = New-ScriptedTerraform -Exit @{ plan = 1 }
+        $set = New-TfSet -Terraform $tf
+        Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-failed'
+        Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match 'terraform plan \(plan\) exited 1'
+        @($tf.Calls | Where-Object { $_.verb -in @('show', 'apply') }).Count | Should -Be 0
+    }
+    It 'twin: a terraform that is not the pinned version refuses by name (terraform-version) after the version run alone; nothing else ran' {
+        $tf = New-ScriptedTerraform -VersionFixture 'version-1.14.0.json'
+        $set = New-TfSet -Terraform $tf
+        Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-version'
+        Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match "1\.14\.0.*pins $([regex]::Escape($script:Rules.cli.version))"
+        @($tf.Calls | ForEach-Object { $_.verb }) | Should -Be @('version', 'version')
+    }
+    It 'a required root input missing from the values file (vm_device_ids) refuses by name before any process starts' {
+        $tf = New-ScriptedTerraform
+        $set = New-TfSet -Values (New-TfValues -Changes @{ vm_device_ids = $null }) -Terraform $tf
+        Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'values-missing-key'
+        Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match "'vm_device_ids'"
+        $tf.Calls.Count | Should -Be 0
+    }
+    It 'a values terraform_path that names no file refuses by name (terraform-missing) with no process started' {
+        $tf = New-ScriptedTerraform
+        $set = New-TfSet -Values (New-TfValues -Changes @{ terraform_path = (Join-Path ([System.IO.Path]::GetTempPath()) 'no-such-terraform') }) -Terraform $tf
+        Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-missing'
+        $tf.Calls.Count | Should -Be 0
+    }
+    It 'the per-run directory (plan file and token file) exists during the run and is gone after it, pass or fail' {
+        $tf = New-ScriptedTerraform
+        $set = New-TfSet -Terraform $tf
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        $plan = @($tf.Calls | Where-Object { $_.verb -eq 'plan' })[0]
+        $plan.token_file_present | Should -BeTrue
+        $runDir = Split-Path -Parent (@($plan.arguments | Where-Object { $_ -like '-out=*' })[0].Substring(5))
+        Test-Path -LiteralPath $runDir | Should -BeFalse
+        $tf2 = New-ScriptedTerraform -Exit @{ show = 1 }
+        $set2 = New-TfSet -Terraform $tf2
+        Get-RefusalReason { $set2.clients.terraform.Plan($set2.values, @{}) } | Should -Be 'terraform-failed'
+        $runDir2 = Split-Path -Parent (@(@($tf2.Calls | Where-Object { $_.verb -eq 'plan' })[0].arguments | Where-Object { $_ -like '-out=*' })[0].Substring(5))
+        Test-Path -LiteralPath $runDir2 | Should -BeFalse
+    }
+    It 'a stage flag outside data/terraform.json commands refuses by name; a stage not starting with apply or destroy refuses by name' {
+        Get-RefusalReason { ConvertTo-TerraformStageArguments -StageArguments @('apply', '-var=x=1') -PlanFile 'p' -For plan } | Should -Be 'terraform-stage-arguments'
+        Get-RefusalReason { ConvertTo-TerraformStageArguments -StageArguments @('plan') -PlanFile 'p' -For plan } | Should -Be 'terraform-stage-arguments'
+        @(ConvertTo-TerraformStageArguments -StageArguments @('destroy', '-input=false', '-auto-approve', '-target=module.avd') -PlanFile 'p.tfplan' -For plan) | Should -Be @('plan', '-input=false', '-no-color', '-destroy', '-target=module.avd', '-out=p.tfplan')
+        @(ConvertTo-TerraformStageArguments -StageArguments @('destroy', '-input=false', '-auto-approve', '-target=module.avd') -PlanFile 'p.tfplan' -For apply) | Should -Be @('apply', '-input=false', '-no-color', 'p.tfplan')
+    }
+}
+
+Describe 'check 2 (NB7, review N1): the endpoint URL and per-run token reach the terraform PROCESS environment only' {
+    It 'the built start info carries them in its Environment (provider names and backend names); argv has neither; after the run neither name exists in this session''s environment' {
+        $tf = New-ScriptedTerraform
+        $set = New-TfSet -Terraform $tf
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        $plan = @($tf.Calls | Where-Object { $_.verb -eq 'plan' })[0]
+        $token = $plan.environment['TF_VAR_oidc_request_token']
+        $url = $plan.environment['TF_VAR_oidc_request_url']
+        $token | Should -Not -BeNullOrEmpty
+        $url | Should -Match '^http://127\.0\.0\.1:\d+/assertion$'
+        $plan.environment['ARM_OIDC_REQUEST_TOKEN'] | Should -Be $token
+        $plan.environment['ARM_OIDC_REQUEST_URL'] | Should -Be $url
+        ($plan.arguments -join ' ') | Should -Not -Match ([regex]::Escape($token))
+        ($plan.arguments -join ' ') | Should -Not -Match 'oidc_request'
+        foreach ($name in 'TF_VAR_oidc_request_token', 'TF_VAR_oidc_request_url', 'ARM_OIDC_REQUEST_TOKEN', 'ARM_OIDC_REQUEST_URL') {
+            [Environment]::GetEnvironmentVariable($name) | Should -BeNullOrEmpty -Because "$name must never land in the operator's session"
+            Test-Path "Env:$name" | Should -BeFalse
+        }
+        # the version run (before the endpoint is up) carries no token at all
+        @($tf.Calls | Where-Object { $_.verb -eq 'version' })[0].environment.ContainsKey('TF_VAR_oidc_request_token') | Should -BeFalse
+    }
+    It 'the token handed to terraform is the live per-run token: the scripted terraform GETs the endpoint with it during plan and is answered 200 with a JWT; after the run nothing listens' {
+        $tf = New-ScriptedTerraform -ProbeEndpoint
+        $set = New-TfSet -Terraform $tf
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        $tf.Probes.Count | Should -Be 1
+        $tf.Probes[0].status | Should -Be 200
+        $jwt = ([string] ($tf.Probes[0].body | ConvertFrom-Json).value)
+        ($jwt -split '\.').Count | Should -Be 3
+        $url = @($tf.Calls | Where-Object { $_.verb -eq 'plan' })[0].environment['TF_VAR_oidc_request_url']
+        { Invoke-WebRequest -Uri "$url`?audience=x" -UseBasicParsing -TimeoutSec 5 -SkipHttpErrorCheck } | Should -Throw
+    }
+    It 'stdout and stderr are scrubbed of the token and the URL before any line is logged or thrown' {
+        Start-StampLogCapture
+        $tf = New-ScriptedTerraform -EchoToken -Exit @{ plan = 1 }
+        $set = New-TfSet -Terraform $tf
+        $message = Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) }
+        $plan = @($tf.Calls | Where-Object { $_.verb -eq 'plan' })[0]
+        $token = $plan.environment['TF_VAR_oidc_request_token']
+        $url = $plan.environment['TF_VAR_oidc_request_url']
+        $message | Should -Not -Match ([regex]::Escape($token))
+        $message | Should -Match ([regex]::Escape($script:Rules.oidc.scrub_replacement))
+        $lines = @(Get-StampLogLines)
+        @($lines | Where-Object { $_ -match [regex]::Escape($token) }).Count | Should -Be 0
+        @($lines | Where-Object { $_ -match [regex]::Escape($url) }).Count | Should -Be 0
+        @($lines | Where-Object { $_ -match 'terraform plan \(plan\): exit 1' }).Count | Should -Be 1
+        $patterns = @((Get-StampData 'gates').bundle.forbidden_patterns)
+        foreach ($p in $patterns) { @($lines | Where-Object { $_ -match $p }).Count | Should -Be 0 -Because "no log line may match the bundle pattern $p" }
+    }
+}
+
+Describe 'check 3 (J7 owner N1): the plan summary names every Conditional Access policy whose state would change (unit over show -json fixtures)' {
+    It 'an update from report-only to enabled is named "will re-enable"; a create and a no-op are not; the count excludes no-op' {
+        $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-ca-reenable.json')
+        $s.resources_planned | Should -Be 3
+        @($s.ca_state_changes).Count | Should -Be 1
+        $s.ca_state_changes[0].id | Should -Be 'cccccccc-0000-0000-0000-000000000003'
+        @(Get-CaStateChangeLines -Changes @($s.ca_state_changes)) | Should -Be @('will re-enable: stamp: Block legacy authentication (from enabledForReportingButNotEnforced)')
+    }
+    It 'an update from enabled to report-only is named "will set report-only"; an unknown after-state is named as unknown; a deleted policy is not named' {
+        $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-ca-reportonly.json')
+        $s.resources_planned | Should -Be 3
+        @($s.ca_state_changes).Count | Should -Be 2
+        $lines = @(Get-CaStateChangeLines -Changes @($s.ca_state_changes))
+        $lines.Count | Should -Be 2
+        $lines | Should -Contain 'will set report-only: stamp: Require a compliant device (from enabled)'
+        $lines | Should -Contain "will change state to '$($script:Rules.summary.unknown_state_label)': stamp: MFA for admins on Microsoft admin portals (from enabledForReportingButNotEnforced)"
+        ($lines -join "`n") | Should -Not -Match 'Terms of use'
+    }
+    It 'a plan with only no-op and read rows counts 0 and prints the data none line' {
+        $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-none.json')
+        $s.resources_planned | Should -Be 0
+        @($s.ca_state_changes).Count | Should -Be 0
+        @(Get-CaStateChangeLines -Changes @($s.ca_state_changes)) | Should -Be @([string] $script:Rules.summary.none_line)
+        @(Get-CaStateChangeLines -Changes $null) | Should -Be @([string] $script:Rules.summary.none_line)
+    }
+    It 'show output that is not JSON, or empty, refuses by name' {
+        Get-RefusalReason { Get-TerraformPlanSummary -ShowJson 'not json' } | Should -Be 'terraform-show-shape'
+        Get-RefusalReason { Get-TerraformPlanSummary -ShowJson '' } | Should -Be 'terraform-show-shape'
+    }
+}
+
+Describe 'check 3 twin (end-to-end on the fakes): a policy hand-set to report-only after enforce is named BEFORE the typed apply confirmation' {
+    BeforeAll {
+        $script:Phrases = (Get-StampData 'confirmations').phrases
+        $script:ApplyTyped = @($Typed.domain, $Typed.tenant)
+    }
+    It 'stamp plan records and prints "will re-enable: <name>"; stamp apply prints it before the prompt and the refusal; the policy is untouched' {
+        $w = New-TestWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $script:ApplyTyped
+        $a.exit | Should -Be 0 -Because $a.output
+        $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed ($script:ApplyTyped + @([string] $script:Phrases.enforce))
+        $e.exit | Should -Be 0 -Because $e.output
+        $name = "stamp: $((Get-StampData 'ca-templates').templates['block-legacy-auth'].display_name)"
+        Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $name) { $p.state = 'enabledForReportingButNotEnforced' } } }
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0 -Because $p.output
+        $p.output | Should -Match ([regex]::Escape("plan summary: will re-enable: $name (from enabledForReportingButNotEnforced)"))
+        (Get-LatestReadback $w).counts.ca_policies_changing_state | Should -Be 1
+        $record = Get-ChildItem (Join-Path $w.state 'plans') -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc, Name | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json -AsHashtable }
+        @($record.ca_state_changes).Count | Should -Be 1
+        $record.ca_state_changes[0].display_name | Should -Be $name
+        $n = @((Read-FakeState).calls).Count
+        $apply = Invoke-Stamp -Verb apply -Values $w.values -Typed @('')
+        $apply.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'confirm-domain-empty'
+        $lines = @($apply.lines)
+        $summaryAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match [regex]::Escape("will re-enable: $name") })
+        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'Type the tenant' })
+        $refusalAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'no tenant domain was typed' })
+        $summaryAt.Count | Should -Be 1
+        $promptAt.Count | Should -BeGreaterThan 0
+        $refusalAt.Count | Should -BeGreaterThan 0
+        $summaryAt[0] | Should -BeLessThan $promptAt[0]
+        $summaryAt[0] | Should -BeLessThan $refusalAt[0]
+        $s = Read-FakeState
+        @($s.ca_policies | Where-Object { $_.displayName -eq $name } | ForEach-Object { $_.state }) | Should -Be @('enabledForReportingButNotEnforced')
+        @($s.calls | Select-Object -Skip $n | Where-Object { $_ -like 'apply:*' -or $_ -like 'terraform *' }).Count | Should -Be 0
+    }
+    It 'with nothing hand-set, plan and apply print the none line (no Conditional Access policy changes state)' {
+        $w = New-TestWorld
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0
+        $p.output | Should -Match ([regex]::Escape("plan summary: $([string] $script:Rules.summary.none_line)"))
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $script:ApplyTyped
+        $a.exit | Should -Be 0 -Because $a.output
+        $a.output | Should -Match ([regex]::Escape("plan summary (run ")) 
+        $a.output | Should -Match ([regex]::Escape([string] $script:Rules.summary.none_line))
+    }
+}
+
+Describe 'check 5 (review B1): the live-seam check and its twin run clean as processes' {
+    It 'ci/live-seam.ps1 exits 0 (no not-built client; the smoke refuses at sign-in)' {
+        $pwsh = (Get-Process -Id $PID).Path
+        $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
+        $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
+        ($out -join "`n") | Should -Match 'hits in lib/, stamp.ps1, cycle.ps1 = 0'
+    }
+    It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back, the check fails by name' {
+        $pwsh = (Get-Process -Id $PID).Path
+        $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') -Twin 2>&1 | ForEach-Object { "$_" }
+        $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
+        ($out -join "`n") | Should -Match 'twin: ok'
+    }
+}

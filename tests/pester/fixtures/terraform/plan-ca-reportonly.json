@@ -1,0 +1,51 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.15.1",
+  "resource_changes": [
+    {
+      "address": "module.ca.azuread_conditional_access_policy.this[\"compliant-device\"]",
+      "module_address": "module.ca",
+      "mode": "managed",
+      "type": "azuread_conditional_access_policy",
+      "name": "this",
+      "index": "compliant-device",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": {
+        "actions": ["update"],
+        "before": { "id": "cccccccc-0000-0000-0000-000000000002", "display_name": "stamp: Require a compliant device", "state": "enabled" },
+        "after": { "id": "cccccccc-0000-0000-0000-000000000002", "display_name": "stamp: Require a compliant device", "state": "enabledForReportingButNotEnforced" },
+        "after_unknown": {}
+      }
+    },
+    {
+      "address": "module.ca.azuread_conditional_access_policy.this[\"admin-portals-mfa\"]",
+      "module_address": "module.ca",
+      "mode": "managed",
+      "type": "azuread_conditional_access_policy",
+      "name": "this",
+      "index": "admin-portals-mfa",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": {
+        "actions": ["update"],
+        "before": { "id": "cccccccc-0000-0000-0000-000000000006", "display_name": "stamp: MFA for admins on Microsoft admin portals", "state": "enabledForReportingButNotEnforced" },
+        "after": { "id": "cccccccc-0000-0000-0000-000000000006", "display_name": "stamp: MFA for admins on Microsoft admin portals" },
+        "after_unknown": { "state": true }
+      }
+    },
+    {
+      "address": "module.ca.azuread_conditional_access_policy.this[\"terms-of-use\"]",
+      "module_address": "module.ca",
+      "mode": "managed",
+      "type": "azuread_conditional_access_policy",
+      "name": "this",
+      "index": "terms-of-use",
+      "provider_name": "registry.terraform.io/hashicorp/azuread",
+      "change": {
+        "actions": ["delete"],
+        "before": { "id": "cccccccc-0000-0000-0000-000000000007", "display_name": "stamp: Terms of use on Microsoft admin portals", "state": "enabledForReportingButNotEnforced" },
+        "after": null,
+        "after_unknown": {}
+      }
+    }
+  ]
+}
