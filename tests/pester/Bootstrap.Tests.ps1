@@ -118,6 +118,7 @@ Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
     It 'an existing app without this signer''s certificate refuses by name with 0 writes (a second certificate is never added quietly)' {
         $w = New-TestWorld -Bare
         Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
+        Set-TestValues -World $w -Changes @{ client_id = '' }
         $r = Invoke-Bootstrap -World $w
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'bootstrap-certificate-missing'

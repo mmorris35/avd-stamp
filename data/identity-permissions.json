@@ -127,13 +127,13 @@
   "profiles": {
     "product": {
       "graph": [
-        "Organization.Read.All",
         "Policy.Read.All",
         "Policy.ReadWrite.ConditionalAccess",
         "DeviceManagementConfiguration.ReadWrite.All",
         "DeviceManagementApps.ReadWrite.All",
         "Group.Read.All",
-        "Device.Read.All"
+        "Device.Read.All",
+        "Organization.Read.All"
       ],
       "azure_roles": [
         "Contributor",
