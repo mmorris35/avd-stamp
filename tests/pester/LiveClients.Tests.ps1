@@ -3,18 +3,11 @@
 # only); a fixed assertion source stands in for the signer; a scripted az stands in for the operator's CLI sign-in.
 # No Azure, Graph or tenant call is made here. Kinds: unit (request shapes), end-to-end through the seam (parsing,
 # paging, retry, refusals), contract twin (fake vs live surface).
-# Constants used in -ForEach tables are set at the top level, so they exist at discovery as well as at run time.
-$script:T = '11111111-2222-3333-4444-555555555555'
-$script:S = '44444444-4444-4444-4444-444444444444'
-$script:C = '0c0c0c0c-0000-4000-8000-00000000000c'
-$script:G = 'https://graph.microsoft.com/v1.0'
-$script:GB = 'https://graph.microsoft.com/beta'
-$script:A = 'https://management.azure.com'
-$script:StAcct = "/subscriptions/$script:S/resourceGroups/rg-state-example/providers/Microsoft.Storage/storageAccounts/ststampexample"
-$script:LiveValues = @{ profile = 'personal-research'; mode = 'CMMC'; signer = 'software'; tenant_id = $script:T; subscription_id = $script:S; client_id = $script:C; state_storage_account = 'ststampexample' }
+. (Join-Path $PSScriptRoot 'LiveClientsConstants.ps1')   # discovery: the -ForEach tables below read these
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
+    . (Join-Path $PSScriptRoot 'LiveClientsConstants.ps1')   # run: the same constants in the run scope
     $script:Fx = Join-Path $PSScriptRoot 'fixtures' 'live-clients'
     function Get-Fixture { param([string] $Name) Get-Content -LiteralPath (Join-Path $script:Fx $Name) -Raw }
     function New-Jwt {
