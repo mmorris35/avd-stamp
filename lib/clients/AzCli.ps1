@@ -15,7 +15,8 @@ function Invoke-AzCliProcess {
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $proc = [System.Diagnostics.Process]::Start($psi)
+    try { $proc = [System.Diagnostics.Process]::Start($psi) }
+    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). The operator installs it and signs in with az login first; the stamp never starts a sign-in") }
     $errTask = $proc.StandardError.ReadToEndAsync()
     $out = $proc.StandardOutput.ReadToEnd()
     $proc.WaitForExit()

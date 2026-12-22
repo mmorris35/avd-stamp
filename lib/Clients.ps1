@@ -13,6 +13,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'clients' 'Storage.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Network.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Terraform.ps1')
+. (Join-Path $PSScriptRoot 'identity' 'BootstrapClient.ps1')
 
 function New-WallClock {
     # The live clock. Tests use the fake clock (tests/pester/fakes/Clients.ps1), which advances on Sleep without waiting.
@@ -25,9 +26,11 @@ function New-WallClock {
 function New-StampClients {
     <#
       .SYNOPSIS
-      Returns @{ graph; operator; storage; network; terraform; arm; clock; kind }. graph is the stamp identity; operator is the
-      signed-in operator's delegated Graph client (break-glass only, design section 3.1 / NB5); arm is the identity's view of
-      the subscription and the resource listing (J7 gates and verify-clean); clock is the wall clock (polls and sign-in windows).
+      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; kind }. graph is the stamp identity;
+      operator is the signed-in operator's delegated Graph client (break-glass only, design section 3.1 / NB5); arm is the
+      identity's view of the subscription and the resource listing (J7 gates and verify-clean); bootstrap is the operator's
+      delegated Graph and ARM client for stamp bootstrap and the plan-time identity check (lib/identity/BootstrapClient.ps1,
+      J10); signer finds the profile's signer and key (Pair); clock is the wall clock (polls and sign-in windows).
       -Values is the operator's values file (tenant_id, subscription_id, client_id, profile, signer; data/live-clients.json
       values_keys); the live clients read it on their first call, so a set built without it still shows its method surface.
       -Transport, -AssertionSource, -AzInvoker, -Sleeper, -TerraformRunner and -SignerSource exist for the offline tests; the
@@ -53,6 +56,8 @@ function New-StampClients {
         network   = New-LiveNetworkClient -Transport $stamp
         terraform = New-LiveTerraformClient -Values $Values -Runner $TerraformRunner -SignerSource $SignerSource
         arm       = New-LiveArmClient -Transport $stamp -Values $Values
+        bootstrap = New-BootstrapClient -Transport $Transport -AzInvoker $AzInvoker -Sleeper $Sleeper
+        signer    = New-StampSignerSource -SignerSource $SignerSource
         clock     = New-WallClock
     }
 }

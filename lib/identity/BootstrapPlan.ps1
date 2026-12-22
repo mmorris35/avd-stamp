@@ -198,13 +198,25 @@ function Invoke-IdentityBootstrapPlan {
     <#
       .SYNOPSIS
       Runs the plan's steps in order through a client with Invoke(method, url, bodyJson) and returns the
-      per-step responses keyed by SaveAs. The client decides whether that is a fake or, in a later job, live.
+      per-step responses keyed by SaveAs (Results), the requests sent (Sent) and the steps a held object stood in for
+      (Kept, see -Existing). The client decides whether that is a fake or the live one (lib/identity/BootstrapClient.ps1).
     #>
-    param([Parameter(Mandatory)] $Plan, [Parameter(Mandatory)] $Client)
+    param([Parameter(Mandatory)] $Plan, [Parameter(Mandatory)] $Client, [scriptblock] $Existing)
     Assert-IdentityPlanNoPassword -Plan $Plan
     $results = @{}
     $sent = [System.Collections.Generic.List[object]]::new()
+    $kept = [System.Collections.Generic.List[object]]::new()
     foreach ($step in $Plan.Steps) {
+        if ($Existing) {
+            # J10 (stamp bootstrap is idempotent): -Existing answers, for a step, the object the tenant already holds (found by
+            # a read before the plan runs) or $null. A held object stands in for the step's response and the request is not sent.
+            $held = & $Existing $step
+            if ($null -ne $held) {
+                $results[$step.SaveAs] = $held
+                $kept.Add([pscustomobject]@{ Purpose = $step.Purpose; SaveAs = $step.SaveAs })
+                continue
+            }
+        }
         $url = Resolve-PlanPlaceholders -Text $step.Url -Results $results
         $bodyJson = $null
         if ($null -ne $step.Body) {
@@ -218,5 +230,5 @@ function Invoke-IdentityBootstrapPlan {
         $results[$step.SaveAs] = $response
         $sent.Add([pscustomobject]@{ Purpose = $step.Purpose; Method = $step.Method; Url = $url; BodyJson = $bodyJson; SaveAs = $step.SaveAs })
     }
-    [pscustomobject]@{ Results = $results; Sent = @($sent) }
+    [pscustomobject]@{ Results = $results; Sent = @($sent); Kept = @($kept) }
 }

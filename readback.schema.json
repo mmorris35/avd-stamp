@@ -262,6 +262,30 @@
         "ca_policies_changing_state": {
           "type": "integer",
           "minimum": 0
+        },
+        "bootstrap_requests_sent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bootstrap_steps_held": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity_graph_roles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity_azure_roles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity_secrets": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity_certificates": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },

@@ -1,0 +1,10 @@
+{
+  "comment": "stamp bootstrap (design v1m section 14 'Bootstrap'; J10). display_name: the ONE display name of the product stamp identity's app registration; bootstrap finds or creates the app by it, and stamp plan refuses by name unless the values file's client_id resolves to exactly one app carrying this name AND the stamp signer's certificate (display names are not unique in Entra, so zero or two-plus matches refuse). default_signer: the signer bootstrap uses when the values file has no 'signer' key (the TPM signer; the software signer only when data/profiles.json allowed_signers lists it for the profile, section 14 [J2]). permission_profile: the data/identity-permissions.json profile the plan builds. readback: what the read-back after bootstrap must find on the app (counts).",
+  "display_name": "avd-stamp identity",
+  "default_signer": "tpm",
+  "permission_profile": "product",
+  "readback": {
+    "password_credentials": 0,
+    "key_credentials_min": 1
+  }
+}

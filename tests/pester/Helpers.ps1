@@ -5,7 +5,7 @@ $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:StampScript = Join-Path $script:RepoRoot 'stamp.ps1'
 $script:FakeClients = Join-Path $PSScriptRoot 'fakes' 'Clients.ps1'
 
-foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo') {
+foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
     $libPath = Join-Path $script:RepoRoot 'lib'
     foreach ($part in ($libFile -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
@@ -44,6 +44,9 @@ function New-TestWorld {
         resource_group_name   = 'rg-stamp-example'
         # J9: the Entra device id the fake apply registers for the stamp VM (tests/pester/fakes/Clients.ps1); enforce compares it.
         vm_device_ids         = @('55555555-5555-5555-5555-555555555555')
+        # J10: the stamp identity the fake tenant holds (Add-FakeStampIdentity) and the signer name the profile allows.
+        client_id             = (Get-FakeStampClientId)
+        signer                = 'software'
     }
     $valuesPath = Join-Path $root 'values.json'
     $values | ConvertTo-Json | Set-Content -LiteralPath $valuesPath -Encoding utf8

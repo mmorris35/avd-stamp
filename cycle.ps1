@@ -119,6 +119,8 @@ $values = Join-Path $root 'values.json'
     device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'
     # J9: the emergency group id the fake seeds (cross-checked against the group found by name) and the fake VM's device id.
     emergency_group_id = '12121212-1212-1212-1212-121212121212'; vm_device_ids = @('55555555-5555-5555-5555-555555555555')
+    # J10: the stamp identity the fake tenant holds (stamp plan resolves client_id to it) and the signer the profile allows.
+    client_id = (Get-FakeStampClientId); signer = 'software'
 } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
 if (-not $BundleDir) { $BundleDir = Join-Path $root 'cycle-bundle' }
 New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null

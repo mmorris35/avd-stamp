@@ -12,18 +12,12 @@ Describe 'stamp.ps1 dispatch' {
         $r.exit | Should -Not -Be 0
         $r.output | Should -Match 'no verb given'
     }
-    It 'refuses <verb> with "not built yet: <verb>" and a non-zero exit' -ForEach @(
-        @{ verb = 'bootstrap' }
-    ) {
-        $r = Invoke-Stamp -Verb $verb
-        $r.exit | Should -Be 69
-        $r.output | Should -Match "not built yet: $verb"
-    }
-    It 'never silently succeeds for a not-built verb even with a valid values file' {
-        $w = New-TestWorld
-        $r = Invoke-Stamp -Verb 'bootstrap' -Values $w.values
-        $r.exit | Should -Be 69
-        Get-LatestReadback $w | Should -BeNullOrEmpty
+    It 'J10: no verb is a placeholder; bootstrap dispatches and a missing values file is the named refusal (exit 2), never exit 69 or "not built"' {
+        $r = Invoke-Stamp -Verb 'bootstrap'   # the default values path (.stamp/values.json) does not exist in the repository
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'file not found'
+        $r.output | Should -Not -Match '(?i)not built'
+        (Get-Content -LiteralPath $StampScript -Raw) | Should -Not -Match 'exit\s+69'
     }
     It 'accepts every built verb at dispatch (plan runs end to end on the fakes)' {
         $w = New-TestWorld
@@ -51,6 +45,7 @@ Describe 'stamp.ps1 dispatch' {
         # J8a: the live clients are built; with a values file that has no stamp identity the first live call refuses by name
         # before any request. The not-built refusal is gone for Graph, OperatorGraph, Storage, Network and Arm (J8b: Terraform).
         $w = New-TestWorld
+        Set-TestValues -World $w -Changes @{ client_id = $null }   # J10: the test world now carries the fake identity's client_id; this test is about a values file without one
         $saved = $env:STAMP_FAKE_CLIENTS
         try {
             $env:STAMP_FAKE_CLIENTS = $null

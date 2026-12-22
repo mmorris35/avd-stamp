@@ -129,6 +129,13 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
         @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern 'New-NotBuiltClient' -SimpleMatch }).Count | Should -Be 0
         Get-Command New-NotBuiltClient -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
+    It 'J10: live <name> exposes exactly the fake''s methods (the bootstrap client and the signer entry)' -ForEach @(
+        @{ name = 'bootstrap' }, @{ name = 'signer' }
+    ) {
+        $f = Get-MethodSurface $fake[$name]; $l = Get-MethodSurface $live[$name]
+        @($l.Keys) | Should -Be @($f.Keys)
+        foreach ($m in $f.Keys) { $l[$m] | Should -Be $f[$m] -Because "$name.$m takes $($f[$m]) argument(s) in the fake" }
+    }
     It 'the operator client has no delete or remove method, live as in the fake' {
         @($live.operator.PSObject.Methods | Where-Object { $_.Name -match '(?i)delete|remove' }).Count | Should -Be 0
     }

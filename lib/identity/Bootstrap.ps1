@@ -1,0 +1,271 @@
+# stamp bootstrap and the plan-time identity check (J10; design v1m section 14 "Bootstrap", 18.1 D1). The verb creates, or
+# finds, the ONE single-tenant app registration the stamp runs as, under the OPERATOR's delegated sign-in (az login; the
+# bootstrap client of lib/identity/BootstrapClient.ps1 on the one REST transport), with the signer data/bootstrap.json
+# default_signer names unless the values file says otherwise (data/profiles.json allowed_signers decides what a profile may
+# use). Order: the account guard (D1), the typed tenant pair (before any write), the signer and its key, one read of what the
+# tenant holds, the J3 plan (lib/identity/BootstrapPlan.ps1) with every held object standing in for its step, then the
+# read-back. A second run sends 0 requests and says so. The plan-time check (stamp plan) refuses by name unless client_id
+# resolves to exactly one app registration carrying the data display name AND the stamp signer's certificate.
+#
+# What this file reads, and who can edit it (rule 7):
+#   data/bootstrap.json, data/identity-permissions.json, data/profiles.json   reviewed pull request only
+#   the operator's values file (subscription_id, resource_group_name, signer, signer_thumbprint, client_id)   the operator
+#   az account show / az account get-access-token   the operator's own CLI sign-in (lib/clients/AzCli.ps1, Tokens.ps1)
+#   Graph /organization, /applications, /servicePrincipals; ARM roleAssignments   the tenant, under the operator's delegated token
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'BootstrapPlan.ps1')
+. (Join-Path $PSScriptRoot 'BootstrapClient.ps1')
+. (Join-Path $PSScriptRoot '..' 'clients' 'Graph.ps1')
+
+$script:BootstrapGraph = 'https://graph.microsoft.com/v1.0'
+$script:BootstrapArm = 'https://management.azure.com'
+$script:BootstrapRoleAssignmentsApi = '2022-04-01'
+
+function Get-BootstrapRules {
+    $rules = Get-StampData 'bootstrap'
+    foreach ($key in 'display_name', 'default_signer', 'permission_profile', 'readback') {
+        if (-not $rules.ContainsKey($key) -or $null -eq $rules[$key] -or ($rules[$key] -is [string] -and [string]::IsNullOrWhiteSpace([string] $rules[$key]))) {
+            throw (New-Refusal 'bootstrap-data-incomplete' "refused: data/bootstrap.json lacks '$key'")
+        }
+    }
+    return $rules
+}
+
+function Get-BootstrapRequiredValue {
+    param([Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $Key)
+    if (-not $V.ContainsKey($Key) -or [string]::IsNullOrWhiteSpace([string] $V[$Key])) {
+        throw (New-Refusal 'values-missing-key' "refused: the values file has no '$Key': stamp bootstrap cannot run without it")
+    }
+    return [string] $V[$Key]
+}
+
+function New-BootstrapAccountReader {
+    # Adapter: Assert-SignedInAccount (lib/gates/Gates.ps1) reads GetAccount(); here that is the bootstrap client's AccountShow()
+    # (az account show under the operator's own sign-in), so the D1 guard is the same function for every verb.
+    param([Parameter(Mandatory)] $Client)
+    $o = [pscustomobject]@{ Client = $Client }
+    $o | Add-Member -MemberType ScriptMethod -Name GetAccount -Value { return $this.Client.AccountShow() }
+    return $o
+}
+
+function New-BootstrapOrganizationReader {
+    # Adapter: Confirm-TypedTenant (lib/Confirm.ps1) reads GetOrganization(); here GET /organization under the operator's
+    # delegated token, shaped by lib/clients/Graph.ps1 Get-OrganizationShape (tenant_id, default_domain).
+    param([Parameter(Mandatory)] $Client)
+    $o = [pscustomobject]@{ Client = $Client; Url = "$script:BootstrapGraph/organization?`$select=id,verifiedDomains" }
+    $o | Add-Member -MemberType ScriptMethod -Name GetOrganization -Value {
+        return (Get-OrganizationShape -Rows @($this.Client.List($this.Url)) -What 'GET /organization (operator)')
+    }
+    return $o
+}
+
+function Get-KeyCredentialThumbprints {
+    # The SHA-1 thumbprints (hex, upper case) of an application's keyCredentials. Graph returns customKeyIdentifier (the
+    # thumbprint bytes, base64) and never the private key; a row without it is not counted. Callers wrap the result in @().
+    param([AllowNull()] $Application)
+    $out = @()
+    foreach ($k in @(Get-LiveField $Application 'keyCredentials' | Where-Object { $null -ne $_ })) {
+        $ident = [string] (Get-LiveField $k 'customKeyIdentifier')
+        if ([string]::IsNullOrWhiteSpace($ident)) { continue }
+        try { $out += ([System.BitConverter]::ToString([Convert]::FromBase64String($ident))).Replace('-', '').ToUpperInvariant() } catch { $null = $_ }
+    }
+    return @($out)
+}
+
+function Find-StampApplications {
+    # Every app registration carrying the display name, with its credential rows (counts only are ever logged). Callers wrap in @().
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $DisplayName)
+    $url = "$script:BootstrapGraph/applications?`$filter=displayName eq '$(ConvertTo-ODataLiteral $DisplayName)'&`$select=id,appId,displayName,keyCredentials,passwordCredentials"
+    return @($Client.List($url) | Where-Object { $null -ne $_ })
+}
+
+function Resolve-StampIdentity {
+    <#
+      .SYNOPSIS
+      J10 check 2: client_id must resolve to EXACTLY ONE app registration that carries the data display name AND the stamp
+      signer's certificate. Display names are not unique in Entra: zero or two-plus apps with the name refuse by name, as does
+      a name match whose app id is not client_id or whose certificates do not include the signer's.
+    #>
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $Thumbprint, [Parameter(Mandatory)][string] $DisplayName)
+    $apps = @(Find-StampApplications -Client $Client -DisplayName $DisplayName)
+    if ($apps.Count -eq 0) { throw (New-Refusal 'identity-app-missing' "refused: no app registration carries the stamp identity's display name (data/bootstrap.json display_name); run stamp bootstrap first") }
+    if ($apps.Count -gt 1) { throw (New-Refusal 'identity-app-ambiguous' "refused: $($apps.Count) app registrations carry the stamp identity's display name; display names are not unique in Entra, and the stamp runs only when exactly one does") }
+    $app = $apps[0]
+    $appId = [string] (Get-LiveField $app 'appId')
+    if ($appId -ne $ClientId) { throw (New-Refusal 'identity-client-id-mismatch' "refused: the values file's client_id is not the app id of the one app registration carrying the stamp identity's display name; copy the client_id stamp bootstrap printed") }
+    $thumbs = @(Get-KeyCredentialThumbprints -Application $app)
+    if ($thumbs -cnotcontains $Thumbprint.ToUpperInvariant()) { throw (New-Refusal 'identity-certificate-missing' "refused: the stamp identity's app registration carries $($thumbs.Count) certificate credential(s) and none is this machine's signer certificate; the key here is not the one stamp bootstrap uploaded") }
+    return [ordered]@{ app_id = $appId; object_id = [string] (Get-LiveField $app 'id'); certificates = $thumbs.Count }
+}
+
+function Assert-StampIdentityResolves {
+    # stamp plan, before the J7 gates: the identity the values file names is the one bootstrap made (Resolve-StampIdentity),
+    # read under the operator's delegated sign-in (design section 1: the operator's own reads). The signer is the profile's
+    # (lib/clients/Tokens.ps1 Get-StampSignerPair, the same lookup the token provider makes).
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
+    $clientId = Get-LiveRequiredValue -Values $V -Key 'client_id'
+    $pair = $Clients.signer.Pair($V, $false)
+    $rules = Get-BootstrapRules
+    $r = Resolve-StampIdentity -Client $Clients.bootstrap -ClientId $clientId -Thumbprint ([string] $pair.Info.Thumbprint) -DisplayName ([string] $rules.display_name)
+    Write-StampLog "stamp identity: client_id resolves to exactly one app registration carrying the data display name and this signer's certificate ($($r.certificates) certificate credential(s))"
+    $Readback.objects = @($Readback.objects) + @([ordered]@{ id = $r.app_id; type = 'application'; state = 'OK' })
+    return $r
+}
+
+function Get-BootstrapExistingState {
+    # One read of what the tenant holds for the display name, BEFORE any write: the app (0 or 1; 2+ refuses), its service
+    # principal, the principal's Graph grants and its Azure role assignments. Nothing is created here.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $DisplayName, [Parameter(Mandatory)][string] $SubscriptionId)
+    $apps = @(Find-StampApplications -Client $Client -DisplayName $DisplayName)
+    if ($apps.Count -gt 1) { throw (New-Refusal 'bootstrap-app-ambiguous' "refused: $($apps.Count) app registrations already carry the stamp identity's display name; bootstrap creates or completes exactly one and never picks among several") }
+    $state = [ordered]@{ application = $null; servicePrincipal = $null; grants = @(); roleAssignments = @() }
+    if ($apps.Count -eq 0) { return $state }
+    $state.application = $apps[0]
+    $appId = [string] (Get-LiveField $apps[0] 'appId')
+    $sps = @($Client.List("$script:BootstrapGraph/servicePrincipals?`$filter=appId eq '$(ConvertTo-ODataLiteral $appId)'&`$select=id,appId,displayName") | Where-Object { $null -ne $_ })
+    if ($sps.Count -gt 1) { throw (New-Refusal 'bootstrap-sp-ambiguous' "refused: $($sps.Count) service principals carry the app id of the stamp identity's app registration") }
+    if ($sps.Count -eq 0) { return $state }
+    $state.servicePrincipal = $sps[0]
+    $spId = [string] (Get-LiveField $sps[0] 'id')
+    $state.grants = @($Client.List("$script:BootstrapGraph/servicePrincipals/$spId/appRoleAssignments") | Where-Object { $null -ne $_ })
+    $state.roleAssignments = @($Client.List("$script:BootstrapArm/subscriptions/$SubscriptionId/providers/Microsoft.Authorization/roleAssignments?api-version=$script:BootstrapRoleAssignmentsApi&`$filter=principalId eq '$(ConvertTo-ODataLiteral $spId)'") | Where-Object { $null -ne $_ })
+    return $state
+}
+
+function Get-RoleAssignmentDefinitionId {
+    param([Parameter(Mandatory)] $Assignment)
+    return ([string] (Get-LiveField (Get-LiveField $Assignment 'properties') 'roleDefinitionId')).ToLowerInvariant()
+}
+
+function Resolve-BootstrapExistingStep {
+    # The -Existing hook of Invoke-IdentityBootstrapPlan: the object the tenant already holds for a plan step, or $null (send it).
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)] $Step)
+    $name = [string] $Step.SaveAs
+    if ($name -ceq 'application') { return $State.application }
+    if ($name -ceq 'servicePrincipal') { return $State.servicePrincipal }
+    if ($name.StartsWith('grant:', [System.StringComparison]::Ordinal)) {
+        $want = [string] $Step.Body.appRoleId
+        $hit = @($State.grants | Where-Object { [string] (Get-LiveField $_ 'appRoleId') -eq $want })
+        return $(if ($hit.Count -ge 1) { $hit[0] } else { $null })
+    }
+    if ($name.StartsWith('role:', [System.StringComparison]::Ordinal) -or $name.StartsWith('customRole:', [System.StringComparison]::Ordinal)) {
+        $want = ([string] $Step.Body.properties.roleDefinitionId).ToLowerInvariant()
+        $hit = @($State.roleAssignments | Where-Object { (Get-RoleAssignmentDefinitionId -Assignment $_) -eq $want })
+        return $(if ($hit.Count -ge 1) { $hit[0] } else { $null })
+    }
+    if ($name.StartsWith('roleDefinition:', [System.StringComparison]::Ordinal)) {
+        # The definition (PUT, create-or-update) is re-sent only when its assignment is missing.
+        $defId = (([string] $Step.Url -split '\?')[0]).Replace($script:BootstrapArm, '').ToLowerInvariant()
+        $hit = @($State.roleAssignments | Where-Object { (Get-RoleAssignmentDefinitionId -Assignment $_) -eq $defId })
+        return $(if ($hit.Count -ge 1) { [pscustomobject]@{ id = $defId } } else { $null })
+    }
+    return $null
+}
+
+function Assert-BootstrapReadback {
+    <#
+      .SYNOPSIS
+      After the plan: the app holds data/bootstrap.json readback.password_credentials secrets (0) and at least
+      key_credentials_min certificates, among them this signer's; the display name is the data one; the service principal's
+      Graph grants are EXACTLY the profile's rows, all on Microsoft Graph; its Azure role assignments are exactly the profile's
+      roles on the resource group plus its custom roles on the subscription. Returns counts.
+    #>
+    param(
+        [Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)] $SelectedProfile, [Parameter(Mandatory)][string] $Thumbprint,
+        [Parameter(Mandatory)][string] $ApplicationObjectId, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)][string] $GraphServicePrincipalId,
+        [Parameter(Mandatory)][string] $SubscriptionId, [Parameter(Mandatory)][string] $ResourceGroupName
+    )
+    $app = $Client.Invoke('GET', "$script:BootstrapGraph/applications/$ApplicationObjectId`?`$select=id,appId,displayName,passwordCredentials,keyCredentials", $null)
+    $secrets = @(Get-LiveField $app 'passwordCredentials' | Where-Object { $null -ne $_ }).Count
+    $certs = @(Get-KeyCredentialThumbprints -Application $app)
+    if ($secrets -ne [int] $Rules.readback.password_credentials) { throw (New-Refusal 'bootstrap-readback-password' "refused: the application holds $secrets password credential(s); the stamp identity holds $($Rules.readback.password_credentials)") }
+    if ($certs.Count -lt [int] $Rules.readback.key_credentials_min -or $certs -cnotcontains $Thumbprint.ToUpperInvariant()) { throw (New-Refusal 'bootstrap-readback-certificate' "refused: the application holds $($certs.Count) certificate credential(s) and this signer's is not among them") }
+    if ([string] (Get-LiveField $app 'displayName') -cne [string] $Rules.display_name) { throw (New-Refusal 'bootstrap-readback-name' 'refused: the application read back does not carry the data display name') }
+
+    $grants = @($Client.List("$script:BootstrapGraph/servicePrincipals/$ServicePrincipalId/appRoleAssignments") | Where-Object { $null -ne $_ })
+    foreach ($g in $grants) {
+        if ([string] (Get-LiveField $g 'resourceId') -cne $GraphServicePrincipalId) { throw (New-Refusal 'bootstrap-readback-graph-resource' "refused: app role $([string] (Get-LiveField $g 'appRoleId')) is granted on a resource other than Microsoft Graph") }
+    }
+    $got = @($grants | ForEach-Object { ([string] (Get-LiveField $_ 'appRoleId')).ToLowerInvariant() } | Sort-Object -Unique)
+    $want = @($SelectedProfile.Graph | ForEach-Object { ([string] $_.id).ToLowerInvariant() } | Sort-Object -Unique)
+    if (($got -join "`n") -cne ($want -join "`n") -or $got.Count -ne $grants.Count) { throw (New-Refusal 'bootstrap-readback-graph-set' "refused: the service principal holds $($grants.Count) Graph application permission(s); the profile names $($want.Count) and the sets differ") }
+
+    $assignments = @($Client.List("$script:BootstrapArm/subscriptions/$SubscriptionId/providers/Microsoft.Authorization/roleAssignments?api-version=$script:BootstrapRoleAssignmentsApi&`$filter=principalId eq '$(ConvertTo-ODataLiteral $ServicePrincipalId)'") | Where-Object { $null -ne $_ })
+    $rgScope = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroupName".ToLowerInvariant()
+    $subScope = "/subscriptions/$SubscriptionId".ToLowerInvariant()
+    $allowed = @(
+        foreach ($r in @($SelectedProfile.AzureRoles)) { "$(([string] $r.id).ToLowerInvariant())|$rgScope" }
+        foreach ($c in @($SelectedProfile.CustomRoles)) { "$(([string] $c.id).ToLowerInvariant())|$subScope" }
+    ) | Sort-Object -Unique
+    $held = @(foreach ($a in $assignments) {
+            $p = Get-LiveField $a 'properties'
+            "$(((Get-RoleAssignmentDefinitionId -Assignment $a) -split '/')[-1])|$(([string] (Get-LiveField $p 'scope')).TrimEnd('/').ToLowerInvariant())"
+        }) | Sort-Object -Unique
+    if ((@($allowed) -join "`n") -cne (@($held) -join "`n") -or @($held).Count -ne $assignments.Count) { throw (New-Refusal 'bootstrap-readback-azure-roles' "refused: the service principal holds $($assignments.Count) Azure role assignment(s); the profile names $(@($allowed).Count) (resource group and subscription scopes) and the sets differ") }
+    return [ordered]@{ graph_roles = $grants.Count; azure_roles = $assignments.Count; secrets = $secrets; certificates = $certs.Count }
+}
+
+function Invoke-StampBootstrap {
+    <#
+      .SYNOPSIS
+      The verb. Account guard, typed pair, signer, one read, the plan with held objects standing in, the read-back; prints the
+      client_id (the one value the operator copies into the values file). Idempotent: a second run sends 0 requests and says so.
+    #>
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
+    $rules = Get-BootstrapRules
+    $client = $Clients.bootstrap
+    $displayName = [string] $rules.display_name
+    $subscriptionId = Get-BootstrapRequiredValue -V $V -Key 'subscription_id'
+    $resourceGroup = Get-BootstrapRequiredValue -V $V -Key 'resource_group_name'
+
+    Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $client) -V $V | Out-Null   # design 18.1 D1, under the operator's sign-in
+    $tenant = Confirm-TypedTenant -Graph (New-BootstrapOrganizationReader -Client $client)       # before any write (and before any key is made)
+    $Readback.tenant_id = $tenant.tenant_id
+
+    $pair = $Clients.signer.Pair($V, $true)
+    $thumbprint = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
+    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
+
+    $bootstrapExistingState = Get-BootstrapExistingState -Client $client -DisplayName $displayName -SubscriptionId $subscriptionId
+    if ($null -ne $bootstrapExistingState.application) {
+        $heldThumbs = @(Get-KeyCredentialThumbprints -Application $bootstrapExistingState.application)
+        if ($heldThumbs -cnotcontains $thumbprint) {
+            throw (New-Refusal 'bootstrap-certificate-missing' "refused: the app registration carrying the stamp identity's display name holds $($heldThumbs.Count) certificate credential(s) and none is this signer's; set signer_thumbprint to the certificate bootstrap uploaded. A second certificate is never added quietly (design section 14: rotation is its own confirmed step)")
+        }
+        $heldAppId = [string] (Get-LiveField $bootstrapExistingState.application 'appId')
+        if ($V.ContainsKey('client_id') -and -not [string]::IsNullOrWhiteSpace([string] $V['client_id']) -and [string] $V['client_id'] -ne $heldAppId) {
+            throw (New-Refusal 'bootstrap-client-id-mismatch' "refused: the values file's client_id is not the app id of the app registration carrying the stamp identity's display name; copy the client_id bootstrap prints, or remove the key")
+        }
+        Write-StampLog "bootstrap: 1 app registration carries the display name and this signer's certificate; only what is missing is created"
+    }
+    else { Write-StampLog 'bootstrap: no app registration carries the display name; the identity is created' }
+
+    $plan = New-IdentityBootstrapPlan -DisplayName $displayName -Certificate $pair.Info.Certificate -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup -PermissionProfile ([string] $rules.permission_profile)
+    $run = Invoke-IdentityBootstrapPlan -Plan $plan -Client $client -Existing { param($Step) Resolve-BootstrapExistingStep -State $bootstrapExistingState -Step $Step }
+    $sent = @($run.Sent).Count
+    $kept = @($run.Kept).Count
+    $app = $run.Results['application']
+    $sp = $run.Results['servicePrincipal']
+    $appId = [string] (Get-LiveField $app 'appId')
+    $appObjectId = [string] (Get-LiveField $app 'id')
+    $spId = [string] (Get-LiveField $sp 'id')
+    $graphSpId = [string] (Get-LiveField $run.Results['graphServicePrincipal'] 'id')
+    $sentNames = @($run.Sent | ForEach-Object { [string] $_.SaveAs })
+
+    $selected = Get-IdentityProfile -Name ([string] $rules.permission_profile)
+    $rb = Assert-BootstrapReadback -Client $client -Rules $rules -SelectedProfile $selected -Thumbprint $thumbprint -ApplicationObjectId $appObjectId -ServicePrincipalId $spId -GraphServicePrincipalId $graphSpId -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup
+    $Readback.counts.bootstrap_requests_sent = $sent
+    $Readback.counts.bootstrap_steps_held = $kept
+    $Readback.counts.identity_graph_roles = [int] $rb.graph_roles
+    $Readback.counts.identity_azure_roles = [int] $rb.azure_roles
+    $Readback.counts.identity_secrets = [int] $rb.secrets
+    $Readback.counts.identity_certificates = [int] $rb.certificates
+    $Readback.objects = @($Readback.objects) + @(
+        [ordered]@{ id = $appId; type = 'application'; state = $(if ($sentNames -ccontains 'application') { 'created' } else { 'OK' }) },
+        [ordered]@{ id = $spId; type = 'servicePrincipal'; state = $(if ($sentNames -ccontains 'servicePrincipal') { 'created' } else { 'OK' }) }
+    )
+    Write-StampLog "bootstrap: $sent request(s) sent, $kept step(s) already in place$(if ($sent -eq 0) { '; no change' })"
+    Write-StampLog "read-back: $($rb.graph_roles) Graph application permission(s) (the profile's, exactly), $($rb.azure_roles) Azure role assignment(s), $($rb.secrets) secret(s), $($rb.certificates) certificate(s), signer $($pair.Signer.Name)"
+    Write-StampLog "client_id: $appId   (the one value to copy into the values file; signer_thumbprint: $thumbprint)"
+    return [ordered]@{ client_id = $appId; requests_sent = $sent; steps_held = $kept }
+}

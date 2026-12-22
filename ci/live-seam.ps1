@@ -4,14 +4,17 @@
   The live-seam check (J8b check 5; review B1): the check that would have caught J1-J7 shipping every live client as a
   placeholder. Runs in CI on both wrapper legs and locally.
 .DESCRIPTION
-  ci/live-seam.ps1            the check:
-    1. `New-NotBuiltClient` appears 0 times in lib/ (recursive), stamp.ps1 and cycle.ps1 (the count is asserted);
+  ci/live-seam.ps1            the check (J10: marker-agnostic):
+    1. a case-insensitive grep for `not built`, `NotBuilt` and `not-built` across lib/ (recursive, every file), ops/
+       (recursive, every file), stamp.ps1 and cycle.ps1 finds 0 lines (the count is asserted), and stamp.ps1 has no
+       `exit 69` (the dispatcher's placeholder path is gone);
     2. smoke: with STAMP_FAKE_CLIENTS unset, `stamp.ps1 plan` with an example values file (documentation values, no stamp
        identity) runs the LIVE seam, reaches the first live call and refuses by name at SIGN-IN (exit 2, "cannot sign in"),
-       never at "not built".
+       never at "not built"; `stamp.ps1 bootstrap` with the same file reaches the operator's sign-in (az account show) and
+       refuses by name there (exit 2, the refusal names az login or the Azure CLI), never at "not built".
   ci/live-seam.ps1 -Twin      the twin: a copy of the tree gets a not-built client put back in place of the first live call;
-    the same check against the copy must FAIL by name (count 1; the smoke names "not built yet"). Exit 0 when the twin fails
-    as it should; 1 when the check would have let it through.
+    the same check against the copy must FAIL by name (count >= 1; the smoke names "not built yet"). Exit 0 when the twin
+    fails as it should; 1 when the check would have let it through.
   Exit 1 with one line per finding; 0 when clean. Nothing here touches a tenant: the refusal comes before any request.
 #>
 [CmdletBinding()]
@@ -20,17 +23,27 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pwsh = (Get-Process -Id $PID).Path
-$marker = 'New-NotBuiltClient'
+$marker = 'New-NotBuiltClient'   # what the twin puts back (its text carries 'NotBuilt' and 'not built yet', both caught below)
+$pattern = '(?i)not built|notbuilt|not-built'
+$scanned = 'lib/, ops/, stamp.ps1, cycle.ps1'
 
 function Get-NotBuiltHits {
+    # Every file under lib/ and ops/ plus the two entry scripts, any spelling of the placeholder, case-insensitive. Tests are not scanned.
     param([Parameter(Mandatory)][string] $Root)
-    $files = @(Get-ChildItem -LiteralPath (Join-Path $Root 'lib') -Recurse -Filter '*.ps1' | ForEach-Object FullName) + @((Join-Path $Root 'stamp.ps1'), (Join-Path $Root 'cycle.ps1'))
-    return @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern $marker -SimpleMatch } | ForEach-Object { "$($_.Path):$($_.LineNumber)" })
+    $files = @()
+    foreach ($dir in 'lib', 'ops') { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root $dir) -Recurse -File | ForEach-Object FullName) }
+    $files += @((Join-Path $Root 'stamp.ps1'), (Join-Path $Root 'cycle.ps1'))
+    return @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern $pattern } | ForEach-Object { "$($_.Path):$($_.LineNumber)" })
+}
+
+function Get-Exit69Hits {
+    param([Parameter(Mandatory)][string] $Root)
+    return @(Select-String -LiteralPath (Join-Path $Root 'stamp.ps1') -Pattern 'exit\s+69' | ForEach-Object { "stamp.ps1:$($_.LineNumber)" })
 }
 
 function Invoke-Smoke {
-    # stamp.ps1 plan against an example values file with no stamp identity, fakes unset. Returns @{ exit; output }.
-    param([Parameter(Mandatory)][string] $Root)
+    # stamp.ps1 <verb> against an example values file with no stamp identity, fakes unset. Returns @{ exit; output }.
+    param([Parameter(Mandatory)][string] $Root, [string] $Verb = 'plan')
     $world = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-live-seam-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $world | Out-Null
     try {
@@ -47,7 +60,7 @@ function Invoke-Smoke {
         $saved = $env:STAMP_FAKE_CLIENTS
         try {
             $env:STAMP_FAKE_CLIENTS = $null
-            $out = "`n" | & $pwsh -NoProfile -NonInteractive -File (Join-Path $Root 'stamp.ps1') plan -Values $values 2>&1 | ForEach-Object { "$_" -replace '\x1b\[[0-9;]*m', '' }
+            $out = "`n" | & $pwsh -NoProfile -NonInteractive -File (Join-Path $Root 'stamp.ps1') $Verb -Values $values 2>&1 | ForEach-Object { "$_" -replace '\x1b\[[0-9;]*m', '' }
             $code = $LASTEXITCODE
         } finally { $env:STAMP_FAKE_CLIENTS = $saved }
         return [ordered]@{ exit = $code; output = ($out -join "`n") }
@@ -59,12 +72,23 @@ function Test-LiveSeam {
     param([Parameter(Mandatory)][string] $Root)
     $findings = @()
     $hits = @(Get-NotBuiltHits -Root $Root)
-    Write-Host "live-seam: $marker hits in lib/, stamp.ps1, cycle.ps1 = $($hits.Count) (must be 0)"
+    Write-Host "live-seam: 'not built' / 'NotBuilt' / 'not-built' hits (case-insensitive) in $scanned = $($hits.Count) (must be 0)"
     foreach ($h in $hits) { $findings += "not-built client in the live tree: $h" }
+    $exit69 = @(Get-Exit69Hits -Root $Root)
+    Write-Host "live-seam: 'exit 69' in stamp.ps1 = $($exit69.Count) (must be 0: no verb is a placeholder)"
+    foreach ($h in $exit69) { $findings += "dispatcher placeholder exit path: $h" }
+    $boot = Invoke-Smoke -Root $Root -Verb 'bootstrap'
+    $bootSignIn = $boot.output -match 'az login|Azure CLI'
+    $bootNotBuilt = $boot.output -match '(?i)not built'
+    Write-Host "live-seam: smoke stamp bootstrap exit $($boot.exit) (must be 2); operator sign-in refusal = $bootSignIn; 'not built' = $bootNotBuilt (must be False)"
+    if ($boot.exit -ne 2) { $findings += "smoke: stamp bootstrap exited $($boot.exit), not the named refusal 2" }
+    if (-not $bootSignIn) { $findings += 'smoke: stamp bootstrap did not refuse at the operator''s sign-in by name' }
+    if ($bootNotBuilt) { $findings += 'smoke: stamp bootstrap refused at a placeholder' }
+    if ($boot.exit -ne 2 -or -not $bootSignIn -or $bootNotBuilt) { $boot.output -split "`n" | Select-Object -Last 6 | ForEach-Object { Write-Host "    $_" } }
     $smoke = Invoke-Smoke -Root $Root
     $live = $smoke.output -match 'clients live'
     $signIn = $smoke.output -match 'cannot sign in'
-    $notBuilt = $smoke.output -match 'not built'
+    $notBuilt = $smoke.output -match '(?i)not built'
     Write-Host "live-seam: smoke stamp plan exit $($smoke.exit) (must be 2); clients live = $live; sign-in refusal = $signIn; 'not built' = $notBuilt (must be False)"
     if ($smoke.exit -ne 2) { $findings += "smoke: stamp plan exited $($smoke.exit), not the named refusal 2" }
     if (-not $live) { $findings += 'smoke: stamp plan did not run the live seam (no "clients live" line)' }
