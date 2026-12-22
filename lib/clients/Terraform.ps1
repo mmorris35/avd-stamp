@@ -259,10 +259,8 @@ function Initialize-TerraformClient {
 function Get-TerraformDefaultSignerPair {
     # The signer the profile may use (signers/Signer.ps1 Select-Signer holds that rule; nothing here reads it) and its key, found once.
     param([Parameter(Mandatory)][hashtable] $Values)
-    $signer = Select-Signer -ProfileName ([string] (Get-TerraformRequiredValue -Values $Values -Key 'profile')) -Name ([string] (Get-TerraformRequiredValue -Values $Values -Key 'signer' -Where 'data/live-clients.json values_keys'))
-    $options = @{ ClientId = [string] (Get-TerraformRequiredValue -Values $Values -Key 'client_id') }
-    if ($Values.ContainsKey('signer_thumbprint') -and -not [string]::IsNullOrWhiteSpace([string] $Values['signer_thumbprint'])) { $options['Thumbprint'] = [string] $Values['signer_thumbprint'] }
-    return [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options $options) }
+    $null = Get-TerraformRequiredValue -Values $Values -Key 'client_id'
+    return (Get-StampSignerPair -Values $Values)   # lib/clients/Tokens.ps1: the one signer lookup (J10)
 }
 
 function Invoke-WithTerraformSession {

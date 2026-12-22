@@ -391,7 +391,9 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
-        ($out -join "`n") | Should -Match 'hits in lib/, stamp.ps1, cycle.ps1 = 0'
+        ($out -join "`n") | Should -Match 'hits \(case-insensitive\) in lib/, ops/, stamp.ps1, cycle.ps1 = 0'
+        ($out -join "`n") | Should -Match "'exit 69' in stamp.ps1 = 0"
+        ($out -join "`n") | Should -Match 'smoke stamp bootstrap exit 2'
     }
     It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back, the check fails by name' {
         $pwsh = (Get-Process -Id $PID).Path

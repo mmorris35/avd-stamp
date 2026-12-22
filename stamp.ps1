@@ -9,7 +9,8 @@
   counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
   rule-name prefix, the J7 gates, the enforce evidence rules, the undo order, the verify-clean cap) is read from data/*.json. The operator's own inputs come from the values file, which is never
-  committed. Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb, 69 verb not built yet.
+  committed. bootstrap creates (or finds) the stamp identity under the OPERATOR's delegated sign-in (lib/identity/Bootstrap.ps1).
+  Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb.
 #>
 [CmdletBinding()]
 param(
@@ -21,7 +22,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo') {
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
     $libPath = Join-Path $PSScriptRoot 'lib'
     foreach ($part in ($f -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
@@ -42,28 +43,16 @@ if ($env:STAMP_FAKE_CLIENTS) {
     . $fakeFile
 }
 
-$Verbs = @{
-    'plan'         = 'built'
-    'apply'        = 'built'
-    'readback'     = 'built'
-    'undo'         = 'built'
-    'verify-clean' = 'built'
-    'enforce'      = 'built'
-    'bootstrap'    = 'not built yet: bootstrap (J3)'
-    'breakglass'   = 'built'
-}
+# Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
-    Write-Error -Message "no verb given; one of: $(($Verbs.Keys | Sort-Object) -join ', ')" -ErrorAction Continue
+    Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
     exit 64
 }
-if (-not $Verbs.ContainsKey($Verb)) {
-    Write-Error -Message "unknown verb: $Verb (one of: $(($Verbs.Keys | Sort-Object) -join ', '))" -ErrorAction Continue
+if ($Verbs -cnotcontains $Verb) {
+    Write-Error -Message "unknown verb: $Verb (one of: $(($Verbs | Sort-Object) -join ', '))" -ErrorAction Continue
     exit 64
-}
-if ($Verbs[$Verb] -ne 'built') {
-    Write-Error -Message $Verbs[$Verb] -ErrorAction Continue
-    exit 69
 }
 
 function Get-CurrentStampRecord {
@@ -93,7 +82,10 @@ function Invoke-StampVerb {
 
     switch ($Verb) {
         'plan' {
-            # J7 check 1: the plan-time preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
+            # J10 check 2: client_id resolves to exactly one app registration carrying the data display name and this signer's
+            # certificate (lib/identity/Bootstrap.ps1), read under the operator's sign-in; then J7 check 1: the plan-time
+            # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
+            Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback | Out-Null
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
                 # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
@@ -183,6 +175,11 @@ function Invoke-StampVerb {
             if (@($Readback.objects | Where-Object { $_.state -eq 'MISSING' }).Count -gt 0) {
                 throw (New-Refusal 'readback-missing' 'read-back found MISSING entries (design section 9)')
             }
+        }
+        'bootstrap' {
+            # J10 (design 14 "Bootstrap"): the stamp identity, created or completed under the OPERATOR's delegated sign-in, outside
+            # the stamp's state: account guard, typed tenant pair, signer, plan, read-back (lib/identity/Bootstrap.ps1).
+            Invoke-StampBootstrap -Clients $Clients -V $V -Readback $Readback | Out-Null
         }
         'breakglass' {
             # Under the operator's delegated sign-in (NB5), outside state: discover, create what is missing with -Create, read methods back.

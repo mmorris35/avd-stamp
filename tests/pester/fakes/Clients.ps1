@@ -90,6 +90,17 @@ function New-FakeState {
         stale_polls_left    = 0
         # the fake clock (verify-clean polling and the sign-in window): a fixed base plus these seconds.
         clock_seconds       = 0
+        # J10 stamp bootstrap, under the operator's delegated sign-in. apps: /applications rows (id, appId, displayName,
+        # passwordCredentials, keyCredentials[].customKeyIdentifier = base64 SHA-1 thumbprint, as Graph returns them, never the key).
+        # sps: /servicePrincipals rows (id, appId, displayName). app_role_assignments: {id, principalId, resourceId, appRoleId}.
+        # azure_role_assignments: ARM rows {id, name, properties{roleDefinitionId, principalId, principalType, scope}}.
+        # bootstrap_writes: every POST or PUT the fake bootstrap client took (the 0-writes twins count it).
+        apps                = @()
+        sps                 = @()
+        app_role_assignments = @()
+        azure_role_assignments = @()
+        role_definitions    = @()
+        bootstrap_writes    = 0
     }
     $env:STAMP_FAKE_STATE_DIR = $Dir
     [System.IO.File]::WriteAllText((Join-Path $Dir 'fake-state.json'), ($state | ConvertTo-Json -Depth 16))
@@ -353,7 +364,120 @@ function New-FakeClients {
     $clock | Add-Member ScriptMethod Now { return (Get-FakeClockBase).AddSeconds([int] (Read-FakeState).clock_seconds) }
     $clock | Add-Member ScriptMethod Sleep { param([int] $Seconds) $s = Read-FakeState; $s.calls += @("sleep $Seconds"); $s.clock_seconds = [int] $s.clock_seconds + $Seconds; Save-FakeState $s }
 
-    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; clock = $clock }
+    # J10: the operator's delegated Graph and ARM client for stamp bootstrap and the plan-time identity check, the surface of
+    # lib/identity/BootstrapClient.ps1 (Invoke, List, AccountShow) over the fake world; every POST and PUT counts as a write.
+    $bootstrap = [pscustomobject]@{ kind = 'fake'; name = 'Bootstrap' }
+    $bootstrap | Add-Member ScriptMethod Invoke { param([string] $Method, [string] $Url, [string] $BodyJson) Invoke-FakeBootstrapRequest -Method $Method -Url $Url -BodyJson $BodyJson }
+    $bootstrap | Add-Member ScriptMethod List { param([string] $Url) @((Invoke-FakeBootstrapRequest -Method 'GET' -Url $Url -BodyJson $null).value) }
+    $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
+    # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create) -> @{ Signer; Info }; the fake world's one key.
+    $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
+    $signer | Add-Member ScriptMethod Pair { param([hashtable] $values, [bool] $create) $null = $values; $null = $create; Get-FakeSignerPair }
+    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock }
+}
+
+function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }
+function Get-FakeGraphServicePrincipalId { return 'aaaaaaaa-0000-0000-0000-000000000003' }
+
+function Get-FakeSignerPair {
+    # The fake world's signer: one RSA key and self-signed certificate per fake state dir, kept in fake-signer.json (a PFX,
+    # test-only, documentation world) so every stamp.ps1 process of a test, and a re-run, sees the same certificate. Never a
+    # certificate store and never a TPM: the fake stands in for the signer the way the fake clients stand in for the tenant.
+    $path = Join-Path (Split-Path -Parent (Get-FakeStatePath)) 'fake-signer.json'
+    if (Test-Path -LiteralPath $path) {
+        $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $j.pfx), [string] '', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
+    }
+    else {
+        $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+        $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=avd-stamp identity (fake world)', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss)
+        $now = [datetime]::UtcNow
+        $cert = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
+        [System.IO.File]::WriteAllText($path, (@{ pfx = [Convert]::ToBase64String($cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, '')) } | ConvertTo-Json))
+    }
+    return [pscustomobject]@{
+        Signer = [pscustomobject]@{ Name = 'fake' }
+        Info   = [pscustomobject]@{ Signer = 'fake'; KeySource = 'fake-world'; Certificate = $cert; Thumbprint = $cert.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $cert); NotAfter = $cert.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
+    }
+}
+
+function ConvertTo-FakeKeyCredential {
+    # What Graph returns for an uploaded certificate: customKeyIdentifier (base64 SHA-1 thumbprint), keyId, type, usage, displayName; key null.
+    param([Parameter(Mandatory)] $Certificate, [string] $DisplayName = '')
+    return [ordered]@{ customKeyIdentifier = [Convert]::ToBase64String($Certificate.GetCertHash()); keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = $DisplayName; key = $null }
+}
+
+function Add-FakeStampIdentity {
+    # The stamp identity bootstrap made: one app registration with the data display name carrying the fake signer's certificate,
+    # and its service principal, with the fake client id (Get-FakeStampClientId). Grants and roles are added by stamp bootstrap itself.
+    param([Parameter(Mandatory)] $State)
+    $name = [string] (Get-StampData 'bootstrap').display_name
+    if (@($State.apps | Where-Object { $_.displayName -ceq $name }).Count -gt 0) { return }
+    $pair = Get-FakeSignerPair
+    $State.apps = @($State.apps) + @([ordered]@{ id = '0d0d0d0d-0000-4000-8000-00000000000d'; appId = (Get-FakeStampClientId); displayName = $name; passwordCredentials = @(); keyCredentials = @((ConvertTo-FakeKeyCredential -Certificate $pair.Info.Certificate -DisplayName "stamp signer $($pair.Info.Thumbprint)")) })
+    $State.sps = @($State.sps) + @([ordered]@{ id = '0e0e0e0e-0000-4000-8000-00000000000e'; appId = (Get-FakeStampClientId); displayName = $name })
+}
+
+function Invoke-FakeBootstrapRequest {
+    # Graph and ARM, the subset stamp bootstrap and the plan-time identity check use (lib/identity/Bootstrap.ps1, BootstrapPlan.ps1).
+    # Responses are pscustomobjects as the live client returns them; anything unexpected throws by URL.
+    param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url, [AllowNull()][AllowEmptyString()][string] $BodyJson)
+    $s = Read-FakeState
+    $body = if ($BodyJson) { $BodyJson | ConvertFrom-Json -AsHashtable -Depth 20 } else { $null }
+    $path = ($Url -split '\?')[0]
+    $query = if ($Url.Contains('?')) { [uri]::UnescapeDataString(($Url -split '\?', 2)[1]) } else { '' }
+    $nameFilter = if ($query -match "displayName eq '((?:[^']|'')*)'") { $Matches[1].Replace("''", "'") } else { $null }
+    $appIdFilter = if ($query -match "appId eq '([^']*)'") { $Matches[1] } else { $null }
+    $principalFilter = if ($query -match "principalId eq '([^']*)'") { $Matches[1] } else { $null }
+    $out = { param($items) return ([pscustomobject]@{ value = @($items | ForEach-Object { [pscustomobject] $_ }) }) }
+    $G = 'https://graph.microsoft.com/v1.0'
+    $write = { param([string] $line) $s.calls += @($line); $s.bootstrap_writes = [int] $s.bootstrap_writes + 1; Save-FakeState $s }
+    switch -Regex ("$Method $path") {
+        "^GET $G/organization$" { return (& $out @([ordered]@{ id = $s.organization.tenant_id; verifiedDomains = @([ordered]@{ name = $s.organization.default_domain; isDefault = $true }) })) }
+        "^GET $G/servicePrincipals$" {
+            if ($appIdFilter -eq '00000003-0000-0000-c000-000000000000') { return (& $out @([ordered]@{ id = (Get-FakeGraphServicePrincipalId); appId = $appIdFilter })) }
+            return (& $out @($s.sps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) }))
+        }
+        "^GET $G/applications$" { return (& $out @($s.apps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) })) }
+        "^GET $G/applications/([^/]+)$" {
+            $hit = @($s.apps | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            return [pscustomobject] $hit[0]
+        }
+        "^POST $G/applications$" {
+            $keys = @(foreach ($k in @($body.keyCredentials)) { $der = [Convert]::FromBase64String([string] $k.key); $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($der); ConvertTo-FakeKeyCredential -Certificate $c -DisplayName ([string] $k.displayName) })
+            $app = [ordered]@{ id = [guid]::NewGuid().ToString(); appId = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; signInAudience = [string] $body.signInAudience; passwordCredentials = @($body.passwordCredentials); keyCredentials = $keys }
+            $s.apps = @($s.apps) + @($app); & $write "POST applications $($app.id)"
+            return [pscustomobject] $app
+        }
+        "^POST $G/servicePrincipals$" {
+            $app = @($s.apps | Where-Object { $_.appId -eq [string] $body.appId })
+            if ($app.Count -ne 1) { throw "fake bootstrap: no application with appId $($body.appId)" }
+            $sp = [ordered]@{ id = [guid]::NewGuid().ToString(); appId = [string] $body.appId; displayName = $app[0].displayName; accountEnabled = $true }
+            $s.sps = @($s.sps) + @($sp); & $write "POST servicePrincipals $($sp.id)"
+            return [pscustomobject] $sp
+        }
+        "^POST $G/servicePrincipals/([^/]+)/appRoleAssignments$" {
+            $a = [ordered]@{ id = [guid]::NewGuid().ToString(); principalId = [string] $body.principalId; resourceId = [string] $body.resourceId; appRoleId = [string] $body.appRoleId }
+            $s.app_role_assignments = @($s.app_role_assignments) + @($a); & $write "POST appRoleAssignments $($a.appRoleId)"
+            return [pscustomobject] $a
+        }
+        "^GET $G/servicePrincipals/([^/]+)/appRoleAssignments$" { $sp = $Matches[1]; return (& $out @($s.app_role_assignments | Where-Object { $_.principalId -ceq $sp })) }
+        '^PUT https://management\.azure\.com(/subscriptions/[^/]+(?:/resourceGroups/[^/]+)?)/providers/Microsoft\.Authorization/roleAssignments/([^/]+)$' {
+            $scope = $Matches[1]; $guid = $Matches[2]
+            $props = [ordered]@{}; foreach ($k in $body.properties.Keys) { $props[$k] = $body.properties[$k] }; $props['scope'] = $scope
+            $a = [ordered]@{ id = $path.Replace('https://management.azure.com', ''); name = $guid; properties = $props }
+            $s.azure_role_assignments = @($s.azure_role_assignments) + @($a); & $write "PUT roleAssignments $scope $($props.roleDefinitionId)"
+            return [pscustomobject] $a
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/providers/Microsoft\.Authorization/roleAssignments$' { return (& $out @($s.azure_role_assignments | Where-Object { $null -eq $principalFilter -or $_.properties.principalId -ceq $principalFilter })) }
+        '^PUT https://management\.azure\.com(/subscriptions/[^/]+)/providers/Microsoft\.Authorization/roleDefinitions/([^/]+)$' {
+            $d = [ordered]@{ id = $path.Replace('https://management.azure.com', ''); name = $Matches[2]; properties = $body.properties }
+            $s.role_definitions = @($s.role_definitions | Where-Object { $_.id -ne $d.id }) + @($d); & $write "PUT roleDefinitions $($d.name)"
+            return [pscustomobject] $d
+        }
+        default { throw "fake bootstrap client: unexpected $Method $path" }
+    }
 }
 
 function Get-FakeClockBase { return [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc) }
@@ -492,5 +616,7 @@ function Add-FakeStampTenant {
     # A break-glass sign-in test one day ago for each member (inside the data cadence), with no Conditional Access evaluated (excluded).
     $now = (Get-FakeClockBase).AddSeconds([int] $s.clock_seconds)
     $s.sign_ins = @($s.sign_ins) + @($members | ForEach-Object { [ordered]@{ id = [guid]::NewGuid().ToString(); createdDateTime = $now.AddDays(-1).ToString('o'); userId = $_; status = @{ errorCode = 0 }; appliedConditionalAccessPolicies = @() } })
+    # J10: the stamp identity bootstrap made (the plan-time identity check resolves the values file's client_id to it).
+    Add-FakeStampIdentity -State $s
     Save-FakeState $s
 }
