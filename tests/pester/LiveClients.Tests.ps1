@@ -23,17 +23,18 @@ BeforeAll {
     function Get-Ok { param([string] $Body = '{}', [hashtable] $Headers = @{}) [ordered]@{ status = 200; headers = $Headers; body = $Body } }
     function Get-Status { param([int] $Status, [string] $Body = '', [hashtable] $Headers = @{}) [ordered]@{ status = $Status; headers = $Headers; body = $Body } }
     function New-ScriptedTransport {
-        # Routes: an ordered list of @{ match = 'METHOD url-wildcard'; reply = <response or scriptblock(n = hit count)> }; the first
+        # Routes: an ordered list of @{ match = 'METHOD url-wildcard' ('*' wildcard; '?' literal); reply = <response or scriptblock(n = hit count)> }; the first
         # match answers. Records every request (headers as sent, so the Authorization header is visible to the token tests).
         param([object[]] $Routes)
         $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new(); Routes = $Routes; Sleeps = [System.Collections.Generic.List[int]]::new(); Hits = @{} }
         $rec | Add-Member -MemberType ScriptProperty -Name Transport -Value {
             $self = $this
             { param($Request)
-                $self.Calls.Add([pscustomobject]@{ method = $Request.method; url = $Request.url; headers = $Request.headers; body = $Request.body; content_type = $Request.content_type })
+                $copy = @{}; foreach ($k in @($Request.headers.Keys)) { $copy[[string] $k] = [string] $Request.headers[$k] }   # the lib scrubs Authorization after the send
+                $self.Calls.Add([pscustomobject]@{ method = $Request.method; url = $Request.url; headers = $copy; body = $Request.body; content_type = $Request.content_type })
                 $key = "$($Request.method) $($Request.url)"
                 foreach ($r in $self.Routes) {
-                    if ($key -like $r.match) {
+                    if ($key -like ([string] $r.match).Replace('?', '[?]')) {   # '?' in a URL is literal, not the -like wildcard
                         $n = if ($self.Hits.ContainsKey($r.match)) { $self.Hits[$r.match] + 1 } else { 1 }
                         $self.Hits[$r.match] = $n
                         if ($r.reply -is [scriptblock]) { return (& $r.reply $n) }
@@ -159,26 +160,26 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
 
 Describe 'check 6: request shapes, one builder per client (unit)' {
     It 'Graph: <name> builds <method> <url>' -ForEach @(
-        @{ name = 'GetOrganization'; args = @{}; method = 'GET'; url = "$G/organization" },
-        @{ name = 'GetSingleton'; args = @{ url = '/policies/identitySecurityDefaultsEnforcementPolicy' }; method = 'GET'; url = "$G/policies/identitySecurityDefaultsEnforcementPolicy" },
-        @{ name = 'UpdateSingleton'; args = @{ url = '/policies/identitySecurityDefaultsEnforcementPolicy'; body = @{ isEnabled = $false } }; method = 'PATCH'; url = "$G/policies/identitySecurityDefaultsEnforcementPolicy"; body = '{"isEnabled":false}' },
-        @{ name = 'FindGroupByDisplayName'; args = @{ name = "Emergency Access" }; method = 'GET'; url = "$G/groups?`$filter=displayName%20eq%20'Emergency%20Access'" },
-        @{ name = 'FindGroupByDisplayName'; args = @{ name = "O'Brien's" }; method = 'GET'; url = "$G/groups?`$filter=displayName%20eq%20'O%27%27Brien%27%27s'" },
-        @{ name = 'GetGroup'; args = @{ id = '22222222-2222-2222-2222-222222222222' }; method = 'GET'; url = "$G/groups/22222222-2222-2222-2222-222222222222" },
-        @{ name = 'ListGroupMembers'; args = @{ id = '22222222-2222-2222-2222-222222222222' }; method = 'GET'; url = "$G/groups/22222222-2222-2222-2222-222222222222/members" },
-        @{ name = 'ListSubscribedSkus'; args = @{}; method = 'GET'; url = "$G/subscribedSkus" },
-        @{ name = 'ListSignIns'; args = @{ userId = '77777777-7777-7777-7777-777777777777'; fromUtc = [datetime]::new(2026, 12, 18, 12, 0, 0, [System.DateTimeKind]::Utc); toUtc = [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc); headers = @{ Prefer = 'include-unknown-enum-members' } }; method = 'GET'; url = "$G/auditLogs/signIns?`$filter=userId%20eq%20'77777777-7777-7777-7777-777777777777'%20and%20createdDateTime%20ge%202026-12-18T12:00:00Z%20and%20createdDateTime%20le%202026-12-21T12:00:00Z"; headers = @{ Prefer = 'include-unknown-enum-members' } },
-        @{ name = 'ListConditionalAccessPolicies'; args = @{}; method = 'GET'; url = "$G/identity/conditionalAccess/policies" },
-        @{ name = 'ListAuthenticationStrengthPolicies'; args = @{}; method = 'GET'; url = "$G/policies/authenticationStrengthPolicies" },
-        @{ name = 'ListCompliancePolicies'; args = @{}; method = 'GET'; url = "$GB/deviceManagement/deviceCompliancePolicies" },
-        @{ name = 'ListCompliancePolicies'; args = @{ id = 'aaaaaaaa-1111-1111-1111-111111111111' }; sub = 'assignments'; method = 'GET'; url = "$GB/deviceManagement/deviceCompliancePolicies/aaaaaaaa-1111-1111-1111-111111111111/assignments" },
-        @{ name = 'ListConfigurationPolicies'; args = @{}; method = 'GET'; url = "$GB/deviceManagement/configurationPolicies" },
-        @{ name = 'ListConfigurationPolicies'; args = @{ id = 'bbbbbbbb-2222-2222-2222-000000000001' }; sub = 'settings'; method = 'GET'; url = "$GB/deviceManagement/configurationPolicies/bbbbbbbb-2222-2222-2222-000000000001/settings" },
-        @{ name = 'ListConfigurationPolicies'; args = @{ id = 'bbbbbbbb-2222-2222-2222-000000000001' }; sub = 'assignments'; method = 'GET'; url = "$GB/deviceManagement/configurationPolicies/bbbbbbbb-2222-2222-2222-000000000001/assignments" },
-        @{ name = 'AssignCompliancePolicy'; args = @{ id = 'aaaaaaaa-1111-1111-1111-111111111111'; body = @{ assignments = @(@{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = '33333333-3333-3333-3333-333333333333' } }) } }; method = 'POST'; url = "$GB/deviceManagement/deviceCompliancePolicies/aaaaaaaa-1111-1111-1111-111111111111/assign"; body = '{"assignments":[{"target":{"@odata.type":"#microsoft.graph.groupAssignmentTarget","groupId":"33333333-3333-3333-3333-333333333333"}}]}' },
-        @{ name = 'AssignConfigurationPolicy'; args = @{ id = 'bbbbbbbb-2222-2222-2222-000000000001'; body = @{ assignments = @() } }; method = 'POST'; url = "$GB/deviceManagement/configurationPolicies/bbbbbbbb-2222-2222-2222-000000000001/assign"; body = '{"assignments":[]}' }
+        @{ name = 'GetOrganization'; arguments = @{}; method = 'GET'; url = "$G/organization" },
+        @{ name = 'GetSingleton'; arguments = @{ url = '/policies/identitySecurityDefaultsEnforcementPolicy' }; method = 'GET'; url = "$G/policies/identitySecurityDefaultsEnforcementPolicy" },
+        @{ name = 'UpdateSingleton'; arguments = @{ url = '/policies/identitySecurityDefaultsEnforcementPolicy'; body = @{ isEnabled = $false } }; method = 'PATCH'; url = "$G/policies/identitySecurityDefaultsEnforcementPolicy"; body = '{"isEnabled":false}' },
+        @{ name = 'FindGroupByDisplayName'; arguments = @{ name = "Emergency Access" }; method = 'GET'; url = "$G/groups?`$filter=displayName%20eq%20'Emergency%20Access'" },
+        @{ name = 'FindGroupByDisplayName'; arguments = @{ name = "O'Brien's" }; method = 'GET'; url = "$G/groups?`$filter=displayName%20eq%20'O%27%27Brien%27%27s'" },
+        @{ name = 'GetGroup'; arguments = @{ id = '22222222-2222-2222-2222-222222222222' }; method = 'GET'; url = "$G/groups/22222222-2222-2222-2222-222222222222" },
+        @{ name = 'ListGroupMembers'; arguments = @{ id = '22222222-2222-2222-2222-222222222222' }; method = 'GET'; url = "$G/groups/22222222-2222-2222-2222-222222222222/members" },
+        @{ name = 'ListSubscribedSkus'; arguments = @{}; method = 'GET'; url = "$G/subscribedSkus" },
+        @{ name = 'ListSignIns'; arguments = @{ userId = '77777777-7777-7777-7777-777777777777'; fromUtc = [datetime]::new(2026, 12, 18, 12, 0, 0, [System.DateTimeKind]::Utc); toUtc = [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc); headers = @{ Prefer = 'include-unknown-enum-members' } }; method = 'GET'; url = "$G/auditLogs/signIns?`$filter=userId%20eq%20'77777777-7777-7777-7777-777777777777'%20and%20createdDateTime%20ge%202026-12-18T12:00:00Z%20and%20createdDateTime%20le%202026-12-21T12:00:00Z"; headers = @{ Prefer = 'include-unknown-enum-members' } },
+        @{ name = 'ListConditionalAccessPolicies'; arguments = @{}; method = 'GET'; url = "$G/identity/conditionalAccess/policies" },
+        @{ name = 'ListAuthenticationStrengthPolicies'; arguments = @{}; method = 'GET'; url = "$G/policies/authenticationStrengthPolicies" },
+        @{ name = 'ListCompliancePolicies'; arguments = @{}; method = 'GET'; url = "$GB/deviceManagement/deviceCompliancePolicies" },
+        @{ name = 'ListCompliancePolicies'; arguments = @{ id = 'aaaaaaaa-1111-1111-1111-111111111111' }; sub = 'assignments'; method = 'GET'; url = "$GB/deviceManagement/deviceCompliancePolicies/aaaaaaaa-1111-1111-1111-111111111111/assignments" },
+        @{ name = 'ListConfigurationPolicies'; arguments = @{}; method = 'GET'; url = "$GB/deviceManagement/configurationPolicies" },
+        @{ name = 'ListConfigurationPolicies'; arguments = @{ id = 'bbbbbbbb-2222-2222-2222-000000000001' }; sub = 'settings'; method = 'GET'; url = "$GB/deviceManagement/configurationPolicies/bbbbbbbb-2222-2222-2222-000000000001/settings" },
+        @{ name = 'ListConfigurationPolicies'; arguments = @{ id = 'bbbbbbbb-2222-2222-2222-000000000001' }; sub = 'assignments'; method = 'GET'; url = "$GB/deviceManagement/configurationPolicies/bbbbbbbb-2222-2222-2222-000000000001/assignments" },
+        @{ name = 'AssignCompliancePolicy'; arguments = @{ id = 'aaaaaaaa-1111-1111-1111-111111111111'; body = @{ assignments = @(@{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = '33333333-3333-3333-3333-333333333333' } }) } }; method = 'POST'; url = "$GB/deviceManagement/deviceCompliancePolicies/aaaaaaaa-1111-1111-1111-111111111111/assign"; body = '{"assignments":[{"target":{"@odata.type":"#microsoft.graph.groupAssignmentTarget","groupId":"33333333-3333-3333-3333-333333333333"}}]}' },
+        @{ name = 'AssignConfigurationPolicy'; arguments = @{ id = 'bbbbbbbb-2222-2222-2222-000000000001'; body = @{ assignments = @() } }; method = 'POST'; url = "$GB/deviceManagement/configurationPolicies/bbbbbbbb-2222-2222-2222-000000000001/assign"; body = '{"assignments":[]}' }
     ) {
-        $r = if ($PSBoundParameters.ContainsKey('sub') -or $null -ne (Get-Variable -Name sub -ValueOnly -ErrorAction SilentlyContinue)) { New-GraphClientRequest -Name $name -Arguments $args -Sub $sub } else { New-GraphClientRequest -Name $name -Arguments $args }
+        $r = if ($PSBoundParameters.ContainsKey('sub') -or $null -ne (Get-Variable -Name sub -ValueOnly -ErrorAction SilentlyContinue)) { New-GraphClientRequest -Name $name -Arguments $arguments -Sub $sub } else { New-GraphClientRequest -Name $name -Arguments $arguments }
         $r.method | Should -Be $method
         $r.url | Should -Be $url
         $r.resource | Should -Be 'graph'
@@ -193,19 +194,19 @@ Describe 'check 6: request shapes, one builder per client (unit)' {
         Get-RefusalReason { New-GraphClientRequest -Name 'ListCompliancePolicies' -Arguments @{ id = 'aaaaaaaa-1111-1111-1111-111111111111' } -Sub 'nope' } | Should -Be 'graph-call-unknown'
     }
     It 'OperatorGraph: <name> builds <method> <url>' -ForEach @(
-        @{ name = 'GetDefaultDomain'; args = @{}; method = 'GET'; url = "$G/organization" },
-        @{ name = 'GetMyObjectId'; args = @{}; method = 'GET'; url = "$G/me?`$select=id" },
-        @{ name = 'FindGroupByDisplayName'; args = @{ name = 'Emergency Access' }; method = 'GET'; url = "$G/groups?`$filter=displayName%20eq%20'Emergency%20Access'" },
-        @{ name = 'ListGroupMembers'; args = @{ id = '12121212-1212-1212-1212-121212121212' }; method = 'GET'; url = "$G/groups/12121212-1212-1212-1212-121212121212/members" },
-        @{ name = 'CreateGroup'; args = @{ body = [ordered]@{ displayName = 'Emergency Access'; mailEnabled = $false; mailNickname = 'emergencyaccess'; securityEnabled = $true } }; method = 'POST'; url = "$G/groups"; body = '{"displayName":"Emergency Access","mailEnabled":false,"mailNickname":"emergencyaccess","securityEnabled":true}' },
-        @{ name = 'CreateUser'; args = @{ body = [ordered]@{ accountEnabled = $true; displayName = 'Emergency Access 3'; mailNickname = 'emergency-access-3'; userPrincipalName = 'emergency-access-3@example.onmicrosoft.com'; passwordProfile = [ordered]@{ forceChangePasswordNextSignIn = $false; password = 'example-only-not-a-real-value' } } }; method = 'POST'; url = "$G/users"; body = '{"accountEnabled":true,"displayName":"Emergency Access 3","mailNickname":"emergency-access-3","userPrincipalName":"emergency-access-3@example.onmicrosoft.com","passwordProfile":{"forceChangePasswordNextSignIn":false,"password":"example-only-not-a-real-value"}}' },
-        @{ name = 'AddGroupMember'; args = @{ groupId = '12121212-1212-1212-1212-121212121212'; userId = '66666666-6666-6666-6666-666666666663' }; method = 'POST'; url = "$G/groups/12121212-1212-1212-1212-121212121212/members/`$ref"; body = '{"@odata.id":"https://graph.microsoft.com/v1.0/directoryObjects/66666666-6666-6666-6666-666666666663"}' },
-        @{ name = 'ListUserAuthenticationMethods'; args = @{ id = '66666666-6666-6666-6666-666666666661' }; method = 'GET'; url = "$G/users/66666666-6666-6666-6666-666666666661/authentication/methods" },
-        @{ name = 'AssignDirectoryRole'; args = @{ body = [ordered]@{ '@odata.type' = '#microsoft.graph.unifiedRoleAssignment'; principalId = '66666666-6666-6666-6666-666666666663'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; directoryScopeId = '/' } }; method = 'POST'; url = "$G/roleManagement/directory/roleAssignments"; body = '{"@odata.type":"#microsoft.graph.unifiedRoleAssignment","principalId":"66666666-6666-6666-6666-666666666663","roleDefinitionId":"62e90394-69f5-4237-9190-012177145e10","directoryScopeId":"/"}' },
-        @{ name = 'ListRoleAssignmentScheduleInstances'; args = @{ id = '66666666-6666-6666-6666-666666666661' }; method = 'GET'; url = "$G/roleManagement/directory/roleAssignmentScheduleInstances?`$filter=principalId%20eq%20'66666666-6666-6666-6666-666666666661'" },
-        @{ name = 'ListRoleEligibility'; args = @{ id = '66666666-6666-6666-6666-666666666661' }; method = 'GET'; url = "$G/roleManagement/directory/roleEligibilitySchedules?`$filter=principalId%20eq%20'66666666-6666-6666-6666-666666666661'" }
+        @{ name = 'GetDefaultDomain'; arguments = @{}; method = 'GET'; url = "$G/organization" },
+        @{ name = 'GetMyObjectId'; arguments = @{}; method = 'GET'; url = "$G/me?`$select=id" },
+        @{ name = 'FindGroupByDisplayName'; arguments = @{ name = 'Emergency Access' }; method = 'GET'; url = "$G/groups?`$filter=displayName%20eq%20'Emergency%20Access'" },
+        @{ name = 'ListGroupMembers'; arguments = @{ id = '12121212-1212-1212-1212-121212121212' }; method = 'GET'; url = "$G/groups/12121212-1212-1212-1212-121212121212/members" },
+        @{ name = 'CreateGroup'; arguments = @{ body = [ordered]@{ displayName = 'Emergency Access'; mailEnabled = $false; mailNickname = 'emergencyaccess'; securityEnabled = $true } }; method = 'POST'; url = "$G/groups"; body = '{"displayName":"Emergency Access","mailEnabled":false,"mailNickname":"emergencyaccess","securityEnabled":true}' },
+        @{ name = 'CreateUser'; arguments = @{ body = [ordered]@{ accountEnabled = $true; displayName = 'Emergency Access 3'; mailNickname = 'emergency-access-3'; userPrincipalName = 'emergency-access-3@example.onmicrosoft.com'; passwordProfile = [ordered]@{ forceChangePasswordNextSignIn = $false; password = 'example-only-not-a-real-value' } } }; method = 'POST'; url = "$G/users"; body = '{"accountEnabled":true,"displayName":"Emergency Access 3","mailNickname":"emergency-access-3","userPrincipalName":"emergency-access-3@example.onmicrosoft.com","passwordProfile":{"forceChangePasswordNextSignIn":false,"password":"example-only-not-a-real-value"}}' },
+        @{ name = 'AddGroupMember'; arguments = @{ groupId = '12121212-1212-1212-1212-121212121212'; userId = '66666666-6666-6666-6666-666666666663' }; method = 'POST'; url = "$G/groups/12121212-1212-1212-1212-121212121212/members/`$ref"; body = '{"@odata.id":"https://graph.microsoft.com/v1.0/directoryObjects/66666666-6666-6666-6666-666666666663"}' },
+        @{ name = 'ListUserAuthenticationMethods'; arguments = @{ id = '66666666-6666-6666-6666-666666666661' }; method = 'GET'; url = "$G/users/66666666-6666-6666-6666-666666666661/authentication/methods" },
+        @{ name = 'AssignDirectoryRole'; arguments = @{ body = [ordered]@{ '@odata.type' = '#microsoft.graph.unifiedRoleAssignment'; principalId = '66666666-6666-6666-6666-666666666663'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; directoryScopeId = '/' } }; method = 'POST'; url = "$G/roleManagement/directory/roleAssignments"; body = '{"@odata.type":"#microsoft.graph.unifiedRoleAssignment","principalId":"66666666-6666-6666-6666-666666666663","roleDefinitionId":"62e90394-69f5-4237-9190-012177145e10","directoryScopeId":"/"}' },
+        @{ name = 'ListRoleAssignmentScheduleInstances'; arguments = @{ id = '66666666-6666-6666-6666-666666666661' }; method = 'GET'; url = "$G/roleManagement/directory/roleAssignmentScheduleInstances?`$filter=principalId%20eq%20'66666666-6666-6666-6666-666666666661'" },
+        @{ name = 'ListRoleEligibility'; arguments = @{ id = '66666666-6666-6666-6666-666666666661' }; method = 'GET'; url = "$G/roleManagement/directory/roleEligibilitySchedules?`$filter=principalId%20eq%20'66666666-6666-6666-6666-666666666661'" }
     ) {
-        $r = New-OperatorGraphRequest -Name $name -Arguments $args
+        $r = New-OperatorGraphRequest -Name $name -Arguments $arguments
         $r.method | Should -Be $method
         $r.url | Should -Be $url
         if ($null -ne (Get-Variable -Name body -ValueOnly -ErrorAction SilentlyContinue)) { $r.body | Should -Be $body } else { $r.body | Should -BeNullOrEmpty }
@@ -216,10 +217,10 @@ Describe 'check 6: request shapes, one builder per client (unit)' {
         Get-RefusalReason { New-OperatorGraphRequest -Name 'DeleteUser' -Arguments @{ id = '66666666-6666-6666-6666-666666666661' } } | Should -Be 'graph-call-unknown'
     }
     It 'Arm: <name> builds <method> <url>' -ForEach @(
-        @{ name = 'GetAccount'; args = @{}; method = 'GET'; url = "$A/subscriptions/$S`?api-version=2022-12-01" },
-        @{ name = 'ListStampResources'; args = @{ resourceGroup = 'rg-stamp-example'; tagKey = 'stamp' }; method = 'GET'; url = "$A/subscriptions/$S/resourceGroups/rg-stamp-example/resources?`$filter=tagName%20eq%20'stamp'&api-version=2021-04-01" }
+        @{ name = 'GetAccount'; arguments = @{}; method = 'GET'; url = "$A/subscriptions/$S`?api-version=2022-12-01" },
+        @{ name = 'ListStampResources'; arguments = @{ resourceGroup = 'rg-stamp-example'; tagKey = 'stamp' }; method = 'GET'; url = "$A/subscriptions/$S/resourceGroups/rg-stamp-example/resources?`$filter=tagName%20eq%20'stamp'&api-version=2021-04-01" }
     ) {
-        $r = New-ArmClientRequest -Name $name -Values $LiveValues -Arguments $args
+        $r = New-ArmClientRequest -Name $name -Values $LiveValues -Arguments $arguments
         $r.method | Should -Be $method
         $r.url | Should -Be $url
         $r.resource | Should -Be 'arm'
@@ -229,14 +230,14 @@ Describe 'check 6: request shapes, one builder per client (unit)' {
         Get-RefusalReason { New-ArmClientRequest -Name 'ListStampResources' -Values $LiveValues -Arguments @{ resourceGroup = 'rg'; tagKey = "stamp' or tagName eq 'x" } } | Should -Be 'arm-name-shape'
     }
     It 'Storage: <name> builds <method> <url> with the data headers' -ForEach @(
-        @{ name = 'ListAccounts'; args = @{ subscriptionId = $S }; method = 'GET'; url = "$A/subscriptions/$S/providers/Microsoft.Storage/storageAccounts?api-version=2023-05-01"; resource = 'arm' },
-        @{ name = 'GetAccount'; args = @{ accountId = $StAcct }; method = 'GET'; url = "$A$StAcct`?api-version=2023-05-01"; resource = 'arm' },
-        @{ name = 'UpdateAccount'; args = @{ accountId = $StAcct; body = @{ properties = @{ publicNetworkAccess = 'Enabled' } } }; method = 'PATCH'; url = "$A$StAcct`?api-version=2023-05-01"; resource = 'arm'; body = '{"properties":{"publicNetworkAccess":"Enabled"}}' },
-        @{ name = 'ProbeBlob'; args = @{ account = 'ststampexample' }; method = 'GET'; url = 'https://ststampexample.blob.core.windows.net/?comp=list'; resource = 'storage'; headers = @{ 'x-ms-version' = '2025-01-05'; 'x-ms-date' = 'Mon, 21 Dec 2026 12:00:00 GMT' } },
-        @{ name = 'PutBlobIfAbsent'; args = @{ account = 'ststampexample'; container = 'prior'; name = 'securityDefaults.json'; content = '{"a":1}' }; method = 'PUT'; url = 'https://ststampexample.blob.core.windows.net/prior/securityDefaults.json'; resource = 'storage'; body = '{"a":1}'; headers = @{ 'x-ms-version' = '2025-01-05'; 'x-ms-blob-type' = 'BlockBlob'; 'If-None-Match' = '*' } },
-        @{ name = 'GetBlob'; args = @{ account = 'ststampexample'; container = 'prior'; name = 'securityDefaults.json' }; method = 'GET'; url = 'https://ststampexample.blob.core.windows.net/prior/securityDefaults.json'; resource = 'storage'; headers = @{ 'x-ms-version' = '2025-01-05' } }
+        @{ name = 'ListAccounts'; arguments = @{ subscriptionId = $S }; method = 'GET'; url = "$A/subscriptions/$S/providers/Microsoft.Storage/storageAccounts?api-version=2023-05-01"; resource = 'arm' },
+        @{ name = 'GetAccount'; arguments = @{ accountId = $StAcct }; method = 'GET'; url = "$A$StAcct`?api-version=2023-05-01"; resource = 'arm' },
+        @{ name = 'UpdateAccount'; arguments = @{ accountId = $StAcct; body = @{ properties = @{ publicNetworkAccess = 'Enabled' } } }; method = 'PATCH'; url = "$A$StAcct`?api-version=2023-05-01"; resource = 'arm'; body = '{"properties":{"publicNetworkAccess":"Enabled"}}' },
+        @{ name = 'ProbeBlob'; arguments = @{ account = 'ststampexample' }; method = 'GET'; url = 'https://ststampexample.blob.core.windows.net/?comp=list'; resource = 'storage'; headers = @{ 'x-ms-version' = '2025-01-05'; 'x-ms-date' = 'Mon, 21 Dec 2026 12:00:00 GMT' } },
+        @{ name = 'PutBlobIfAbsent'; arguments = @{ account = 'ststampexample'; container = 'prior'; name = 'securityDefaults.json'; content = '{"a":1}' }; method = 'PUT'; url = 'https://ststampexample.blob.core.windows.net/prior/securityDefaults.json'; resource = 'storage'; body = '{"a":1}'; headers = @{ 'x-ms-version' = '2025-01-05'; 'x-ms-blob-type' = 'BlockBlob'; 'If-None-Match' = '*' } },
+        @{ name = 'GetBlob'; arguments = @{ account = 'ststampexample'; container = 'prior'; name = 'securityDefaults.json' }; method = 'GET'; url = 'https://ststampexample.blob.core.windows.net/prior/securityDefaults.json'; resource = 'storage'; headers = @{ 'x-ms-version' = '2025-01-05' } }
     ) {
-        $r = New-StorageClientRequest -Name $name -Arguments $args -Now ([datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc))
+        $r = New-StorageClientRequest -Name $name -Arguments $arguments -Now ([datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc))
         $r.method | Should -Be $method
         $r.url | Should -Be $url
         $r.resource | Should -Be $resource
@@ -488,7 +489,7 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         $pna = $patches[2].body | ConvertFrom-Json -AsHashtable
         $pna.properties.publicNetworkAccess | Should -Be 'Enabled'
         $pna.properties.ContainsKey('networkAcls') | Should -BeFalse
-        @($set.transport.Calls | Where-Object { $_.url -like '*/providers/Microsoft.Storage/storageAccounts?*' }).Count | Should -Be 1 -Because 'the account id is resolved once per run'
+        @($set.transport.Calls | Where-Object { $_.url -like '*/providers/Microsoft.Storage/storageAccounts[?]*' }).Count | Should -Be 1 -Because 'the account id is resolved once per run'
         Get-RefusalReason { $set.clients.storage.SetPublicNetworkAccess('ststampexample', 'SecuredByPerimeter') } | Should -Be 'public-network-access-value'
         Get-RefusalReason { $set.clients.storage.AddIpRule('ststampexample', '2001:db8::1') } | Should -Be 'ip-rule-address'
     }
@@ -650,9 +651,12 @@ Describe 'check 5: Network.GetEgressAddress (review N2): two independent service
         $result = Invoke-WithStateFirewall -Storage $set.clients.storage -Network $set.clients.network -Account 'ststampexample' -StateDir $w.state -RunId 'a00000000001' -Readback $rb -Body { 'body-ran' }
         $result | Should -Be 'body-ran'
         $patches = @($set.transport.Calls | Where-Object { $_.method -eq 'PATCH' } | ForEach-Object { $_.body })
-        $patches.Count | Should -Be 4 -Because 'public access on, rule added, rule removed, public access restored'
+        # The scripted account is stateless (it never shows the added rule), so the flow's conditional remove is skipped here;
+        # the remove PATCH itself is covered above. Three writes: public access on, the rule added, public access restored.
+        $patches.Count | Should -Be 3 -Because 'public access on, rule added, public access restored (the stateless fixture never lists the added rule, so no remove)'
         $patches[0] | Should -Match '"publicNetworkAccess":"Enabled"'
         $patches[1] | Should -Match '203\.0\.113\.10'
-        $patches[3] | Should -Match '"publicNetworkAccess":"Disabled"'
+        $patches[2] | Should -Match '"publicNetworkAccess":"Disabled"'
+        @($set.transport.Calls | Where-Object { $_.url -like 'https://ststampexample.blob.core.windows.net/[?]comp=list' }).Count | Should -Be 1 -Because 'the probe ran once'
     }
 }
