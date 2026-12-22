@@ -59,12 +59,13 @@ Set-StrictMode -Version Latest
         $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
         if ($null -eq $key) { throw "refused: tpm-signer-no-private-key: $($cert.Thumbprint) has no usable RSA private key" }
         # What came back is asserted, never assumed: a CNG key in the data provider whose export policy is None. The test seam's
-        # in-memory key is not a CNG key and is accepted only under the harness.
-        if ($key -is [System.Security.Cryptography.RSACng]) {
+        # in-memory key (accepted only under the harness) is exempt: on Windows an in-memory RSA is itself a CNG key in the
+        # software provider, so the live assertions would refuse the seam; the seam proves the creation PARAMETERS instead.
+        if (-not $seam) {
+            if ($key -isnot [System.Security.Cryptography.RSACng]) { throw "refused: tpm-signer-not-cng: $($cert.Thumbprint) is not a CNG key; the TPM signer uses the $($settings.provider) only" }
             if ([string] $key.Key.Provider.Provider -cne [string] $settings.provider) { throw "refused: tpm-signer-wrong-provider: $($cert.Thumbprint) lives in '$($key.Key.Provider.Provider)', not the $($settings.provider)" }
             if ($key.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None) { throw "refused: tpm-signer-key-exportable: $($cert.Thumbprint) has export policy '$($key.Key.ExportPolicy)', not None; a TPM signer key is never exportable" }
         }
-        elseif (-not $seam) { throw "refused: tpm-signer-not-cng: $($cert.Thumbprint) is not a CNG key; the TPM signer uses the $($settings.provider) only" }
         $algorithm = Select-SignerAlgorithm -Key $key -Order @($settings.algorithms | ForEach-Object { [string] $_ })
         return [pscustomobject]@{
             Signer           = 'tpm'
