@@ -404,7 +404,8 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         foreach ($secret in @($StampToken, $OperatorToken, $Assertion)) { foreach ($t in $texts) { $t | Should -Not -Match ([regex]::Escape($secret)) } }
         foreach ($pattern in @((Get-StampData 'gates').bundle.forbidden_patterns)) { foreach ($t in $texts) { @([regex]::Matches($t, $pattern)).Count | Should -Be 0 -Because "bundle pattern $pattern must not match" } }
         # Nothing was written under the test world or the repo by the clients.
-        @(Get-ChildItem -LiteralPath $w.root -Recurse -File | Where-Object { $_.Name -ne 'fake-state.json' -and $_.Name -ne 'freshness.json' -and $_.Name -ne 'values.json' }).Count | Should -Be 0
+        # fake-signer.json is the fake world's own key (tests/pester/fakes/Clients.ps1 Get-FakeSignerPair, J10), written with the fake state; not a token.
+        @(Get-ChildItem -LiteralPath $w.root -Recurse -File | Where-Object { $_.Name -ne 'fake-state.json' -and $_.Name -ne 'freshness.json' -and $_.Name -ne 'values.json' -and $_.Name -ne 'fake-signer.json' }).Count | Should -Be 0
         (git -C $RepoRoot status --porcelain -- lib data | Where-Object { $_ -match '\.(token|jwt|cache)' }) | Should -BeNullOrEmpty
     }
 }

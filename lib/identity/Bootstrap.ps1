@@ -1,10 +1,10 @@
 # stamp bootstrap and the plan-time identity check (J10; design v1m section 14 "Bootstrap", 18.1 D1). The verb creates, or
-# finds, the ONE single-tenant app registration the stamp runs as, under the OPERATOR's delegated sign-in (az login; the
+# finds, the ONE single-tenant app registration the stamp runs as, under the OPERATOR's delegated Azure CLI sign-in (the
 # bootstrap client of lib/identity/BootstrapClient.ps1 on the one REST transport), with the signer data/bootstrap.json
-# default_signer names unless the values file says otherwise (data/profiles.json allowed_signers decides what a profile may
-# use). Order: the account guard (D1), the typed tenant pair (before any write), the signer and its key, one read of what the
+# default_signer names unless the values file says otherwise (signers/Signer.ps1 Select-Signer holds the profile's signer
+# rule). Order: the account guard (D1), the typed tenant pair (before any write), the signer and its key, one read of what the
 # tenant holds, the J3 plan (lib/identity/BootstrapPlan.ps1) with every held object standing in for its step, then the
-# read-back. A second run sends 0 requests and says so. The plan-time check (stamp plan) refuses by name unless client_id
+# read-back. A second run sends 0 writes and says so. The plan-time check (stamp plan) refuses by name unless client_id
 # resolves to exactly one app registration carrying the data display name AND the stamp signer's certificate.
 #
 # What this file reads, and who can edit it (rule 7):
@@ -209,7 +209,7 @@ function Invoke-StampBootstrap {
     <#
       .SYNOPSIS
       The verb. Account guard, typed pair, signer, one read, the plan with held objects standing in, the read-back; prints the
-      client_id (the one value the operator copies into the values file). Idempotent: a second run sends 0 requests and says so.
+      client_id (the one value the operator copies into the values file). Idempotent: a second run sends 0 writes and says so.
     #>
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
     $rules = Get-BootstrapRules
@@ -242,7 +242,9 @@ function Invoke-StampBootstrap {
 
     $plan = New-IdentityBootstrapPlan -DisplayName $displayName -Certificate $pair.Info.Certificate -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup -PermissionProfile ([string] $rules.permission_profile)
     $run = Invoke-IdentityBootstrapPlan -Plan $plan -Client $client -Existing { param($Step) Resolve-BootstrapExistingStep -State $bootstrapExistingState -Step $Step }
-    $sent = @($run.Sent).Count
+    # Writes are what change the tenant; the plan's one read (the Microsoft Graph service principal) is sent on every run.
+    $writes = @($run.Sent | Where-Object { [string] $_.Method -cne 'GET' }).Count
+    $reads = @($run.Sent).Count - $writes
     $kept = @($run.Kept).Count
     $app = $run.Results['application']
     $sp = $run.Results['servicePrincipal']
@@ -254,7 +256,7 @@ function Invoke-StampBootstrap {
 
     $selected = Get-IdentityProfile -Name ([string] $rules.permission_profile)
     $rb = Assert-BootstrapReadback -Client $client -Rules $rules -SelectedProfile $selected -Thumbprint $thumbprint -ApplicationObjectId $appObjectId -ServicePrincipalId $spId -GraphServicePrincipalId $graphSpId -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup
-    $Readback.counts.bootstrap_requests_sent = $sent
+    $Readback.counts.bootstrap_writes_sent = $writes
     $Readback.counts.bootstrap_steps_held = $kept
     $Readback.counts.identity_graph_roles = [int] $rb.graph_roles
     $Readback.counts.identity_azure_roles = [int] $rb.azure_roles
@@ -264,8 +266,8 @@ function Invoke-StampBootstrap {
         [ordered]@{ id = $appId; type = 'application'; state = $(if ($sentNames -ccontains 'application') { 'created' } else { 'OK' }) },
         [ordered]@{ id = $spId; type = 'servicePrincipal'; state = $(if ($sentNames -ccontains 'servicePrincipal') { 'created' } else { 'OK' }) }
     )
-    Write-StampLog "bootstrap: $sent request(s) sent, $kept step(s) already in place$(if ($sent -eq 0) { '; no change' })"
+    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s)), $kept step(s) already in place$(if ($writes -eq 0) { '; no change' })"
     Write-StampLog "read-back: $($rb.graph_roles) Graph application permission(s) (the profile's, exactly), $($rb.azure_roles) Azure role assignment(s), $($rb.secrets) secret(s), $($rb.certificates) certificate(s), signer $($pair.Signer.Name)"
     Write-StampLog "client_id: $appId   (the one value to copy into the values file; signer_thumbprint: $thumbprint)"
-    return [ordered]@{ client_id = $appId; requests_sent = $sent; steps_held = $kept }
+    return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept }
 }

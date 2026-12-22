@@ -47,8 +47,8 @@ function Get-StampSignerPair {
     <#
       .SYNOPSIS
       The ONE place the signer and its key are found for the stamp identity (the token provider, the Terraform client's
-      endpoint, stamp bootstrap and the plan-time identity check): Select-Signer holds the profile rule (data/profiles.json
-      allowed_signers); the key is the values file's signer_thumbprint when given. -DefaultSignerName (bootstrap: data/
+      endpoint, stamp bootstrap and the plan-time identity check): Select-Signer (signers/Signer.ps1) holds the profile's
+      signer rule; the key is the values file's signer_thumbprint when given. -DefaultSignerName (bootstrap: data/
       bootstrap.json default_signer) stands in when the values file has no 'signer'; without it the key is required.
       -Create (bootstrap only, without a thumbprint) asks the signer to make the key. Returns @{ Signer; Info }.
     #>

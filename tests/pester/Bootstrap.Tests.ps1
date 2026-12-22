@@ -45,29 +45,29 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $rb.counts.identity_certificates | Should -Be 1
         $rb.counts.identity_graph_roles | Should -Be @($Product.Graph).Count
         $rb.counts.identity_azure_roles | Should -Be @($Product.AzureRoles).Count
-        $rb.counts.bootstrap_requests_sent | Should -Be (3 + @($Product.Graph).Count + @($Product.AzureRoles).Count) -Because 'the Graph SP read, the app, the SP, one grant per permission, one PUT per role'
+        $rb.counts.bootstrap_writes_sent | Should -Be (2 + @($Product.Graph).Count + @($Product.AzureRoles).Count) -Because 'the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write)'
         @($rb.objects | Where-Object { $_.type -eq 'application' -and $_.id -eq $s1.apps[0].appId -and $_.state -eq 'created' }).Count | Should -Be 1
         @($rb.objects | Where-Object { $_.type -eq 'servicePrincipal' -and $_.state -eq 'created' }).Count | Should -Be 1
     }
-    It 'is idempotent: a second run (client_id now in the values file) sends 0 requests, changes nothing and says so' {
+    It 'is idempotent: a second run (client_id now in the values file) sends 0 writes, changes nothing and says so' {
         Set-TestValues -World $w -Changes @{ client_id = [string] $s1.apps[0].appId }
         $before = [int] $s1.bootstrap_writes
         $r2 = Invoke-Bootstrap -World $w
         $r2.exit | Should -Be 0 -Because $r2.output
-        $r2.output | Should -Match '0 request\(s\) sent, \d+ step\(s\) already in place; no change'
+        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\)\), \d+ step\(s\) already in place; no change'
         $s2 = Read-FakeState
         [int] $s2.bootstrap_writes | Should -Be $before
         @($s2.apps).Count | Should -Be 1
         @($s2.app_role_assignments).Count | Should -Be @($Product.Graph).Count
         $rb = Get-LatestReadback $w
-        $rb.counts.bootstrap_requests_sent | Should -Be 0
+        $rb.counts.bootstrap_writes_sent | Should -Be 0
         @($rb.objects | Where-Object { $_.type -eq 'application' -and $_.state -eq 'OK' }).Count | Should -Be 1
     }
     It 'completes a partial identity: with one grant gone, a run sends exactly that grant and nothing else' {
         Edit-FakeState { param($s) $s.app_role_assignments = @($s.app_role_assignments | Select-Object -Skip 1) }
         $r = Invoke-Bootstrap -World $w
         $r.exit | Should -Be 0 -Because $r.output
-        (Get-LatestReadback $w).counts.bootstrap_requests_sent | Should -Be 1
+        (Get-LatestReadback $w).counts.bootstrap_writes_sent | Should -Be 1
         @((Read-FakeState).app_role_assignments | ForEach-Object { [string] $_.appRoleId } | Sort-Object) | Should -Be @($Product.Graph | ForEach-Object { [string] $_.id } | Sort-Object)
     }
     It 'twin: a values file whose client_id names another app id refuses by name before any write' {
@@ -132,7 +132,7 @@ Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
     }
     It 'unit: a profile asking for a ReadWrite row outside the allow list is the existing refusal of the plan builder (lib/identity/IdentityPermissions.ps1)' {
         $data = Get-Content -LiteralPath (Join-Path $RepoRoot 'data' 'identity-permissions.json') -Raw | ConvertFrom-Json -AsHashtable -Depth 16
-        $data.graph_application_permissions = @($data.graph_application_permissions) + @(@{ name = 'Mail.ReadWrite.All'; id = '00000000-0000-0000-0000-00000000aaaa'; reason = 'twin'; learn = 'https://learn.microsoft.com/' })
+        $data.graph_application_permissions = @($data.graph_application_permissions) + @(@{ name = 'Mail.ReadWrite.All'; id = '00000000-0000-0000-0000-00000000aaaa'; reason = 'twin'; learn = 'https://learn.microsoft.com/en-us/graph/permissions-reference' })
         $data.profiles.product.graph = @($data.profiles.product.graph) + @('Mail.ReadWrite.All')
         $path = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-j10-perms-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
         $data | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $path -Encoding utf8
