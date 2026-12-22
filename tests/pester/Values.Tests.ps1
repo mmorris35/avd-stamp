@@ -57,11 +57,11 @@ Describe 'profile and mode in the read-back, and the mode switch as a planned di
     }
     It 'after an apply in CMMC, a SECURE plan shows the diff and apply of the old plan is refused until re-planned' {
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
         (Get-LatestReadback $w).mode | Should -Be 'CMMC'
 
         Set-TestValues $w @{ mode = 'SECURE' }
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
         $r.exit | Should -Be 2
         $r.output | Should -Match 'never applied without a plan'
         (Get-LatestReadback $w).refusal | Should -Be 'plan-stale'
@@ -73,14 +73,14 @@ Describe 'profile and mode in the read-back, and the mode switch as a planned di
         $rb.mode_change.from | Should -Be 'CMMC'
         $rb.mode_change.to | Should -Be 'SECURE'
 
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
         $rb = Get-LatestReadback $w
         $rb.mode | Should -Be 'SECURE'
         $rb.mode_change.from | Should -Be 'CMMC'
     }
     It 'twin: switching profile on a stamped tenant is refused by name (section 15.3)' {
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
-        Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant) | Out-Null
+        Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply) | Out-Null
         Set-TestValues $w @{ profile = 'customer-enclave' }
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 2

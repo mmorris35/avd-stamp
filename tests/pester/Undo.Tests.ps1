@@ -3,9 +3,9 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:SdUrl = '/policies/identitySecurityDefaultsEnforcementPolicy'
     $script:Phrases = (Get-StampData 'confirmations').phrases
-    $script:ApplyTyped = @($Typed.domain, $Typed.tenant)
-    $script:UndoTyped = $script:ApplyTyped + @([string] $script:Phrases.undo)
-    $script:EnforceTyped = $script:ApplyTyped + @([string] $script:Phrases.enforce)
+    $script:ApplyTyped = @($Typed.apply)
+    $script:UndoTyped = @([string] $script:Phrases.undo)
+    $script:EnforceTyped = @([string] $script:Phrases.enforce)
     function Initialize-EnforcedWorld {
         $w = New-TestWorld
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
@@ -108,7 +108,7 @@ Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
         (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-mismatch'
         @((Read-FakeState).calls | Select-Object -Skip $n | Where-Object { $_ -eq 'destroy' }).Count | Should -Be 0
         (Get-LatestReadback $w).protection.mfa_remains | Should -BeFalse
-        $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed ($ApplyTyped + @([string] $Phrases.undo_leaves_no_mfa, [string] $Phrases.undo))
+        $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] $Phrases.undo_leaves_no_mfa, [string] $Phrases.undo)
         $ok.exit | Should -Be 0 -Because $ok.output
         @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count | Should -Be 1
     }

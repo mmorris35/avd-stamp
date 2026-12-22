@@ -33,3 +33,35 @@ function Get-ProfileSettings {
     }
     return $profiles.profiles[$ProfileName]
 }
+
+function Save-ValuesFileIds {
+    <#
+      .SYNOPSIS
+      Writes the ids a verb created or found into the operator's values file, so nobody copies them by hand. Only a key that
+      is absent or blank is written; a key that already holds another value is left alone and reported. The file as it was is
+      kept beside it as <name>.bak. Returns @{ written; differs } (key names).
+    #>
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Ids)
+    $doc = Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json -Depth 32   # an object, so the key order stays
+    $written = @(); $differs = @()
+    foreach ($k in @($Ids.Keys)) {
+        $have = if ($doc.PSObject.Properties[$k]) { [string] $doc.$k } else { '' }
+        if ([string]::IsNullOrWhiteSpace($have)) { $doc | Add-Member -NotePropertyName $k -NotePropertyValue ([string] $Ids[$k]) -Force; $written += $k }
+        elseif ($have -ine [string] $Ids[$k]) { $differs += $k }
+    }
+    if ($written.Count -gt 0) {
+        Copy-Item -LiteralPath $Path -Destination "$Path.bak" -Force
+        [System.IO.File]::WriteAllText("$Path.new", (($doc | ConvertTo-Json -Depth 32) + "`n"), [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath "$Path.new" -Destination $Path -Force
+    }
+    return [ordered]@{ written = $written; differs = $differs }
+}
+
+function Update-ValuesFile {
+    # Save-ValuesFileIds with its log lines. The ids are already printed, so a file that cannot be written is a warning, not a failure.
+    param([Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Ids)
+    try { $r = Save-ValuesFileIds -Path ([string] $V.values_path) -Ids $Ids }
+    catch { Write-StampLog "WARNING: the values file could not be written ($($_.Exception.Message)); copy the ids above into it by hand"; return }
+    foreach ($k in $r.differs) { Write-StampLog "WARNING: values file: $k holds another id than the one above; it was left as it is. Fix it before stamp plan" }
+    Write-StampLog "values file: $(if ($r.written.Count -gt 0) { "$($r.written -join ', ') written into it (the file as it was: .bak beside it)" } else { 'nothing to write' })"
+}

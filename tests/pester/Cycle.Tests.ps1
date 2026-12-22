@@ -60,17 +60,14 @@ Describe 'cycle.ps1 -Live refuses by name before any step (J8b check 4; the live
         $r.exit | Should -Be 2
         $r.output | Should -Match 'live-values-invalid'
     }
-    It '-Live with a typed tenant id that differs from the values file refuses by name (live-tenant-id-mismatch), and nothing ran' {
+    It '-Live asks for the undo phrase only; the wrong one refuses by name (live-undo-phrase-mismatch), and nothing ran' {
         $w = New-TestWorld
-        $r = Invoke-LiveCycle -Arguments @('-Values', $w.values) -Typed @('example.onmicrosoft.com', '99999999-9999-9999-9999-999999999999', 'undo this stamp')
+        $r = Invoke-LiveCycle -Arguments @('-Values', $w.values) -Typed @('nope')
         $r.exit | Should -Be 2
-        $r.output | Should -Match 'live-tenant-id-mismatch'
+        $r.output | Should -Match 'live-undo-phrase-mismatch'
+        $r.output | Should -Match 'undo this stamp' -Because 'the prompt shows the phrase it wants'
+        $r.output | Should -Not -Match "Type the tenant"
         $r.output | Should -Not -Match '\[cycle\] plan'
         Test-Path (Join-Path $w.state 'readback') | Should -BeFalse
-    }
-    It '-Live with an empty domain, or the wrong undo phrase, refuses by name' {
-        $w = New-TestWorld
-        (Invoke-LiveCycle -Arguments @('-Values', $w.values) -Typed @('', $Typed.tenant, 'undo this stamp')).output | Should -Match 'live-domain-empty'
-        (Invoke-LiveCycle -Arguments @('-Values', $w.values) -Typed @('example.onmicrosoft.com', $Typed.tenant, 'nope')).output | Should -Match 'live-undo-phrase-mismatch'
     }
 }

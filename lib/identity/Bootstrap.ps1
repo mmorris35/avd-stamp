@@ -2,8 +2,9 @@
 # finds, the ONE single-tenant app registration the stamp runs as, under the OPERATOR's delegated Azure CLI sign-in (the
 # bootstrap client of lib/identity/BootstrapClient.ps1 on the one REST transport), with the signer data/bootstrap.json
 # default_signer names unless the values file says otherwise (signers/Signer.ps1 Select-Signer holds the profile's signer
-# rule). Order: the account guard (D1), the typed tenant pair (before any write), the signer and its key, one read of what the
-# tenant holds, the J3 plan (lib/identity/BootstrapPlan.ps1) with every held object standing in for its step, then the
+# rule). Order: the account guard (D1), the tenant id against the values file, one read of what the tenant and the subscription
+# hold, the signer and its key (the one the app already carries, or a new one when there is no app), the resource providers, the
+# stamp's empty resource group, the J3 plan (lib/identity/BootstrapPlan.ps1) with every held object standing in for its step, then the
 # read-back; then (J10b, lib/identity/BootstrapState.ps1) the state group and account and the stamp-admin and device groups,
 # all outside Terraform state. A second run sends 0 writes and says so. The plan-time check (stamp plan) refuses by name unless client_id
 # resolves to exactly one app registration carrying the data display name AND the stamp signer's certificate.
@@ -51,7 +52,7 @@ function New-BootstrapAccountReader {
 }
 
 function New-BootstrapOrganizationReader {
-    # Adapter: Confirm-TypedTenant (lib/Confirm.ps1) reads GetOrganization(); here GET /organization under the operator's
+    # Adapter: Assert-ValuesTenant (lib/Confirm.ps1) reads GetOrganization(); here GET /organization under the operator's
     # delegated token, shaped by lib/clients/Graph.ps1 Get-OrganizationShape (tenant_id, default_domain).
     param([Parameter(Mandatory)] $Client)
     $o = [pscustomobject]@{ Client = $Client; Url = "$script:BootstrapGraph/organization?`$select=id,verifiedDomains" }
@@ -210,12 +211,30 @@ function Assert-BootstrapReadback {
     return [ordered]@{ graph_roles = $grants.Count; azure_roles = $assignments.Count; secrets = $secrets; certificates = $certs.Count }
 }
 
+function Get-BootstrapSignerPair {
+    # The signer and its key for this run. No app yet: a new key (or the values file's thumbprint). An app that exists: the key
+    # whose certificate it carries, found on this machine, or a named refusal; a second certificate is never made or added.
+    param([Parameter(Mandatory)] $Signer, [Parameter(Mandatory)][hashtable] $V, [AllowNull()] $Application)
+    if ($null -eq $Application) { return $Signer.Pair($V, $true, @()) }
+    $held = @(Get-KeyCredentialThumbprints -Application $Application)
+    $why = "the app registration holds $($held.Count) certificate credential(s)"
+    if ($held.Count -gt 0) {
+        try {
+            $pair = $Signer.Pair($V, $false, $held)
+            if ($held -contains [string] $pair.Info.Thumbprint) { return $pair }
+            $why += ' and the values file''s signer_thumbprint is not one of them'
+        } catch { $why += "; $($_.Exception.GetBaseException().Message)" }
+    }
+    throw (New-Refusal 'bootstrap-certificate-missing' "refused: the app registration carrying the stamp identity's display name cannot be used from this machine: $why. Run bootstrap on the machine and account that made it. A second certificate is never added quietly (design section 14: rotation is its own confirmed step)")
+}
+
 function Invoke-StampBootstrap {
     <#
       .SYNOPSIS
-      The verb. Account guard, typed pair, signer, one read, the operator's role check (N1), the identity plan with held objects
-      standing in, the state location (check 1), the groups (check 2), the read-back; prints every id the operator copies into
-      the values file in one block (check 3). Idempotent: a second run sends 0 writes and says so.
+      The verb. Account guard, tenant check, the reads, the operator's role check (N1), the signer, the resource providers, the
+      stamp's resource group, the identity plan with held objects standing in, the state location (check 1), the groups (check
+      2), the read-back; prints every id and writes it into the values file (check 3). It asks nothing. Idempotent, also after
+      a run that stopped half way: a second run completes what is missing, and a third sends 0 writes and says so.
     #>
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
     $rules = Get-BootstrapRules
@@ -227,24 +246,16 @@ function Invoke-StampBootstrap {
     Assert-StateOutsideStamp -V $V | Out-Null                                                     # 1b, a values check: before anything
 
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $client) -V $V | Out-Null   # design 18.1 D1, under the operator's sign-in
-    $tenant = Confirm-TypedTenant -Graph (New-BootstrapOrganizationReader -Client $client)       # before any write (and before any key is made)
+    $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $client) -TenantId ([string] $V['tenant_id'])   # before any write (and before any key is made)
     $Readback.tenant_id = $tenant.tenant_id
-
-    $pair = $Clients.signer.Pair($V, $true)
-    $thumbprint = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
-    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
 
     $bootstrapExistingState = Get-BootstrapExistingState -Client $client -DisplayName $displayName -SubscriptionId $subscriptionId
     if ($null -ne $bootstrapExistingState.application) {
-        $heldThumbs = @(Get-KeyCredentialThumbprints -Application $bootstrapExistingState.application)
-        if ($heldThumbs -cnotcontains $thumbprint) {
-            throw (New-Refusal 'bootstrap-certificate-missing' "refused: the app registration carrying the stamp identity's display name holds $($heldThumbs.Count) certificate credential(s) and none is this signer's; set signer_thumbprint to the certificate bootstrap uploaded. A second certificate is never added quietly (design section 14: rotation is its own confirmed step)")
-        }
         $heldAppId = [string] (Get-LiveField $bootstrapExistingState.application 'appId')
         if ($V.ContainsKey('client_id') -and -not [string]::IsNullOrWhiteSpace([string] $V['client_id']) -and [string] $V['client_id'] -ne $heldAppId) {
             throw (New-Refusal 'bootstrap-client-id-mismatch' "refused: the values file's client_id is not the app id of the app registration carrying the stamp identity's display name; copy the client_id bootstrap prints, or remove the key")
         }
-        Write-StampLog "bootstrap: 1 app registration carries the display name and this signer's certificate; only what is missing is created"
+        Write-StampLog 'bootstrap: 1 app registration carries the display name; only what is missing is created'
     }
     else { Write-StampLog 'bootstrap: no app registration carries the display name; the identity is created' }
 
@@ -255,6 +266,15 @@ function Invoke-StampBootstrap {
     # refusal they can raise (an account that differs, one outside the state group, a duplicated group name) BEFORE any write.
     $stateSnapshot = Read-StateLocation -Client $client -Rules $rules -V $V -SubscriptionId $subscriptionId
     $groupSnapshot = Find-StampGroups -Client $client -Rules $rules -OperatorId $operatorId
+    $missingProviders = @(Read-ResourceProviders -Client $client -Rules $rules -SubscriptionId $subscriptionId)
+
+    # The key, after every read that can refuse: the one an existing app already carries, or a new one when there is no app.
+    $pair = Get-BootstrapSignerPair -Signer $Clients.signer -V $V -Application $bootstrapExistingState.application
+    $thumbprint = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
+    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
+
+    $providerWrites = Complete-ResourceProviders -Client $client -Clock $Clients.clock -Rules $rules -Missing $missingProviders -SubscriptionId $subscriptionId
+    $stampGroupWrites = Complete-StampResourceGroup -Client $client -Rules $rules -Snapshot $stateSnapshot -SubscriptionId $subscriptionId -Readback $Readback
 
     $plan = New-IdentityBootstrapPlan -DisplayName $displayName -Certificate $pair.Info.Certificate -SubscriptionId $subscriptionId -ResourceGroupName $resourceGroup -PermissionProfile ([string] $rules.permission_profile)
     $run = Invoke-IdentityBootstrapPlan -Plan $plan -Client $client -Existing { param($Step) Resolve-BootstrapExistingStep -State $bootstrapExistingState -Step $Step }
@@ -273,7 +293,7 @@ function Invoke-StampBootstrap {
     # J10b checks 1 and 2, the writes: the state location completed (the service principal now exists for its data role), then the groups.
     $state = Complete-StateLocation -Client $client -Clock $Clients.clock -Rules $rules -Snapshot $stateSnapshot -SubscriptionId $subscriptionId -StampPrincipalId $spId -OperatorId $operatorId -Readback $Readback
     $groups = Complete-StampGroups -Client $client -Snapshot $groupSnapshot -OperatorId $operatorId -Readback $Readback
-    $writes = $identityWrites + [int] $state.writes + [int] $groups.writes
+    $writes = [int] $providerWrites + [int] $stampGroupWrites + $identityWrites + [int] $state.writes + [int] $groups.writes
 
     $selected = Get-IdentityProfile -Name ([string] $rules.permission_profile)
     $stateAccountScope = "/subscriptions/$subscriptionId/resourcegroups/$($state.resource_group)/providers/Microsoft.Storage/storageAccounts/$($state.account)"
@@ -288,14 +308,15 @@ function Invoke-StampBootstrap {
         [ordered]@{ id = $appId; type = 'application'; state = $(if ($sentNames -ccontains 'application') { 'created' } else { 'OK' }) },
         [ordered]@{ id = $spId; type = 'servicePrincipal'; state = $(if ($sentNames -ccontains 'servicePrincipal') { 'created' } else { 'OK' }) }
     )
-    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s) in the identity plan; identity $identityWrites, state $($state.writes), groups $($groups.writes)), $kept identity step(s) already in place$(if ($writes -eq 0) { '; no change' })"
+    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s) in the identity plan; providers $providerWrites, stamp group $stampGroupWrites, identity $identityWrites, state $($state.writes), groups $($groups.writes)), $kept identity step(s) already in place$(if ($writes -eq 0) { '; no change' })"
     Write-StampLog "read-back: $($rb.graph_roles) Graph application permission(s) (the profile's, exactly), $($rb.azure_roles) Azure role assignment(s), $($rb.secrets) secret(s), $($rb.certificates) certificate(s), signer $($pair.Signer.Name)"
-    # Check 3: every id the operator copies into the values file, in one block.
-    Write-StampLog 'values file: copy this block'
-    Write-StampLog "client_id: $appId"
-    Write-StampLog "signer_thumbprint: $thumbprint"
-    foreach ($k in @($groups.ids.Keys)) { Write-StampLog "$k`: $($groups.ids[$k])" }
+    # Check 3: every id the later verbs need, in one block, and written into the values file where its key is blank.
+    $ids = [ordered]@{ client_id = $appId; signer_thumbprint = $thumbprint; operator_user_object_id = $operatorId }
+    foreach ($k in @($groups.ids.Keys)) { $ids[$k] = [string] $groups.ids[$k] }
+    Write-StampLog 'values file: the ids'
+    foreach ($k in @($ids.Keys)) { Write-StampLog "$k`: $($ids[$k])" }
     Write-StampLog "$($rules.groups.emergency_values_key): from $($rules.groups.emergency_from), not bootstrap"
     Write-StampLog "$($rules.state.values_keys.resource_group): $($state.resource_group) (as given); $($rules.state.values_keys.account): $($state.account) (as given)"
+    Update-ValuesFile -V $V -Ids $ids
     return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept; group_ids = $groups.ids; state = $state }
 }

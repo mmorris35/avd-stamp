@@ -92,13 +92,13 @@ sequenceDiagram
     O->>S: stamp plan (writes nothing)
     S->>E: read tenant, licences, emergency group, existing objects
     S-->>O: plan + preconditions (named refusals) + gates
-    O->>S: stamp apply (type the tenant domain)
+    O->>S: stamp apply (say yes to the plan)
     S->>F: dated security review on file and matching this catalog? (planned)
     F-->>S: OK, or refuse by name
     S->>E: create everything, Conditional Access REPORT-ONLY
     S->>E: read back every object
     S-->>O: read-back OK / MISSING (non-zero on any MISSING)
-    O->>S: stamp enforce (type the domain + "enforce")
+    O->>S: stamp enforce (type "enforce")
     S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>(break-glass sign-in test: planned)
     S->>E: switch policies to enforced
     S->>E: read back
@@ -110,7 +110,7 @@ sequenceDiagram
 Every rule below is data (`data/gates.json`): the window, the accepted sign-in results, the licence plans, the stages, the cap.
 
 - **Plan-time gates** (`stamp plan`, each a named refusal, `lib/gates/Gates.ps1`): the signed-in tenant id AND subscription id equal the values file; every required licence service plan is on an enabled SKU, plus Entra ID P2 or ID Governance for the break-glass role reads (NB13); the emergency group exists with the data minimum of members; the operator is in the stamp-admin group; no existing object carries a name the stamp would create. `apply`, `undo` and `enforce` run the account guard before the typed confirmation.
-- **Enforce** (`stamp enforce`, typed tenant pair plus the phrase, `lib/gates/Enforce.ps1`): the only verb that turns the Conditional Access state flag on, and the only place Security Defaults goes off. Terraform is the only writer of CA state (review B1): the root input `ca_enforced` (from the stamp's current record, `TF_VAR_ca_enforced`) makes `modules/ca` hold every policy enabled or report-only, and the wrapper never PATCHes a policy. Every stamped policy must be report-only; the operator's sign-ins over the data window are read with `Prefer: include-unknown-enum-members` and, for every policy, must exist and hold only `reportOnlySuccess` or `reportOnlyNotApplied` (anything else, including zero sign-ins, refuses by name); each break-glass account must have a sign-in test inside the cadence. Then, in order: the CA stage applied with `ca_enforced=true` and the policies read back enabled (the flag recorded in `current.json`, carried forward by every later `stamp apply`, so a plain re-apply plans no change to CA state; an apply whose record says report-only while a policy reads enabled refuses by name, and one whose record says enforced while the MFA policy does not read enabled refuses by name too, review C1, so a policy set back by hand is never silently re-enabled; the same rule is a precondition in `modules/tenant-singletons`), Intune objects assigned to the device group and read back, Security Defaults off through the singletons module with `allow_change` (its own precondition refuses unless the MFA policy reads enabled, review N1) and read back.
+- **Enforce** (`stamp enforce`, the tenant check plus the typed phrase, `lib/gates/Enforce.ps1`): the only verb that turns the Conditional Access state flag on, and the only place Security Defaults goes off. Terraform is the only writer of CA state (review B1): the root input `ca_enforced` (from the stamp's current record, `TF_VAR_ca_enforced`) makes `modules/ca` hold every policy enabled or report-only, and the wrapper never PATCHes a policy. Every stamped policy must be report-only; the operator's sign-ins over the data window are read with `Prefer: include-unknown-enum-members` and, for every policy, must exist and hold only `reportOnlySuccess` or `reportOnlyNotApplied` (anything else, including zero sign-ins, refuses by name); each break-glass account must have a sign-in test inside the cadence. Then, in order: the CA stage applied with `ca_enforced=true` and the policies read back enabled (the flag recorded in `current.json`, carried forward by every later `stamp apply`, so a plain re-apply plans no change to CA state; an apply whose record says report-only while a policy reads enabled refuses by name, and one whose record says enforced while the MFA policy does not read enabled refuses by name too, review C1, so a policy set back by hand is never silently re-enabled; the same rule is a precondition in `modules/tenant-singletons`), Intune objects assigned to the device group and read back, Security Defaults off through the singletons module with `allow_change` (its own precondition refuses unless the MFA policy reads enabled, review N1) and read back.
 - **Undo** (`lib/undo/Undo.ps1`): the reverse. Before the confirmation it prints what protection remains (Security Defaults as the record will restore it, enabled MFA policies outside the stamp, break-glass accounts); if neither CA MFA nor Security Defaults would remain, the phrase `leave this tenant without MFA` is required. Then the CA stage applied with `ca_enforced=false` (policies back to report-only, read back, the record updated), Security Defaults restored from its record, Intune unassigned, destroy in two stages (identity, then everything with AVD last). Break-glass is never touched. The print repeats after undo from the read-back.
 - **verify-clean**: polls the Graph and ARM listings to the data cap (eventually consistent), names the break-glass objects as kept, and never reads an error as empty.
 - **Run bundle**: every run writes `<state_dir>/bundles/<run_id>/` with the log and the read-back JSON, scanned for secret shapes.
@@ -120,9 +120,9 @@ Every rule below is data (`data/gates.json`): the window, the accepted sign-in r
 
 Behind one seam (`lib/Clients.ps1`), every client has a fake (`tests/pester/fakes/Clients.ps1`, the contract) and a live build, method for method; CI's live-seam check (`ci/live-seam.ps1`) refuses a placeholder in `lib/`, `stamp.ps1` or `cycle.ps1` and proves that `stamp plan` with the fakes unset runs the live seam and refuses at sign-in, never at "not built". Graph, OperatorGraph, Storage, Network and Arm are REST clients ruled by `data/live-clients.json`. Terraform (`lib/clients/Terraform.ps1`, ruled by `data/terraform.json`) runs the pinned CLI (`terraform version -json` must equal the pin) with `-chdir=<repository root>`, `CHECKPOINT_DISABLE=1`, `TF_IN_AUTOMATION=1` and `TF_INPUT=0`: `init` once with the backend names (`state_storage_account`, container `tfstate`, key `avd-stamp.tfstate`, Entra ID auth), then per stage `plan -out=<file>`, `show -json <file>` for the summary, `apply <file>`. The per-run assertion endpoint's URL and token reach Terraform through the child process environment only (`TF_VAR_oidc_request_url` / `TF_VAR_oidc_request_token` for the providers, `ARM_OIDC_REQUEST_URL` / `ARM_OIDC_REQUEST_TOKEN` for the backend), never argv, a second file or the operator's session, and are scrubbed from every logged line. The root inputs (`variables.tf`) are read from the values file as `data/terraform.json` `root_variables` names them (`emergency_group_id`, `vm_device_ids`, `resource_group_name` and the rest); a required one missing refuses by name before any process starts. An optional `terraform_path` names the binary; otherwise `terraform` on PATH.
 
-**Plan summary before the confirmation.** `stamp plan` records, and `stamp apply` prints before the typed tenant pair, every Conditional Access policy whose state the apply would change (`will re-enable: <names>` / `will set report-only: <names>`, from `terraform show -json`), so a policy someone set by hand is never changed back silently.
+**Plan summary before the confirmation.** `stamp plan` records, and `stamp apply` prints before it asks for a yes, every Conditional Access policy whose state the apply would change (`will re-enable: <names>` / `will set report-only: <names>`, from `terraform show -json`), so a policy someone set by hand is never changed back silently.
 
-- **cycle.ps1 -Live -Values <path>**: the operator's first live session (L1): plan, apply, readback, undo, verify-clean as separate `stamp.ps1` processes with the live clients. It refuses by name without a values file, with `STAMP_FAKE_CLIENTS` set, or unless the operator types the tenant pair (the tenant id must equal the values file) and the undo phrase once; the first step with an unexpected exit stops it.
+- **cycle.ps1 -Live -Values <path>**: the operator's first live session (L1): plan, apply, readback, undo, verify-clean as separate `stamp.ps1` processes with the live clients. It refuses by name without a values file, with `STAMP_FAKE_CLIENTS` set, or unless the operator types the undo phrase, asked once at the start; the first step with an unexpected exit stops it.
 
 ## Undo
 
@@ -136,7 +136,7 @@ sequenceDiagram
     S->>E: all policies to REPORT-ONLY, read back
     S->>E: restore recorded prior values (GSA settings, Security Defaults)
     S-->>O: destroy plan + "what protection remains after undo"
-    O->>S: type the tenant domain (and the extra phrase if no MFA would remain)
+    O->>S: type the undo phrase (and the extra one if no MFA would remain)
     S->>E: terraform destroy (only what is in state)
     S->>E: verify-clean: nothing tagged or created by the stamp is left (planned)
     S-->>O: final read-back
@@ -221,7 +221,7 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 
 ## Safety rules
 
-- **Plan first.** `stamp plan` writes nothing. Every change needs the tenant's default domain typed in.
+- **Plan first.** `stamp plan` writes nothing. Every verb that changes the tenant first checks that the signed-in tenant is the one in the values file, and prints its domain. Nobody types a domain or an id; bootstrap writes the ids it makes into the values file.
 - **Staged enforcement.** Policies are created report-only, and enforced only by a separate `stamp enforce` after sign-in evidence shows the operator won't be locked out.
 - **The emergency group** is never managed by the stamp and is excluded from every policy by invariant.
 - **Break-glass:** the emergency group is read-only to the stamp, and its accounts and their MFA (hardware OATH) are set up by the operator, outside the stamp's state. *(Planned: discovering or creating break-glass accounts, a software MFA method allowed to start, and a sign-in test required before enforce.)*

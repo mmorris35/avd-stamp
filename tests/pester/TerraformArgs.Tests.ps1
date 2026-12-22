@@ -26,7 +26,7 @@ Describe 'stamp apply passes the staged argument lists (end-to-end on the fakes)
     It 'the fake Terraform records the ca stage with -parallelism=1 before the full apply' {
         $w = New-TestWorld
         (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 0
-        $r = Invoke-Stamp -Verb 'apply' -Values $w.values -Typed @($Typed.domain, $Typed.tenant)
+        $r = Invoke-Stamp -Verb 'apply' -Values $w.values -Typed @($Typed.apply)
         $r.exit | Should -Be 0
         $calls = @((Read-FakeState).calls)
         $ca = @($calls | Where-Object { $_ -like 'terraform ca:*' })

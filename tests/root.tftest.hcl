@@ -43,6 +43,16 @@ run "root_plans" {
   command = plan
 
   assert {
+    condition     = module.avd.creates_resource_group == false
+    error_message = "the stamp's resource group is bootstrap's: the identity's roles are scoped to it before the first plan"
+  }
+
+  assert {
+    condition     = module.avd.tags == tomap({ stamp = var.resource_group_name })
+    error_message = "every Azure resource carries the tag verify-clean lists by, or verify-clean finds nothing whatever is left"
+  }
+
+  assert {
     condition     = module.ca.emergency_group_id == var.emergency_group_id
     error_message = "the CA module must carry the emergency group it was given"
   }

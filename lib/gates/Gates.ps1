@@ -160,7 +160,7 @@ function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
     # operator, name conflicts. Each refuses by name.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
-    Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
+    Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
     Assert-StateOutsideStamp -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null

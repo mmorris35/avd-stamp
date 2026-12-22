@@ -106,6 +106,9 @@ function New-FakeState {
         # blob_services[<account>]: {isVersioningEnabled}. containers[<account>]: names. The operator holds Owner on the
         # subscription (azure_role_assignments; the N1 twin removes it).
         resource_groups     = @()
+        # resource_providers: namespace -> registrationState. A POST register reads Registering once, then Registered.
+        resource_providers  = [ordered]@{ 'Microsoft.Storage' = 'Registered'; 'Microsoft.Network' = 'Registered'; 'Microsoft.Compute' = 'Registered'; 'Microsoft.DesktopVirtualization' = 'Registered'; 'Microsoft.OperationalInsights' = 'Registered' }
+        probe_lag           = 0
         storage_accounts    = @()
         blob_services       = [ordered]@{}
         containers          = [ordered]@{}
@@ -263,6 +266,8 @@ function New-FakeClients {
     $storage | Add-Member ScriptMethod ProbeBlob { param($account, $from)
         $s = Read-FakeState; $acct = $s.storage[$account]
         $allowed = $acct.public_network_access -eq 'Enabled' -and @($acct.rules | Where-Object { $_.value -eq $from }).Count -gt 0
+        # probe_lag: how many more probes answer 403 while the rule or the data role reaches the data plane.
+        if ($allowed -and [int] $s.probe_lag -gt 0) { $s.probe_lag = [int] $s.probe_lag - 1; Save-FakeState $s; $allowed = $false }
         @{ status = $(if ($allowed) { 200 } else { 403 }) } }
 
     $network = [pscustomobject]@{ kind = 'fake'; name = 'Network' }
@@ -360,8 +365,6 @@ function New-FakeClients {
 
     # ARM (az) side: the signed-in account and the resource-group listing.
     $arm = [pscustomobject]@{ kind = 'fake'; name = 'Arm' }
-    # az account show : { tenantId, id }.
-    $arm | Add-Member ScriptMethod GetAccount { (Read-FakeState).account }
     # GET /subscriptions/{id}/resourceGroups/{rg}/resources?$filter=tagName eq '<tag>' : the value array (id, type, tags).
     $arm | Add-Member ScriptMethod ListStampResources { param($resourceGroup, $tagKey)
         $s = Read-FakeState
@@ -379,35 +382,64 @@ function New-FakeClients {
     $bootstrap | Add-Member ScriptMethod Invoke { param([string] $Method, [string] $Url, [string] $BodyJson) Invoke-FakeBootstrapRequest -Method $Method -Url $Url -BodyJson $BodyJson }
     $bootstrap | Add-Member ScriptMethod List { param([string] $Url) @((Invoke-FakeBootstrapRequest -Method 'GET' -Url $Url -BodyJson $null).value) }
     $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
-    # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create) -> @{ Signer; Info }; the fake world's one key.
+    # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
+    # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
-    $signer | Add-Member ScriptMethod Pair { param([hashtable] $values, [bool] $create) $null = $values; $null = $create; Get-FakeSignerPair }
+    $signer | Add-Member ScriptMethod Pair { param([hashtable] $values, [bool] $create, [string[]] $held)
+        $named = if ($values.ContainsKey('signer_thumbprint')) { [string] $values['signer_thumbprint'] } else { '' }
+        if ($named) { return (Find-FakeSignerPair -AnyOf @($named)) }
+        if ($held) { return (Find-FakeSignerPair -AnyOf $held) }
+        if ($create) { return (New-FakeSignerPair) }
+        throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key' }
     return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }
 function Get-FakeGraphServicePrincipalId { return 'aaaaaaaa-0000-0000-0000-000000000003' }
 
-function Get-FakeSignerPair {
-    # The fake world's signer: one RSA key and self-signed certificate per fake state dir, kept in fake-signer.json (a PFX,
-    # test-only, documentation world) so every stamp.ps1 process of a test, and a re-run, sees the same certificate. Never a
-    # certificate store and never a TPM: the fake stands in for the signer the way the fake clients stand in for the tenant.
-    $path = Join-Path (Split-Path -Parent (Get-FakeStatePath)) 'fake-signer.json'
-    if (Test-Path -LiteralPath $path) {
-        $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-        $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $j.pfx), [string] '', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
-    }
-    else {
-        $rsa = [System.Security.Cryptography.RSA]::Create(2048)
-        $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=avd-stamp identity (fake world)', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss)
-        $now = [datetime]::UtcNow
-        $cert = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
-        [System.IO.File]::WriteAllText($path, (@{ pfx = [Convert]::ToBase64String($cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, '')) } | ConvertTo-Json))
-    }
+function Get-FakeSignerPath { return (Join-Path (Split-Path -Parent (Get-FakeStatePath)) 'fake-signer.json') }
+
+function Get-FakeSignerCertificates {
+    # The fake world's key store: every certificate made in this fake state dir, oldest first, kept in fake-signer.json (PFXs,
+    # test-only, documentation world) so every stamp.ps1 process of a test sees the same store. Never a certificate store and
+    # never a TPM. Callers wrap the result in @().
+    $path = Get-FakeSignerPath
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    return @(foreach ($p in @((Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).pfx)) { [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $p), [string] '', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable) })
+}
+
+function ConvertTo-FakeSignerPair {
+    param([Parameter(Mandatory)] $Certificate)
     return [pscustomobject]@{
         Signer = [pscustomobject]@{ Name = 'fake' }
-        Info   = [pscustomobject]@{ Signer = 'fake'; KeySource = 'fake-world'; Certificate = $cert; Thumbprint = $cert.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $cert); NotAfter = $cert.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
+        Info   = [pscustomobject]@{ Signer = 'fake'; KeySource = 'fake-world'; Certificate = $Certificate; Thumbprint = $Certificate.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $Certificate); NotAfter = $Certificate.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
     }
+}
+
+function New-FakeSignerPair {
+    # A create: a NEW key and self-signed certificate every time, added to the store, as New-SelfSignedCertificate does.
+    $held = @(Get-FakeSignerCertificates)
+    $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=avd-stamp identity (fake world)', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss)
+    $now = [datetime]::UtcNow
+    $cert = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
+    $pfx = @(@($held) + @($cert) | ForEach-Object { [Convert]::ToBase64String($_.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, '')) })
+    [System.IO.File]::WriteAllText((Get-FakeSignerPath), (@{ pfx = $pfx } | ConvertTo-Json))
+    return (ConvertTo-FakeSignerPair -Certificate $cert)
+}
+
+function Find-FakeSignerPair {
+    param([Parameter(Mandatory)][string[]] $AnyOf)
+    $hit = @(Get-FakeSignerCertificates | Where-Object { $AnyOf -contains $_.Thumbprint })
+    if ($hit.Count -eq 0) { throw "refused: software-signer-cert-missing: none of $($AnyOf.Count) certificate(s) is in the fake store" }
+    return (ConvertTo-FakeSignerPair -Certificate $hit[0])
+}
+
+function Get-FakeSignerPair {
+    # The FIRST key of the fake world, made when there is none: what Add-FakeStampIdentity puts on the app and tests compare with.
+    $held = @(Get-FakeSignerCertificates)
+    if ($held.Count -eq 0) { return (New-FakeSignerPair) }
+    return (ConvertTo-FakeSignerPair -Certificate $held[0])
 }
 
 function ConvertTo-FakeKeyCredential {
@@ -475,6 +507,8 @@ function Invoke-FakeBootstrapRequest {
         '^PUT https://management\.azure\.com(/subscriptions/.+)/providers/Microsoft\.Authorization/roleAssignments/([^/]+)$' {
             # Any scope: the subscription, a resource group, or the state storage account (J10b).
             $scope = $Matches[1]; $guid = $Matches[2]
+            # Azure refuses a role assignment on a resource group that does not exist (first live run, 2026-12-22).
+            if ($scope -match '(?i)/resourceGroups/([^/]+)') { $rgName = $Matches[1]; if (@($s.resource_groups | Where-Object { $_.name -ieq $rgName }).Count -eq 0) { throw (New-Refusal 'not-found' "refused: bootstrap PUT $path answered 404 ResourceGroupNotFound") } }
             $props = [ordered]@{}; foreach ($k in $body.properties.Keys) { $props[$k] = $body.properties[$k] }; $props['scope'] = $scope
             $a = [ordered]@{ id = $path.Replace('https://management.azure.com', ''); name = $guid; properties = $props }
             $s.azure_role_assignments = @($s.azure_role_assignments) + @($a); & $write "PUT roleAssignments $scope $($props.roleDefinitionId)"
@@ -513,15 +547,28 @@ function Invoke-FakeBootstrapRequest {
             & $write "POST groups/$gid/members/`$ref $member"
             return $null
         }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/providers/([^/]+)$' {
+            $ns = $Matches[1]
+            if (-not $s.resource_providers.Contains($ns)) { throw "fake bootstrap: 404 $path" }
+            $now = [string] $s.resource_providers[$ns]
+            if ($now -eq 'Registering') { $s.resource_providers[$ns] = 'Registered'; Save-FakeState $s }
+            return [pscustomobject]@{ namespace = $ns; registrationState = $now }
+        }
+        '^POST https://management\.azure\.com/subscriptions/[^/]+/providers/([^/]+)/register$' {
+            $ns = $Matches[1]; $s.resource_providers[$ns] = 'Registering'; & $write "POST register $ns"
+            return [pscustomobject]@{ namespace = $ns; registrationState = 'Registering' }
+        }
         '^GET https://management\.azure\.com/subscriptions/[^/]+/resourcegroups$' { return (& $out $s.resource_groups) }
         '^PUT https://management\.azure\.com(/subscriptions/[^/]+)/resourcegroups/([^/]+)$' {
             $rg = [ordered]@{ id = "$($Matches[1])/resourceGroups/$($Matches[2])"; name = $Matches[2]; location = [string] $body.location }
+            if ($body.ContainsKey('tags')) { $rg['tags'] = $body.tags }
             $s.resource_groups = @($s.resource_groups | Where-Object { $_.name -ine $rg.name }) + @($rg); & $write "PUT resourceGroups $($rg.name)"
             return [pscustomobject] $rg
         }
         '^GET https://management\.azure\.com/subscriptions/[^/]+/providers/Microsoft\.Storage/storageAccounts$' { return (& $out $s.storage_accounts) }
         '^PUT https://management\.azure\.com(/subscriptions/[^/]+/resourcegroups/[^/]+)/providers/Microsoft\.Storage/storageAccounts/([^/]+)$' {
             $name = $Matches[2]
+            if ($s.resource_providers['Microsoft.Storage'] -ne 'Registered') { throw (New-Refusal 'conflict' "refused: bootstrap PUT $path answered 409 MissingSubscriptionRegistration") }
             $props = [ordered]@{}; foreach ($k in $body.properties.Keys) { $props[$k] = $body.properties[$k] }; $props['provisioningState'] = 'Succeeded'
             $acct = [ordered]@{ id = "$($Matches[1])/providers/Microsoft.Storage/storageAccounts/$name"; name = $name; location = [string] $body.location; sku = $body.sku; kind = [string] $body.kind; properties = $props }
             $s.storage_accounts = @($s.storage_accounts) + @($acct)

@@ -15,6 +15,7 @@ Set-StrictMode -Version Latest
         param(
             [string] $KeySource = 'store',
             [string] $Thumbprint,
+            [string[]] $AnyOf,
             [string] $ClientId,
             [switch] $Create,
             [int] $LifetimeDays
@@ -35,6 +36,11 @@ Set-StrictMode -Version Latest
                 if ($Thumbprint) {
                     $cert = Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $Thumbprint } | Select-Object -First 1
                     if (-not $cert) { throw "refused: software-signer-cert-missing: no certificate $Thumbprint in $storePath" }
+                }
+                elseif ($AnyOf) {
+                    # Bootstrap's re-run: the key whose certificate the app registration already carries.
+                    $cert = Get-ChildItem -Path $storePath | Where-Object { $AnyOf -contains $_.Thumbprint -and $_.NotAfter.ToUniversalTime() -gt $now } | Sort-Object NotAfter -Descending | Select-Object -First 1
+                    if (-not $cert) { throw "refused: software-signer-cert-missing: none of the $($AnyOf.Count) certificate(s) the app registration carries is in $storePath and unexpired" }
                 }
                 elseif ($Create) {
                     $cert = New-SelfSignedCertificate -Subject $subject -CertStoreLocation $storePath `

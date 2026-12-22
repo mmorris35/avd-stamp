@@ -12,39 +12,25 @@ function Read-TypedLine {
     return [string] (Read-Host -Prompt $Prompt)
 }
 
-function Confirm-TypedTenant {
-    # apply: the operator types the tenant's default domain AND the tenant id; both must equal what Graph returns.
-    param(
-        [Parameter(Mandatory)] $Graph,
-        [scriptblock] $Reader
-    )
-    $prompts = (Get-StampData 'confirmations').prompts
+function Assert-ValuesTenant {
+    # The tenant this run would change is the one the values file names: Graph's tenant id must equal tenant_id, or refuse
+    # naming both. Nothing is typed; the domain and id are printed so the operator sees them before any confirmation.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][string] $TenantId)
     $org = $Graph.GetOrganization()
-    $expectedDomain = [string] $org.default_domain
-    $expectedTenant = [string] $org.tenant_id
-    if ([string]::IsNullOrWhiteSpace($expectedDomain) -or -not (Test-Guid $expectedTenant)) {
-        throw (New-Refusal 'graph-organization-invalid' 'Graph returned no default domain or no tenant id: refusing to confirm')
+    $domain = [string] $org.default_domain
+    $got = [string] $org.tenant_id
+    if ([string]::IsNullOrWhiteSpace($domain) -or -not (Test-Guid $got)) {
+        throw (New-Refusal 'graph-organization-invalid' 'Graph returned no default domain or no tenant id: refusing to go on')
     }
-
-    $typedDomain = (Read-TypedLine -Prompt $prompts.domain -Reader $Reader).Trim()
-    if ([string]::IsNullOrWhiteSpace($typedDomain)) {
-        throw (New-Refusal 'confirm-domain-empty' 'refused: no tenant domain was typed')
+    if ($got -ine $TenantId) {
+        throw (New-Refusal 'tenant-mismatch' "refused: the signed-in tenant is $domain ($got); the values file's tenant_id is '$TenantId'. Sign in to the right tenant or fix the values file")
     }
-    if ($typedDomain -ne $expectedDomain) {
-        throw (New-Refusal 'confirm-domain-mismatch' "refused: the typed domain does not match the tenant's default domain")
-    }
-    $typedTenant = (Read-TypedLine -Prompt $prompts.tenant_id -Reader $Reader).Trim()
-    if ([string]::IsNullOrWhiteSpace($typedTenant)) {
-        throw (New-Refusal 'confirm-tenant-id-empty' 'refused: no tenant id was typed')
-    }
-    if ($typedTenant -ne $expectedTenant) {
-        throw (New-Refusal 'confirm-tenant-id-mismatch' 'refused: the typed tenant id does not match the tenant')
-    }
-    return [ordered]@{ tenant_id = $expectedTenant }
+    Write-StampLog "tenant: $domain ($got), the values file's tenant"
+    return [ordered]@{ tenant_id = $got }
 }
 
 function Confirm-TypedPhrase {
-    # undo and enforce: their own phrase from data/confirmations.json, typed exactly (after trimming).
+    # The named phrase from data/confirmations.json, shown in the prompt and typed exactly (after trimming).
     param(
         [Parameter(Mandatory)][string] $Name,
         [scriptblock] $Reader
@@ -54,7 +40,8 @@ function Confirm-TypedPhrase {
         throw (New-Refusal 'phrase-undefined' "no confirmation phrase named '$Name' in data/confirmations.json")
     }
     $expected = [string] $data.phrases[$Name]
-    $typed = (Read-TypedLine -Prompt "$($data.prompts.phrase) for $Name" -Reader $Reader).Trim()
+    $prompt = if ($data.prompts.ContainsKey($Name)) { [string] $data.prompts[$Name] } else { "$($data.prompts.phrase) for $Name ($expected)" }
+    $typed = (Read-TypedLine -Prompt $prompt -Reader $Reader).Trim()
     if ([string]::IsNullOrWhiteSpace($typed)) {
         throw (New-Refusal 'confirm-phrase-empty' "refused: no phrase was typed for $Name")
     }

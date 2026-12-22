@@ -54,9 +54,9 @@ Describe 'every verb that changes anything writes a validating read-back (end-to
     $undoPhrase = (Get-StampData 'confirmations').phrases.undo
     $verbCases = @(
         @{ verb = 'plan'; typed = @() },
-        @{ verb = 'apply'; typed = @('example.onmicrosoft.com', '11111111-2222-3333-4444-555555555555') },
+        @{ verb = 'apply'; typed = @('yes') },
         @{ verb = 'readback'; typed = @() },
-        @{ verb = 'undo'; typed = @('example.onmicrosoft.com', '11111111-2222-3333-4444-555555555555', $undoPhrase) },
+        @{ verb = 'undo'; typed = @($undoPhrase) },
         @{ verb = 'verify-clean'; typed = @() }
     )
     It '<verb> writes a read-back that validates and names the verb' -ForEach $verbCases {

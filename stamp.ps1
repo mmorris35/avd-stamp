@@ -87,7 +87,7 @@ function Invoke-StampVerb {
             # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
             Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback | Out-Null
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
                 $plan = $Clients.terraform.Plan($V, (Get-CaEnforcedTerraformVariables -Enforced (Test-StampEnforced -Current $current)))
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
@@ -109,7 +109,7 @@ function Invoke-StampVerb {
             } | Out-Null
         }
         'apply' {
-            Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
+            Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
             $plan = Get-LatestPlanRecord -StateDir $stateDir
             if (-not $plan) { throw (New-Refusal 'plan-missing' 'refused: no plan on record; run stamp plan first') }
             # J7 owner N1: BEFORE the typed confirmation, the recorded plan summary names every Conditional Access policy whose
@@ -118,8 +118,9 @@ function Invoke-StampVerb {
             if ($plan.Contains('ca_state_changes')) {
                 foreach ($line in @(Get-CaStateChangeLines -Changes @($plan.ca_state_changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
             } else { Write-StampLog "plan summary (run $($plan.run_id)): the plan record carries no Conditional Access summary; run stamp plan again to see one" }
-            $tenant = Confirm-TypedTenant -Graph $Clients.graph
+            $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
+            Confirm-TypedPhrase -Name 'apply' | Out-Null
             Test-FreshnessRecord -RecordPath ([string] $V['freshness_record']) | Out-Null
             if ($plan.profile -ne $V.profile -or $plan.mode -ne $V.mode) {
                 throw (New-Refusal 'plan-stale' "refused: the last plan was for profile '$($plan.profile)' mode '$($plan.mode)' but the values file now says '$($V.profile)' '$($V.mode)'; run stamp plan again (a mode switch is never applied without a plan)")
@@ -128,7 +129,7 @@ function Invoke-StampVerb {
                 throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
             }
             if ($plan.mode_change) { $Readback.mode_change = $plan.mode_change }
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # W3 / J6 check 5: every singleton's write-once prior record is written to the state storage account and read
                 # back before any change; a re-apply finds it (sha verified) and leaves it alone. apply never changes the value:
                 # the module holds what was recorded (both TF_VAR_ values equal); the switch is enforce's (J7).
@@ -157,18 +158,18 @@ function Invoke-StampVerb {
             } | Out-Null
         }
         'undo' {
-            Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
-            $tenant = Confirm-TypedTenant -Graph $Clients.graph
+            Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
+            $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is nothing to undo') }
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # J7 checks 4, 4b, 6 (lib/undo/Undo.ps1): the protection print, the phrases, CA report-only, the singleton restore,
                 # the Intune unassignment, the staged destroy, the print again.
                 Invoke-Undo -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
             } | Out-Null
         }
         'readback' {
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # J7 check 2 (lib/readback/Assemble.ps1): singletons, Conditional Access and the strength, Intune, break-glass, AVD.
                 Invoke-FullReadback -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account
             } | Out-Null
@@ -178,12 +179,16 @@ function Invoke-StampVerb {
         }
         'bootstrap' {
             # J10 (design 14 "Bootstrap"): the stamp identity, created or completed under the OPERATOR's delegated sign-in, outside
-            # the stamp's state: account guard, typed tenant pair, signer, plan, read-back (lib/identity/Bootstrap.ps1).
+            # the stamp's state: account guard, tenant check, signer, plan, read-back (lib/identity/Bootstrap.ps1).
             Invoke-StampBootstrap -Clients $Clients -V $V -Readback $Readback | Out-Null
         }
         'breakglass' {
             # Under the operator's delegated sign-in (NB5), outside state: discover, create what is missing with -Create, read methods back.
             Invoke-BreakGlass -Operator $Clients.operator -Readback $Readback -Create:$CreateBreakGlass
+            $group = Find-BreakGlassGroup -Operator $Clients.operator -Rules (Get-BreakGlassRules)
+            $key = [string] (Get-StampData 'bootstrap').groups.emergency_values_key
+            Write-StampLog "$key`: $($group.id)"
+            Update-ValuesFile -V $V -Ids ([ordered]@{ $key = [string] $group.id })
         }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.
@@ -191,13 +196,13 @@ function Invoke-StampVerb {
         }
         'enforce' {
             # J7 check 3 (lib/gates/Enforce.ps1): the only verb that turns the Conditional Access flag on (Terraform applies
-            # it and records it) and the only place Security Defaults goes off. Account guard, typed tenant pair and the phrase first.
-            Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
-            $tenant = Confirm-TypedTenant -Graph $Clients.graph
+            # it and records it) and the only place Security Defaults goes off. Account guard, tenant check and the phrase first.
+            Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
+            $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
             Confirm-TypedPhrase -Name 'enforce' | Out-Null
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record); run stamp plan and stamp apply first') }
-            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Body {
+            Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 Invoke-Enforce -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
             } | Out-Null
         }
