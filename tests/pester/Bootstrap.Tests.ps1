@@ -6,7 +6,7 @@ BeforeAll {
     $script:Product = Get-IdentityProfile -Name product
     $script:Rules = Get-StampData 'bootstrap'
     $script:RgScope = "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-stamp-example"
-    function Invoke-Bootstrap { param([Parameter(Mandatory)] $World, [string[]] $Typed = @($script:Typed.domain, $script:Typed.tenant)) Invoke-Stamp -Verb 'bootstrap' -Values $World.values -Typed $Typed }
+    function Invoke-Bootstrap { param([Parameter(Mandatory)] $World) Invoke-Stamp -Verb 'bootstrap' -Values $World.values }
     function New-FakeApp { param([string] $Id, [string] $AppId, [object[]] $Keys = @()) [ordered]@{ id = $Id; appId = $AppId; displayName = [string] $script:Rules.display_name; passwordCredentials = @(); keyCredentials = @($Keys) } }
 }
 
@@ -23,7 +23,7 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $s1.apps[0].displayName | Should -BeExactly $Rules.display_name
         @($s1.apps[0].passwordCredentials).Count | Should -Be 0
         @($s1.apps[0].keyCredentials).Count | Should -Be 1
-        $s1.apps[0].keyCredentials[0].customKeyIdentifier | Should -Be ([Convert]::ToBase64String((Get-FakeSignerPair).Info.Certificate.GetCertHash()))
+        $s1.apps[0].keyCredentials[0].customKeyIdentifier | Should -Be ([string] (Get-FakeSignerPair).Info.Thumbprint)
     }
     It 'creates the service principal and grants EXACTLY the product profile''s Graph application permissions (Device.Read.All among them), every one on Microsoft Graph' {
         @($s1.sps).Count | Should -Be 1
@@ -50,7 +50,7 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $rb.counts.identity_certificates | Should -Be 1
         $rb.counts.identity_graph_roles | Should -Be @($Product.Graph).Count
         $rb.counts.identity_azure_roles | Should -Be (@($Product.AzureRoles).Count + 1) -Because 'the profile roles on the stamp group plus (J10b) Storage Blob Data Contributor on the state account'
-        $rb.counts.bootstrap_writes_sent | Should -Be (2 + @($Product.Graph).Count + @($Product.AzureRoles).Count + 7 + 3) -Because 'the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write); J10b: the state group, the account, its blob service, 2 containers, 2 data roles (7); 2 groups and the operator membership (3); J11: the bare world has no Workload ID licence, so the fence adds 0'
+        $rb.counts.bootstrap_writes_sent | Should -Be (1 + 2 + @($Product.Graph).Count + @($Product.AzureRoles).Count + 7 + 3) -Because 'the stamp''s empty resource group (1), the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write); J10b: the state group, the account, its blob service, 2 containers, 2 data roles (7); 2 groups and the operator membership (3); J11: the bare world has no Workload ID licence, so the fence adds 0'
         $rb.counts.state_writes_sent | Should -Be 7
         $rb.counts.group_writes_sent | Should -Be 3
         $rb.counts.fence_writes_sent | Should -Be 0
@@ -65,7 +65,7 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $before = [int] $s1.bootstrap_writes
         $r2 = Invoke-Bootstrap -World $w
         $r2.exit | Should -Be 0 -Because $r2.output
-        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\) in the identity plan; identity 0, state 0, groups 0, fence 0\), \d+ identity step\(s\) already in place; no change'
+        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\) in the identity plan; providers 0, stamp group 0, identity 0, state 0, groups 0, fence 0\), \d+ identity step\(s\) already in place; no change'
         $s2 = Read-FakeState
         [int] $s2.bootstrap_writes | Should -Be $before
         @($s2.apps).Count | Should -Be 1
@@ -92,24 +92,18 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
 }
 
 Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
-    It 'no typed tenant pair (a wrong domain): refuses by name, 0 writes, no app and no key made' {
+    It 'Graph answering for another tenant than the values file: refuses by name, 0 writes, no app and no key made' {
         $w = New-TestWorld -Bare
-        $r = Invoke-Stamp -Verb 'bootstrap' -Values $w.values -Typed @('wrong.example.invalid', $script:Typed.tenant)
+        Edit-FakeState { param($s) $s.organization.tenant_id = '99999999-9999-9999-9999-999999999999' }
+        $r = Invoke-Bootstrap -World $w
         $r.exit | Should -Be 2
-        (Get-LatestReadback $w).refusal | Should -Be 'confirm-domain-mismatch'
+        (Get-LatestReadback $w).refusal | Should -Be 'tenant-mismatch'
         $s = Read-FakeState
         [int] $s.bootstrap_writes | Should -Be 0
         @($s.apps).Count | Should -Be 0
-        Test-Path -LiteralPath (Join-Path $w.fake 'fake-signer.json') | Should -BeFalse -Because 'the signer key is made only after the typed pair'
+        Test-Path -LiteralPath (Join-Path $w.fake 'fake-signer.json') | Should -BeFalse -Because 'the signer key is made only after every check'
     }
-    It 'an empty typed pair (stdin closed) refuses by name with 0 writes' {
-        $w = New-TestWorld -Bare
-        $r = Invoke-Stamp -Verb 'bootstrap' -Values $w.values
-        $r.exit | Should -Be 2
-        (Get-LatestReadback $w).refusal | Should -Be 'confirm-domain-empty'
-        [int] (Read-FakeState).bootstrap_writes | Should -Be 0
-    }
-    It 'the signed-in account differing from the values file (subscription) refuses by name (wrong-tenant) before the typed pair, 0 writes' {
+    It 'the signed-in account differing from the values file (subscription) refuses by name (wrong-tenant), 0 writes' {
         $w = New-TestWorld -Bare
         Set-TestValues -World $w -Changes @{ subscription_id = '99999999-9999-9999-9999-999999999999' }
         $r = Invoke-Bootstrap -World $w
@@ -127,7 +121,8 @@ Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
     }
     It 'an existing app without this signer''s certificate refuses by name with 0 writes (a second certificate is never added quietly)' {
         $w = New-TestWorld -Bare
-        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
+        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
+        Set-TestValues -World $w -Changes @{ client_id = '' }
         $r = Invoke-Bootstrap -World $w
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'bootstrap-certificate-missing'
@@ -154,6 +149,120 @@ Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
     }
 }
 
+Describe 'the first live run (2026-12-22): it stopped at the role assignment, because the stamp''s resource group did not exist (end-to-end on the fakes, which now answer as Azure did)' {
+    BeforeAll {
+        # The state that run left: the app with this machine's certificate, the service principal and the Graph grants of that
+        # day's profile; no group of any kind, no state account; a values file with every id blank and no signer_thumbprint.
+        $script:w = New-TestWorld -Bare
+        Set-TestValues -World $script:w -Changes @{ client_id = ''; stamp_admin_group_id = ''; device_group_id = ''; operator_user_object_id = '' }
+        Edit-FakeState { param($s)
+            Add-FakeStampIdentity -State $s
+            $spId = [string] $s.sps[0].id
+            $s.app_role_assignments = @($script:Product.Graph | Where-Object { $_.name -cne 'Organization.Read.All' } | ForEach-Object { [ordered]@{ id = [guid]::NewGuid().ToString(); principalId = $spId; resourceId = (Get-FakeGraphServicePrincipalId); appRoleId = [string] $_.id } })
+        }
+        $script:before = @(Get-FakeSignerCertificates)
+        $script:r1 = Invoke-Bootstrap -World $script:w
+        $script:s1 = Read-FakeState
+        $script:v1 = Get-Content -LiteralPath $script:w.values -Raw | ConvertFrom-Json -AsHashtable
+    }
+    It 'a re-run completes it: the same app and the same certificate, no second key made, and the one missing grant added' {
+        $r1.exit | Should -Be 0 -Because $r1.output
+        @($s1.apps).Count | Should -Be 1
+        @($s1.apps[0].keyCredentials).Count | Should -Be 1
+        $before.Count | Should -Be 1
+        @(Get-FakeSignerCertificates).Count | Should -Be 1 -Because 'every create makes a new key, and the app would not carry it'
+        @($s1.app_role_assignments).Count | Should -Be @($Product.Graph).Count
+        (Get-LatestReadback $w).counts.bootstrap_writes_sent | Should -Be (1 + 1 + @($Product.AzureRoles).Count + 7 + 3) -Because 'the stamp group, the missing grant, the roles, the state location, the groups; the app, its principal and the other grants stay as they are'
+    }
+    It 'the stamp''s resource group is created empty, in the values location, with the stamp tag, before the roles on it' {
+        $g = @($s1.resource_groups | Where-Object { $_.name -eq 'rg-stamp-example' })
+        $g.Count | Should -Be 1
+        $g[0].location | Should -Be 'eastus'
+        $g[0].tags.stamp | Should -Be 'rg-stamp-example'
+        $calls = @($s1.calls)
+        $made = [array]::IndexOf($calls, 'PUT resourceGroups rg-stamp-example')
+        $made | Should -BeGreaterOrEqual 0
+        @($calls | Select-Object -First $made | Where-Object { $_ -like 'PUT roleAssignments*' }).Count | Should -Be 0
+        @((Get-LatestReadback $w).objects | Where-Object { $_.type -eq 'stamp-resource-group' -and $_.state -eq 'created' }).Count | Should -Be 1
+    }
+    It 'nothing was asked, and every id is in the values file: nobody copies one' {
+        $r1.output | Should -Not -Match 'Type '
+        $v1.client_id | Should -Be ([string] $s1.apps[0].appId)
+        $v1.signer_thumbprint | Should -Be ([string] $before[0].Thumbprint)
+        $v1.operator_user_object_id | Should -Be ([string] $s1.operator_object_id)
+        foreach ($k in 'stamp_admin', 'device') { $name = [string] $Rules.groups[$k].display_name; $v1[[string] $Rules.groups[$k].values_key] | Should -Be ([string] @($s1.groups | Where-Object { $_.displayName -ceq $name })[0].id) }
+        $v1.state_storage_account | Should -Be 'ststampexample' -Because 'keys that had a value are untouched'
+        (Get-Content -LiteralPath "$($w.values).bak" -Raw | ConvertFrom-Json -AsHashtable).client_id | Should -Be '' -Because 'the file as it was is kept'
+    }
+    It 'the next run sends 0 writes, makes no key and leaves the values file as it is' {
+        $hash = (Get-FileHash -LiteralPath $w.values).Hash
+        $r = Invoke-Bootstrap -World $w
+        $r.exit | Should -Be 0 -Because $r.output
+        (Get-LatestReadback $w).counts.bootstrap_writes_sent | Should -Be 0
+        @(Get-FakeSignerCertificates).Count | Should -Be 1
+        (Get-FileHash -LiteralPath $w.values).Hash | Should -Be $hash
+    }
+    It 'twin: an id in the values file that is not the one bootstrap found is left alone and named' {
+        Set-TestValues -World $w -Changes @{ device_group_id = '0b0b0b0b-0000-4000-8000-00000000000b' }
+        $r = Invoke-Bootstrap -World $w
+        $r.exit | Should -Be 0
+        $r.output | Should -Match 'WARNING: values file: device_group_id holds another id'
+        (Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json).device_group_id | Should -Be '0b0b0b0b-0000-4000-8000-00000000000b'
+    }
+    It 'twin: the app exists but its key is not on this machine: refuses by name, 0 writes, no key made' {
+        $w2 = New-TestWorld -Bare
+        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
+        Set-TestValues -World $w2 -Changes @{ client_id = '' }
+        (Invoke-Bootstrap -World $w2).exit | Should -Be 2
+        (Get-LatestReadback $w2).refusal | Should -Be 'bootstrap-certificate-missing'
+        [int] (Read-FakeState).bootstrap_writes | Should -Be 0
+        @(Get-FakeSignerCertificates).Count | Should -Be 0
+    }
+}
+
+Describe 'the certificate an app carries is read in the shape Graph writes it (unit)' {
+    It '<name>' -ForEach @(
+        @{ name = 'the 40 hex characters of Learn''s sample are the thumbprint'; ident = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; want = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73') },
+        @{ name = 'lower case hex reads the same'; ident = '52ed9b5038a47b9e2e2190715cc238359d4f8f73'; want = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73') },
+        @{ name = 'base64 of the 20 bytes reads the same'; ident = 'Uu2bUDike54uIZBxXMI4NZ1Pj3M='; want = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73') },
+        @{ name = 'twin: an identifier that is no thumbprint is not counted'; ident = 'bXktY3VzdG9tLWlk'; want = @() }
+    ) {
+        @(Get-KeyCredentialThumbprints -Application ([pscustomobject]@{ keyCredentials = @([pscustomobject]@{ customKeyIdentifier = $ident }) })) | Should -Be $want
+    }
+}
+
+Describe 'the subscription''s side: the stamp group and the resource providers (end-to-end on the fakes)' {
+    BeforeEach { $script:w = New-TestWorld -Bare; Set-TestValues -World $script:w -Changes @{ client_id = '' } }
+    It 'twin: a resource group of the stamp''s name without the stamp tag refuses by name with 0 writes (never adopted)' {
+        Edit-FakeState { param($s) $s.resource_groups = @([ordered]@{ id = '/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-stamp-example'; name = 'rg-stamp-example'; location = 'eastus'; tags = @{ owner = 'someone' } }) }
+        (Invoke-Bootstrap -World $w).exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'bootstrap-stamp-group-not-ours'
+        [int] (Read-FakeState).bootstrap_writes | Should -Be 0
+    }
+    It 'registers the providers that are off, waits for each, and only then creates the state account' {
+        Edit-FakeState { param($s) $s.resource_providers['Microsoft.Storage'] = 'NotRegistered'; $s.resource_providers['Microsoft.DesktopVirtualization'] = 'NotRegistered' }
+        $r = Invoke-Bootstrap -World $w
+        $r.exit | Should -Be 0 -Because $r.output
+        $s = Read-FakeState
+        @($s.calls | Where-Object { $_ -like 'POST register *' }) | Should -Be @('POST register Microsoft.Storage', 'POST register Microsoft.DesktopVirtualization')
+        @($s.resource_providers.Values | Sort-Object -Unique) | Should -Be @('Registered')
+        $r.output | Should -Match 'providers 2, stamp group 1'
+    }
+    It 'unit: every provider modules/avd and bootstrap use is in data' {
+        $used = @(Select-String -Path (Join-Path $RepoRoot 'modules' 'avd' 'main.tf') -Pattern '^resource "azurerm_([a-z]+)_' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+        $map = @{ resource = $null; virtual = 'Microsoft.Network'; subnet = 'Microsoft.Network'; network = 'Microsoft.Network'; windows = 'Microsoft.Compute'; log = 'Microsoft.OperationalInsights' }
+        foreach ($u in $used) { $map.ContainsKey($u) | Should -BeTrue -Because "azurerm_$u* is new here: name its resource provider in data/bootstrap.json" ; if ($map[$u]) { $Rules.resource_providers.namespaces.ContainsKey($map[$u]) | Should -BeTrue } }
+        foreach ($ns in 'Microsoft.Storage', 'Microsoft.DesktopVirtualization', 'Microsoft.Compute') { $Rules.resource_providers.namespaces.ContainsKey($ns) | Should -BeTrue }
+    }
+}
+
+Describe 'the stamp identity holds a permission for every read plan makes (unit)' {
+    It 'the licence gate''s permission (data/gates.json licences) is in the product profile, not only in the test one' {
+        [string] (Get-StampData 'gates').licences.comment | Should -Match 'application permission Organization\.Read\.All'
+        @($Product.Graph | ForEach-Object { $_.name }) | Should -Contain 'Organization.Read.All'
+    }
+}
+
 Describe 'check 2: stamp plan refuses unless client_id resolves to EXACTLY ONE app carrying the data display name AND the signer''s certificate (end-to-end on the fakes)' {
     BeforeEach { $script:w = New-TestWorld }
     It 'the right single app passes: plan exits 0 and the read-back records the application as OK' {
@@ -176,7 +285,7 @@ Describe 'check 2: stamp plan refuses unless client_id resolves to EXACTLY ONE a
         (Get-LatestReadback $w).refusal | Should -Be 'identity-certificate-missing'
     }
     It 'twin: the app carrying another certificate refuses by name (identity-certificate-missing)' {
-        Edit-FakeState { param($s) foreach ($a in $s.apps) { $a.keyCredentials = @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); type = 'AsymmetricX509Cert'; usage = 'Verify' }) } }
+        Edit-FakeState { param($s) foreach ($a in $s.apps) { $a.keyCredentials = @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }) } }
         (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'identity-certificate-missing'
     }

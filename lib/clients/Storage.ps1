@@ -1,5 +1,6 @@
 # The live Storage client (J8a): the state account's network rules and public access through the Storage resource
-# provider (ARM token), and the prior-record blobs plus the firewall probe through the blob endpoint (storage token).
+# provider under the OPERATOR's sign-in (the stamp identity holds a blob data role on that account and no right to change it), and
+# the prior-record blobs plus the firewall probe through the blob endpoint as the stamp identity (storage token).
 # Design v1m 3.4 (Entra auth only, shared key off). Calls and versions: data/live-clients.json arm.storage_accounts and blob.
 Set-StrictMode -Version Latest
 
@@ -60,7 +61,7 @@ function Resolve-StorageAccountId {
     $name = Test-StorageAccountName $Account
     if ($Client.Ids.ContainsKey($name)) { return $Client.Ids[$name] }
     $sub = Get-LiveRequiredValue -Values $Client.Values -Key 'subscription_id'
-    $rows = @(Invoke-LivePagedList -Client $Client.Transport -Request (New-StorageClientRequest -Name 'ListAccounts' -Arguments @{ subscriptionId = $sub }))
+    $rows = @(Invoke-LivePagedList -Client $Client.Operator.Transport -Request (New-StorageClientRequest -Name 'ListAccounts' -Arguments @{ subscriptionId = $sub }))
     $hits = @($rows | Where-Object { [string] (Get-LiveField $_ 'name') -ceq $name })
     if ($hits.Count -ne 1) { throw (New-Refusal 'storage-account-not-found' "refused: storage account '$name' matched $($hits.Count) accounts in subscription $sub (1 expected)") }
     $id = [string] (Get-LiveField $hits[0] 'id')
@@ -72,7 +73,7 @@ function Resolve-StorageAccountId {
 function Get-StorageAccountProperties {
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $Account)
     $id = Resolve-StorageAccountId -Client $Client -Account $Account
-    $r = Invoke-LiveJson -Client $Client.Transport -Request (New-StorageClientRequest -Name 'GetAccount' -Arguments @{ accountId = $id })
+    $r = Invoke-LiveJson -Client $Client.Operator.Transport -Request (New-StorageClientRequest -Name 'GetAccount' -Arguments @{ accountId = $id })
     $props = Get-LiveField $r 'properties'
     if ($null -eq $props) { throw (New-Refusal 'response-shape' "refused: storage account '$Account' read returned no properties") }
     return $props
@@ -97,7 +98,7 @@ function Set-StorageIpRules {
     $acls = Get-NetworkAclsShape -Properties $props -Account $Account
     $acls['ipRules'] = @(& $Edit @($acls['ipRules']))
     $id = Resolve-StorageAccountId -Client $Client -Account $Account
-    $null = Invoke-LiveJson -Client $Client.Transport -Request (New-StorageClientRequest -Name 'UpdateAccount' -Arguments @{ accountId = $id; body = @{ properties = @{ networkAcls = $acls } } })
+    $null = Invoke-LiveJson -Client $Client.Operator.Transport -Request (New-StorageClientRequest -Name 'UpdateAccount' -Arguments @{ accountId = $id; body = @{ properties = @{ networkAcls = $acls } } })
 }
 
 function Test-IpRuleAddress {
@@ -110,8 +111,9 @@ function Test-IpRuleAddress {
 }
 
 function New-LiveStorageClient {
-    param([Parameter(Mandatory)] $Transport, [Parameter(Mandatory)][hashtable] $Values)
-    $storage = [pscustomobject]@{ kind = 'live'; name = 'Storage'; Transport = $Transport; Values = $Values; Ids = @{} }
+    # -Transport: the stamp identity (blobs). -Operator: the operator's client, lib/identity/BootstrapClient.ps1 (the account's network settings).
+    param([Parameter(Mandatory)] $Transport, [Parameter(Mandatory)] $Operator, [Parameter(Mandatory)][hashtable] $Values)
+    $storage = [pscustomobject]@{ kind = 'live'; name = 'Storage'; Transport = $Transport; Operator = $Operator; Values = $Values; Ids = @{} }
     $storage | Add-Member ScriptMethod ListIpRules { param($account)
         $props = Get-StorageAccountProperties -Client $this -Account $account
         @((Get-NetworkAclsShape -Properties $props -Account $account)['ipRules']) }
@@ -126,7 +128,7 @@ function New-LiveStorageClient {
         $allowed = @((Get-LiveClientRules).arm.storage_accounts.public_network_access_values)
         if ($allowed -cnotcontains [string] $value) { throw (New-Refusal 'public-network-access-value' "refused: '$value' is not one of $($allowed -join ', ')") }
         $id = Resolve-StorageAccountId -Client $this -Account $account
-        $null = Invoke-LiveJson -Client $this.Transport -Request (New-StorageClientRequest -Name 'UpdateAccount' -Arguments @{ accountId = $id; body = @{ properties = @{ publicNetworkAccess = [string] $value } } }) }
+        $null = Invoke-LiveJson -Client $this.Operator.Transport -Request (New-StorageClientRequest -Name 'UpdateAccount' -Arguments @{ accountId = $id; body = @{ properties = @{ publicNetworkAccess = [string] $value } } }) }
     $storage | Add-Member ScriptMethod GetPublicNetworkAccess { param($account)
         $props = Get-StorageAccountProperties -Client $this -Account $account
         $v = [string] (Get-LiveField $props 'publicNetworkAccess')

@@ -126,7 +126,7 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
     }
     It 'after apply, a re-plan sees the stamp''s own objects and does not call them conflicts' {
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 0 -Because $r.output
         $r.output | Should -Match 'check skipped'
@@ -134,7 +134,7 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
     It 'apply and undo run the account guard before the typed confirmation' {
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
         Edit-FakeState { param($s) $s.account.tenantId = '99999999-9999-9999-9999-999999999999' }
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'wrong-tenant'
     }
@@ -185,7 +185,7 @@ Describe 'J11 check 4: fail-closed gates while anything is unbuilt (end-to-end o
         @((Read-FakeState).calls | Where-Object { $_ -like 'plan:*' }).Count | Should -Be 0 -Because 'the refusal comes before any terraform plan'
     }
     It 'twin (b): with the fence report-only (as bootstrap creates it) customer-enclave refuses naming fence-report-only; once the policy reads enabled that gap is gone' {
-        (Invoke-Stamp -Verb bootstrap -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+        (Invoke-Stamp -Verb bootstrap -Values $w.values).exit | Should -Be 0
         Set-TestValues $w @{ profile = 'customer-enclave' }
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 2
@@ -214,7 +214,7 @@ Describe 'J11 check 4: fail-closed gates while anything is unbuilt (end-to-end o
         @((Get-StampData 'live-seam').deferred | Where-Object { $_.name -eq 'fence-typed-exception' }).Count | Should -Be 1 -Because 'the typed phrase is deferred by name, so the gate stays closed'
     }
     It 'twin (b, N1): a fence that targets another service principal refuses by name for EVERY profile (fence-target-differs), never corrected' {
-        (Invoke-Stamp -Verb bootstrap -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+        (Invoke-Stamp -Verb bootstrap -Values $w.values).exit | Should -Be 0
         $fenceName = (Get-StampData 'identity-fence').policy_display_name
         Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $fenceName) { $p.conditions.clientApplications.includeServicePrincipals = @('0f0f0f0f-0000-4000-8000-00000000000f') } } }
         $r = Invoke-Stamp -Verb plan -Values $w.values
@@ -223,7 +223,7 @@ Describe 'J11 check 4: fail-closed gates while anything is unbuilt (end-to-end o
         $r.output | Should -Match 'never corrected'
     }
     It 'twin (b, N1): a named location whose ranges differ from allowed_ip_ranges refuses by name (fence-ranges-differ)' {
-        (Invoke-Stamp -Verb bootstrap -Values $w.values -Typed @($Typed.domain, $Typed.tenant)).exit | Should -Be 0
+        (Invoke-Stamp -Verb bootstrap -Values $w.values).exit | Should -Be 0
         Set-TestValues $w @{ allowed_ip_ranges = @('198.51.100.0/24') }
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 2
@@ -237,7 +237,7 @@ Describe 'J11 check 4: fail-closed gates while anything is unbuilt (end-to-end o
         $r.output | Should -Match 'never taken as'
     }
     It 'twin (c, B2): an extra certificate credential on the app refuses customer-enclave by name (identity-extra-credential); personal-research proceeds with the exception' {
-        Edit-FakeState { param($s) foreach ($a in $s.apps) { $a.keyCredentials = @($a.keyCredentials) + @([ordered]@{ customKeyIdentifier = [Convert]::ToBase64String([byte[]] (1..20)); keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = 'leftover software certificate'; key = $null }) } }
+        Edit-FakeState { param($s) foreach ($a in $s.apps) { $a.keyCredentials = @($a.keyCredentials) + @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = 'leftover software certificate'; key = $null }) } }
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 0 -Because $r.output
         $rb = Get-LatestReadback $w
@@ -249,6 +249,22 @@ Describe 'J11 check 4: fail-closed gates while anything is unbuilt (end-to-end o
         $rb2 = Get-LatestReadback $w
         $rb2.refusal | Should -Be 'fail-closed'
         @($rb2.exceptions) | Should -Contain 'identity-extra-credential'
+    }
+    It 'twin (c, B2): <name> is an extra credential: personal-research records it, customer-enclave is refused naming it' -ForEach @(
+        @{ name = 'a certificate with no readable identifier'; edit = { param($s) $s.apps[0].keyCredentials = @($s.apps[0].keyCredentials) + @([ordered]@{ customKeyIdentifier = $null; type = 'AsymmetricX509Cert'; usage = 'Verify' }) } },
+        @{ name = 'a client secret on the app'; edit = { param($s) $s.apps[0].passwordCredentials = @([ordered]@{ keyId = 'x' }) } },
+        @{ name = 'a federated credential on the app'; edit = { param($s) $s.federated_credentials = @([ordered]@{ app = $s.apps[0].id; id = 'f'; name = 'x' }) } },
+        @{ name = 'a certificate on the service principal'; edit = { param($s) $s.sps[0]['keyCredentials'] = @([ordered]@{ type = 'AsymmetricX509Cert' }) } },
+        @{ name = 'a secret on the service principal'; edit = { param($s) $s.sps[0]['passwordCredentials'] = @([ordered]@{ keyId = 'x' }) } }
+    ) {
+        Edit-FakeState $edit
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 0 -Because $r.output
+        @((Get-LatestReadback $w).exceptions) | Should -Contain 'identity-extra-credential'
+        (Get-LatestReadback $w).counts.identity_extra_credentials | Should -Be 1
+        Set-TestValues $w @{ profile = 'customer-enclave' }
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 2
+        @((Get-LatestReadback $w).exceptions) | Should -Contain 'identity-extra-credential'
     }
     It 'twin: a values file without allowed_ip_ranges: the relaxed profile proceeds with fence-ranges-empty as an exception; customer-enclave refuses' {
         Set-TestValues $w @{ allowed_ip_ranges = @() }

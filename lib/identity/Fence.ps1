@@ -43,9 +43,33 @@ function Get-FenceAllowedRanges {
     foreach ($cidr in $raw) {
         $m = [regex]::Match($cidr, [string] $rules.cidr_pattern)
         $octetsOk = $m.Success -and (@(1..4 | Where-Object { [int] $m.Groups[$_].Value -le 255 }).Count -eq 4)
-        if (-not $octetsOk -or [int] $m.Groups[5].Value -gt [int] $rules.cidr_max_prefix) { throw (New-Refusal 'fence-range-shape' "refused: '$key' entry '$cidr' is not an IPv4 CIDR (a.b.c.d/n, n 0-$($rules.cidr_max_prefix))") }
+        if (-not $octetsOk -or [int] $m.Groups[5].Value -gt [int] $rules.cidr_max_prefix) { throw (New-Refusal 'fence-range-shape' "refused: '$key' entry '$cidr' is not an IPv4 CIDR (a.b.c.d/n, n $($rules.cidr_min_prefix)-$($rules.cidr_max_prefix))") }
+        if ([int] $m.Groups[5].Value -lt [int] $rules.cidr_min_prefix) { throw (New-Refusal 'fence-range-too-wide' "refused: '$key' entry '$cidr' is wider than /$($rules.cidr_min_prefix); a named location takes only longer prefixes (Learn: concept-assignment-network), and a range that wide fences nothing") }
     }
     return @($raw | Sort-Object -Unique)
+}
+
+function Test-RelaxedProfile { param([Parameter(Mandatory)][hashtable] $V) return ([string] $V['profile'] -ceq [string] (Get-StampData 'gates').fail_closed.relaxed_profile) }
+
+function Get-FenceBootstrapRanges {
+    # Bootstrap's read of the ranges, before any write. Missing ranges refuse, except for the relaxed profile, which goes on
+    # without a fence and with the exception recorded, as stamp plan does for it. Malformed ranges always refuse. Callers wrap in @().
+    param([Parameter(Mandatory)][hashtable] $V)
+    try { return @(Get-FenceAllowedRanges -V $V) }
+    catch [StampRefusal] { if ($_.Exception.Reason -ne 'fence-ranges-empty' -or -not (Test-RelaxedProfile -V $V)) { throw }; return @() }
+}
+
+function Test-AddressInRanges {
+    # Whether an IPv4 address is inside any of the CIDR ranges.
+    param([Parameter(Mandatory)][string] $Address, [Parameter(Mandatory)][string[]] $Ranges)
+    $number = { param([string] $Ip) $b = ([ipaddress] $Ip).GetAddressBytes(); [Array]::Reverse($b); [BitConverter]::ToUInt32($b, 0) }
+    $ip = & $number $Address
+    foreach ($r in $Ranges) {
+        $net, $bits = $r -split '/'
+        $size = [uint64] [math]::Pow(2, 32 - [int] $bits)
+        if ([math]::Floor($ip / $size) -eq [math]::Floor((& $number $net) / $size)) { return $true }
+    }
+    return $false
 }
 
 function Get-FenceRangeSet {
@@ -64,6 +88,38 @@ function Test-StringSetsEqual {
     $x = @($A | Where-Object { $null -ne $_ } | ForEach-Object { [string] $_ } | Sort-Object -Unique)
     $y = @($B | Where-Object { $null -ne $_ } | ForEach-Object { [string] $_ } | Sort-Object -Unique)
     return (($x -join "`n") -ceq ($y -join "`n"))
+}
+
+function Get-FlatConditions {
+    # A conditions object as {dotted path -> sorted values}. Null, empty strings, empty arrays, empty objects and @odata
+    # annotations carry no condition and are dropped, so what is left is what the policy really says.
+    param([AllowNull()] $Object, [string] $Path = '', [hashtable] $Into = @{})
+    if ($null -eq $Object -or ($Object -is [string] -and $Object -eq '')) { return $Into }
+    if ($Object -is [string] -or $Object -is [ValueType]) { $Into[$Path] = @($Into[$Path] | Where-Object { $null -ne $_ }) + @([string] $Object); return $Into }
+    if ($Object -is [System.Collections.IDictionary] -or $Object -is [pscustomobject]) {
+        $names = if ($Object -is [System.Collections.IDictionary]) { @($Object.Keys) } else { @($Object.PSObject.Properties.Name) }
+        foreach ($n in $names) { if (-not ([string] $n).Contains('@')) { $null = Get-FlatConditions -Object $Object.$n -Path $(if ($Path) { "$Path.$n" } else { [string] $n }) -Into $Into } }
+        return $Into
+    }
+    foreach ($item in $Object) { $null = Get-FlatConditions -Object $item -Path $Path -Into $Into }
+    return $Into
+}
+
+function Get-FenceConditionDiffs {
+    # B1: the paths where a policy's conditions are not EXACTLY the ones bootstrap writes (New-FencePolicyBody). A condition
+    # this code has never heard of is a difference too, so one Graph adds later refuses instead of passing. Graph's documented
+    # defaults (data/identity-fence.json condition_defaults) are not differences. Callers wrap in @().
+    param([AllowNull()] $Conditions, [Parameter(Mandatory)] $Want)
+    $defaults = (Get-FenceRules).condition_defaults.values
+    $got = Get-FlatConditions -Object $Conditions
+    $expected = Get-FlatConditions -Object $Want
+    $out = @()
+    foreach ($path in @(@($got.Keys) + @($expected.Keys) | Sort-Object -Unique)) {
+        if (Test-StringSetsEqual -A $got[$path] -B $expected[$path]) { continue }
+        if (-not $expected.ContainsKey($path) -and $defaults.ContainsKey($path) -and (Test-StringSetsEqual -A $got[$path] -B $defaults[$path])) { continue }
+        $out += $path
+    }
+    return $out
 }
 
 function Get-FenceState {
@@ -102,6 +158,10 @@ function Get-FenceState {
     if (-not (Test-StringSetsEqual -A $include -B @($rules.include_locations)) -or $exclude.Count -ne 1 -or -not $locationId -or $exclude[0] -cne $locationId) {
         $r.drift += "fence-location-differs: the policy includes $($include.Count) location(s) and excludes $($exclude.Count), not every location except the data named location$(if (-not $locationId) { ' (which does not exist)' })"
     }
+    # Every other condition: the target and the locations have their own codes above.
+    $want = (New-FencePolicyBody -ServicePrincipalId $ServicePrincipalId -NamedLocationId $(if ($locationId) { $locationId } else { '(none)' })).conditions
+    $others = @(Get-FenceConditionDiffs -Conditions $conditions -Want $want | Where-Object { $_ -notin 'clientApplications.includeServicePrincipals', 'locations.includeLocations', 'locations.excludeLocations' })
+    if ($others.Count -gt 0) { $r.drift += "fence-conditions-differ: the policy's conditions differ from the ones bootstrap writes at $($others -join ', '), so it may not block every sign-in from outside the ranges" }
     $grant = Get-ReadbackField -Object (Get-ReadbackField -Object $p -Name 'grantControls') -Name 'builtInControls'
     if (-not (Test-StringSetsEqual -A @($grant) -B @($rules.grant_controls))) { $r.drift += "fence-grant-differs: the policy grants [$(@($grant) -join ', ')], not [$(@($rules.grant_controls) -join ', ')]" }
     $state = [string] (Get-ReadbackField -Object $p -Name 'state')
@@ -119,7 +179,7 @@ function Assert-FenceNoDrift {
     param([Parameter(Mandatory)] $State)
     if (@($State.drift).Count -eq 0) { return }
     $first = ([string] $State.drift[0] -split ':')[0]
-    throw (New-Refusal $first "refused: the identity location fence exists but differs from data/identity-fence.json and is never corrected silently (design 14, N1): $(@($State.drift) -join '; '). Fix or remove it by hand, then run again")
+    throw (New-Refusal $first "refused: the identity location fence exists but differs from data/identity-fence.json and is never corrected silently (design 14, N1): $(@($State.drift) -join '; '). Fix or remove it by hand, then run again. If it was created moments ago, Graph's listing may lag: running again is enough")
 }
 
 function New-FenceLocationBody {
@@ -157,17 +217,16 @@ function Read-IdentityFence {
       Access policies under the operator's delegated token; drift refuses here with nothing written. Returns the snapshot
       Complete-IdentityFence completes: @{ licensed; ranges; state }.
     #>
-    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $ServicePrincipalId)
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string[]] $Ranges, [Parameter(Mandatory)][string] $ServicePrincipalId)
     $rules = Get-FenceRules
-    $ranges = @(Get-FenceAllowedRanges -V $V)
     $skus = @($Client.List("$script:BootstrapGraph/subscribedSkus") | Where-Object { $null -ne $_ })
     $licensed = Test-WorkloadIdentityLicence -Skus $skus
     $locations = @($Client.List("$script:BootstrapGraph$($rules.graph.named_locations.path)") | Where-Object { $null -ne $_ })
     $policies = @($Client.List("$script:BootstrapGraph$($rules.graph.policies.path)") | Where-Object { $null -ne $_ })
-    $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges $ranges
+    $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges $Ranges
     Assert-FenceNoDrift -State $state
-    Write-StampLog "fence: workload-identity CA licence $(if ($licensed) { 'present' } else { 'ABSENT' }) ($($skus.Count) SKU(s) read; data/fleet-identity.json workload_identity_licence); fence reads '$($state.status)'; $(@($ranges).Count) allowed range(s) in the values file"
-    return [ordered]@{ licensed = $licensed; ranges = $ranges; state = $state; skus = $skus.Count }
+    Write-StampLog "fence: workload-identity CA licence $(if ($licensed) { 'present' } else { 'ABSENT' }) ($($skus.Count) SKU(s) read; data/fleet-identity.json workload_identity_licence); fence reads '$($state.status)'; $($Ranges.Count) allowed range(s) in the values file"
+    return [ordered]@{ licensed = $licensed; ranges = $Ranges; state = $state; skus = $skus.Count }
 }
 
 function Complete-IdentityFence {
@@ -208,7 +267,7 @@ function Complete-IdentityFence {
         $policies = @($Client.List("$script:BootstrapGraph$($rules.graph.policies.path)") | Where-Object { $null -ne $_ })
         $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges @($Snapshot.ranges)
         Assert-FenceNoDrift -State $state
-        if ($state.status -notin @('on', 'report-only')) { throw (New-Refusal 'fence-readback' "refused: the fence read back '$($state.status)' after bootstrap") }
+        if ($state.status -notin @('on', 'report-only')) { throw (New-Refusal 'fence-readback' "refused: the fence read back '$($state.status)' after bootstrap. Graph's listing can lag a new policy: run bootstrap again, it goes on from here") }
         $Readback.objects = @($Readback.objects) + @(
             [ordered]@{ id = $locationId; type = 'identity-fence-location'; state = 'OK' },
             [ordered]@{ id = [string] (Get-ReadbackField -Object $state.policy -Name 'id'); type = 'identity-fence-policy'; state = $(if ($state.status -eq 'on') { 'enabled' } else { 'report-only' }) }
@@ -220,21 +279,35 @@ function Complete-IdentityFence {
     return [ordered]@{ writes = $writes; status = $state.status; exceptions = @($exceptions) }
 }
 
+function Invoke-BootstrapFence {
+    # Bootstrap's fence step: read, then complete. With no ranges (the relaxed profile only) nothing is read or created.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Ranges, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)] $Readback)
+    if ($Ranges.Count -eq 0) {
+        Write-StampLog "fence: the values file has no $((Get-FenceRules).values_key); no location fence is made. EXCEPTION fence-ranges-empty"
+        $Readback.counts.fence_writes_sent = 0
+        return [ordered]@{ writes = 0; status = 'missing'; exceptions = @('fence-ranges-empty') }
+    }
+    $snapshot = Read-IdentityFence -Client $Client -Ranges $Ranges -ServicePrincipalId $ServicePrincipalId
+    return (Complete-IdentityFence -Client $Client -Snapshot $snapshot -ServicePrincipalId $ServicePrincipalId -Readback $Readback)
+}
+
 function Enable-IdentityFence {
     <#
       .SYNOPSIS
-      stamp bootstrap -EnableFence (design 14; data/identity-fence.json enable): after the account guard and the typed tenant
-      pair, the typed phrase; refuses unless exactly one fence policy exists, it is report-only, it targets exactly the stamp's
-      service principal and the named location's ranges equal the values file; then PATCH state to enabled and read it back.
+      stamp bootstrap -EnableFence (design 14; data/identity-fence.json enable): after the account guard and the tenant
+      check, the typed phrase; refuses unless exactly one fence policy exists, it is report-only and is what bootstrap writes, the
+      named location's ranges equal the values file, and this machine's own egress address is inside them; then PATCH state to enabled and read it back.
     #>
-    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)] $Readback, [scriptblock] $Reader)
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Network, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)] $Readback, [scriptblock] $Reader)
     $rules = Get-FenceRules
-    $snap = Read-IdentityFence -Client $Client -V $V -ServicePrincipalId $ServicePrincipalId
+    $snap = Read-IdentityFence -Client $Client -Ranges @(Get-FenceAllowedRanges -V $V) -ServicePrincipalId $ServicePrincipalId
     $state = $snap.state
     if ($state.status -eq 'missing') { throw (New-Refusal 'fence-missing' 'refused: no identity location fence exists to switch on; run stamp bootstrap first (with the Workload ID Premium licence present)') }
     if ($state.status -eq 'on') { Write-StampLog 'fence: already enabled; no change'; $Readback.counts.fence_writes_sent = 0; return [ordered]@{ writes = 0; status = 'on' } }
     if ($state.status -ne 'report-only') { throw (New-Refusal "fence-$($state.status)" "refused: the fence policy reads '$($state.state)', not report-only; -EnableFence switches report-only to enabled only") }
     if (-not $snap.licensed) { throw (New-Refusal 'fence-not-available-licence' 'refused: Workload Identities Premium is required to modify a Conditional Access policy scoped to a service principal (Learn); the fence stays report-only') }
+    $egress = [string] $Network.GetEgressAddress()
+    if (-not (Test-AddressInRanges -Address $egress -Ranges @($snap.ranges))) { throw (New-Refusal 'fence-would-lock-out' "refused: this machine's egress address $egress is outside $($rules.values_key); switching the fence on would block the stamp from here. Fix the ranges or run from the install site") }
     Confirm-TypedPhrase -Name ([string] $rules.enable.phrase_name) -Reader $Reader | Out-Null
     $id = [string] (Get-ReadbackField -Object $state.policy -Name 'id')
     $null = $Client.Invoke('PATCH', "$script:BootstrapGraph$($rules.graph.policies.path)/$id", ([ordered]@{ state = [string] $rules.states.enabled } | ConvertTo-Json -Compress))

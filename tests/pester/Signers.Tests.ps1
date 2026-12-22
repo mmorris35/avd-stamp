@@ -154,6 +154,43 @@ Describe 'J11 check 1: the TPM signer against a provider seam (unit, twins)' {
     }
 }
 
+Describe 'the TPM signer finds the key an app already carries, and leaves no key it refused (unit, twins)' {
+    It 'AnyOf opens the one that is on this machine and makes nothing; twin: none of them refuses by name' {
+        $seam = New-TestKeyProvider
+        $made = Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; Provider = $seam }
+        $seam.Calls.Clear()
+        (Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ AnyOf = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73', $made.Thumbprint); Provider = $seam }).Thumbprint | Should -Be $made.Thumbprint
+        $seam.Calls | Should -Not -Contain 'Create'
+        { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ AnyOf = @('52ED9B5038A47B9E2E2190715CC238359D4F8F73'); Provider = $seam } } | Should -Throw '*tpm-signer-cert-missing*'
+    }
+    It 'a created key that fails its checks is removed; an opened one never is' {
+        $seam = New-TestKeyProvider
+        $good = Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; Provider = $seam }
+        $public = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($good.Certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+        $seam | Add-Member -MemberType ScriptMethod -Name Create -Value { param([hashtable] $Parameters) $null = $Parameters; return $this.Certificate } -Force
+        $seam.Certificate = $public; $seam.Calls.Clear()
+        { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Thumbprint = $public.Thumbprint; Provider = $seam } } | Should -Throw '*tpm-signer-no-private-key*'
+        @($seam.Calls | Where-Object { $_ -like 'Remove*' }).Count | Should -Be 0
+        { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; Provider = $seam } } | Should -Throw '*tpm-signer-no-private-key*'
+        $seam.Calls | Should -Contain "Remove $($public.Thumbprint)"
+    }
+}
+
+Describe 'S2''s export attempts (Windows only): each works on an exportable key, so a refusal means the key refused' -Skip:(-not $IsWindows) {
+    BeforeAll { . (Join-Path (Get-RepoRoot) 's2-spike' 'KeyExport.ps1') }
+    It 'the exportable control key comes out by every attempt' {
+        $c = New-ExportableControlCertificate -KeyLength 2048
+        try { $rows = @(Get-KeyExportAttempts -Certificate $c) } finally { $c.Dispose() }
+        $rows.Count | Should -Be 3
+        @($rows | Where-Object { -not $_.exported } | ForEach-Object { "$($_.name): $($_.error)" }) | Should -Be @()
+    }
+    It 'twin: a non-exportable software key is refused by every attempt' {
+        $info = Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; Create = $true; LifetimeDays = 1 }
+        try { @(Get-KeyExportAttempts -Certificate $info.Certificate | Where-Object { $_.exported } | ForEach-Object { $_.name }) | Should -Be @() }
+        finally { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -Force }
+    }
+}
+
 Describe 'J11 check 1: the TPM signer on the live Platform Crypto Provider (Windows only; either outcome asserted)' -Skip:(-not $IsWindows) {
     It 'with a TPM key storage provider: a non-exportable key is created, asserted, signs, verifies and is removed; without one: refuses by name' {
         $signer = Get-Signer tpm

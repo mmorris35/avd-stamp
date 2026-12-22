@@ -57,7 +57,7 @@ Describe 'Test-FreshnessRecord' {
     It 'end-to-end: apply with a stale record refuses, and plan does not need the record' {
         Set-TestValues $w @{ freshness_record = (Join-Path $w.root 'absent.json') }
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.domain, $Typed.tenant)
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
         $r.exit | Should -Be 2
         $r.output | Should -Match 'no freshness record'
         (Get-LatestReadback $w).refusal | Should -Be 'freshness-missing'

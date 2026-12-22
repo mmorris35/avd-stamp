@@ -146,8 +146,8 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
     }
     It 'a live set built without values shows its surface and refuses by name on the first call that needs a value, before any request' {
         $set = New-LiveSet -Values @{}
-        @((Get-MethodSurface $set.clients.arm).Keys) | Should -Be @('GetAccount', 'ListStampResources')
-        Get-RefusalReason { $set.clients.arm.GetAccount() } | Should -Be 'values-missing-key'
+        @((Get-MethodSurface $set.clients.arm).Keys) | Should -Be @('ListStampResources')
+        Get-RefusalReason { $set.clients.arm.ListStampResources('rg-stamp-example', 'stamp') } | Should -Be 'values-missing-key'
         Get-RefusalReason { $set.clients.graph.ListSubscribedSkus() } | Should -Be 'values-missing-key'
         $set.transport.Calls.Count | Should -Be 0
     }
@@ -227,7 +227,6 @@ Describe 'check 6: request shapes, one builder per client (unit)' {
         Get-RefusalReason { New-OperatorGraphRequest -Name 'DeleteUser' -Arguments @{ id = '66666666-6666-6666-6666-666666666661' } } | Should -Be 'graph-call-unknown'
     }
     It 'Arm: <name> builds <method> <url>' -ForEach @(
-        @{ name = 'GetAccount'; arguments = @{}; method = 'GET'; url = "$A/subscriptions/$S`?api-version=2022-12-01" },
         @{ name = 'ListStampResources'; arguments = @{ resourceGroup = 'rg-stamp-example'; tagKey = 'stamp' }; method = 'GET'; url = "$A/subscriptions/$S/resourceGroups/rg-stamp-example/resources?`$filter=tagName%20eq%20'stamp'&api-version=2021-04-01" }
     ) {
         $r = New-ArmClientRequest -Name $name -Values $LiveValues -Arguments $arguments
@@ -316,9 +315,9 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         $set = New-LiveSet -Routes @(
             @{ match = "GET $G/subscribedSkus"; reply = (Get-Ok (Get-Fixture 'subscribedSkus-page2.json')) },
             @{ match = "GET $G/organization"; reply = (Get-Ok (Get-Fixture 'organization.json')) },
-            @{ match = "GET $A/subscriptions/$S`?api-version=2022-12-01"; reply = (Get-Ok (Get-Fixture 'subscription.json')) }
+            @{ match = "GET $A/subscriptions/$S/resourceGroups/*"; reply = (Get-Ok (Get-Fixture 'resources-page2.json')) }
         )
-        $null = $set.clients.graph.ListSubscribedSkus(); $null = $set.clients.graph.GetOrganization(); $null = $set.clients.arm.GetAccount()
+        $null = $set.clients.graph.ListSubscribedSkus(); $null = $set.clients.graph.GetOrganization(); $null = $set.clients.arm.ListStampResources('rg-stamp-example', 'stamp')
         $tokenCalls = @($set.transport.Calls | Where-Object { $_.url -like 'https://login.microsoftonline.com/*' })
         $tokenCalls.Count | Should -Be 2 -Because 'one token for Graph and one for ARM, the Graph one reused'
         $tokenCalls[0].url | Should -Be "https://login.microsoftonline.com/$T/oauth2/v2.0/token"
@@ -519,22 +518,14 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         @($catalog[0].assignments).Count | Should -Be 0
         @($set.transport.Calls | Where-Object { $_.url -like "$GB/deviceManagement/configurationPolicies/*/settings" }).Count | Should -Be 4 -Because 'two policies, two ListConfigurationPolicies calls'
     }
-    It 'Arm.GetAccount is the subscription read as the stamp identity, in the az account show shape the gate compares; ListStampResources pages nextLink to the end' {
+    It 'Arm: ListStampResources pages nextLink to the end' {
         $set = New-LiveSet -Routes @(
-            @{ match = "GET $A/subscriptions/$S`?api-version=2022-12-01"; reply = (Get-Ok (Get-Fixture 'subscription.json')) },
             @{ match = "GET $A/subscriptions/$S/resourceGroups/rg-stamp-example/resources?`$filter=tagName%20eq%20'stamp'&api-version=2021-04-01"; reply = (Get-Ok (Get-Fixture 'resources-page1.json')) },
             @{ match = "GET $A/subscriptions/$S/resourceGroups/rg-stamp-example/resources?`$skiptoken=page2&api-version=2021-04-01"; reply = (Get-Ok (Get-Fixture 'resources-page2.json')) }
         )
-        $acct = $set.clients.arm.GetAccount()
-        $acct.tenantId | Should -Be $T
-        $acct.id | Should -Be $S
-        $acct.name | Should -Be 'Example subscription'
         $resources = @($set.clients.arm.ListStampResources('rg-stamp-example', 'stamp'))
         $resources.Count | Should -Be 2
         @($resources | ForEach-Object { $_.type }) | Should -Be @('Microsoft.DesktopVirtualization/hostPools', 'Microsoft.Compute/virtualMachines')
-        # The gate itself passes on this account (Gates.ps1 reads tenantId and id).
-        $gate = Assert-SignedInAccount -Arm $set.clients.arm -V @{ tenant_id = $T; subscription_id = $S }
-        $gate.tenant_id | Should -Be $T
     }
     It 'Storage: rules and public access come from the account''s ARM properties; Add and Remove PATCH the whole networkAcls with only ipRules changed; the account id is resolved once' {
         $set = New-LiveSet -Routes (Get-StorageRoutes)
@@ -556,6 +547,10 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         $pna.properties.publicNetworkAccess | Should -Be 'Enabled'
         $pna.properties.ContainsKey('networkAcls') | Should -BeFalse
         @($set.transport.Calls | Where-Object { $_.url -like '*/providers/Microsoft.Storage/storageAccounts[?]*' }).Count | Should -Be 1 -Because 'the account id is resolved once per run'
+        # The stamp identity holds a blob data role on the account and nothing else (data/bootstrap.json state.data_role), so every
+        # read and change of its settings carries the OPERATOR's token, and the stamp identity never asks for an ARM one here.
+        foreach ($c in @($set.transport.Calls | Where-Object { $_.url -like "$A/*" })) { $c.headers['Authorization'] | Should -Be ('Bearer ' + $OperatorToken) }
+        @($set.transport.Calls | Where-Object { $_.url -like 'https://login.microsoftonline.com/*' }).Count | Should -Be 0
         Get-RefusalReason { $set.clients.storage.SetPublicNetworkAccess('ststampexample', 'SecuredByPerimeter') } | Should -Be 'public-network-access-value'
         Get-RefusalReason { $set.clients.storage.AddIpRule('ststampexample', '2001:db8::1') } | Should -Be 'ip-rule-address'
     }
@@ -638,12 +633,12 @@ Describe 'check 6: one error twin per client, a named refusal, never an empty re
         $set = New-LiveSet -Routes @(@{ match = "GET $G/groups/*/members"; reply = (Get-Status 429 (Get-Fixture 'graph-error-429.json') @{ 'Retry-After' = '1' }) })
         Get-RefusalReason { $set.clients.operator.ListGroupMembers('12121212-1212-1212-1212-121212121212') } | Should -Be 'throttled'
     }
-    It 'Arm 403 and 404 on the subscription read refuse by name (the wrong-tenant gate never sees a null)' {
-        $set = New-LiveSet -Routes @(@{ match = "GET $A/subscriptions/$S`?api-version=2022-12-01"; reply = (Get-Status 403 (Get-Fixture 'arm-error-403.json')) })
-        Get-RefusalReason { $set.clients.arm.GetAccount() } | Should -Be 'forbidden'
-        $set2 = New-LiveSet -Routes @(@{ match = "GET $A/subscriptions/$S`?api-version=2022-12-01"; reply = (Get-Status 404 (Get-Fixture 'arm-error-404.json')) })
-        Get-RefusalReason { $set2.clients.arm.GetAccount() } | Should -Be 'not-found'
-        Get-ThrownMessage { $set2.clients.arm.GetAccount() } | Should -Match 'SubscriptionNotFound'
+    It 'Arm 403, 404 and 429 on the resource listing refuse by name, never an empty list' {
+        $set = New-LiveSet -Routes @(@{ match = "GET $A/subscriptions/$S/resourceGroups/*"; reply = (Get-Status 403 (Get-Fixture 'arm-error-403.json')) })
+        Get-RefusalReason { $set.clients.arm.ListStampResources('rg-stamp-example', 'stamp') } | Should -Be 'forbidden'
+        $set2 = New-LiveSet -Routes @(@{ match = "GET $A/subscriptions/$S/resourceGroups/*"; reply = (Get-Status 404 (Get-Fixture 'arm-error-404.json')) })
+        Get-RefusalReason { $set2.clients.arm.ListStampResources('rg-stamp-example', 'stamp') } | Should -Be 'not-found'
+        Get-ThrownMessage { $set2.clients.arm.ListStampResources('rg-stamp-example', 'stamp') } | Should -Match 'SubscriptionNotFound'
         $set3 = New-LiveSet -Routes @(@{ match = "GET $A/subscriptions/$S/resourceGroups/*"; reply = (Get-Status 429 '' @{ 'Retry-After' = '1' }) })
         Get-RefusalReason { $set3.clients.arm.ListStampResources('rg-stamp-example', 'stamp') } | Should -Be 'throttled'
     }
@@ -714,7 +709,7 @@ Describe 'check 5: Network.GetEgressAddress (review N2): two independent service
         $routes = @(Get-StorageRoutes) + @(Get-EgressRoutes) + @(@{ match = 'GET https://ststampexample.blob.core.windows.net/?comp=list'; reply = (Get-Ok '<EnumerationResults/>') })
         $set = New-LiveSet -Routes $routes
         $rb = New-Readback -Verb 'plan' -RunId 'a00000000001' -Clients 'live'
-        $result = Invoke-WithStateFirewall -Storage $set.clients.storage -Network $set.clients.network -Account 'ststampexample' -StateDir $w.state -RunId 'a00000000001' -Readback $rb -Body { 'body-ran' }
+        $result = Invoke-WithStateFirewall -Storage $set.clients.storage -Network $set.clients.network -Account 'ststampexample' -StateDir $w.state -RunId 'a00000000001' -Readback $rb -Clock (New-FakeClients).clock -Body { 'body-ran' }
         $result | Should -Be 'body-ran'
         $patches = @($set.transport.Calls | Where-Object { $_.method -eq 'PATCH' } | ForEach-Object { $_.body })
         # The scripted account is stateless (it never shows the added rule), so the flow's conditional remove is skipped here;

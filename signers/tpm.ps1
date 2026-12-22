@@ -25,6 +25,7 @@ Set-StrictMode -Version Latest
     GetSignerInfo = {
         param(
             [string] $Thumbprint,
+            [string[]] $AnyOf,
             [string] $ClientId,
             [switch] $Create,
             [int] $LifetimeDays,
@@ -50,23 +51,35 @@ Set-StrictMode -Version Latest
             $cert = $Provider.Open($storePath, $Thumbprint)
             if (-not $cert) { throw "refused: tpm-signer-cert-missing: no certificate $Thumbprint in $storePath" }
         }
+        elseif ($AnyOf) {
+            # Bootstrap's re-run: the key whose certificate the app registration already carries.
+            $cert = @(foreach ($t in $AnyOf) { $Provider.Open($storePath, $t) }) | Where-Object { $null -ne $_ -and $_.NotAfter.ToUniversalTime() -gt $now } | Sort-Object NotAfter -Descending | Select-Object -First 1
+            if (-not $cert) { throw "refused: tpm-signer-cert-missing: none of the $($AnyOf.Count) certificate(s) the app registration carries is in $storePath and unexpired" }
+        }
         elseif ($Create) {
             $cert = $Provider.Create((New-TpmKeyParameters -Settings $settings -Subject $subject -StorePath $storePath -LifetimeDays $LifetimeDays -Now $now))
             if (-not $cert) { throw 'refused: tpm-signer-create-failed: the provider returned no certificate' }
         }
         else { throw 'refused: tpm-signer-cert-unspecified: give -Thumbprint, or -Create to make a new TPM key' }
 
-        $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-        if ($null -eq $key) { throw "refused: tpm-signer-no-private-key: $($cert.Thumbprint) has no usable RSA private key" }
-        # What came back is asserted, never assumed: a CNG key in the data provider whose export policy is None. The test seam's
-        # in-memory key (accepted only under the harness) is exempt: on Windows an in-memory RSA is itself a CNG key in the
-        # software provider, so the live assertions would refuse the seam; the seam proves the creation PARAMETERS instead.
-        if (-not $seam) {
-            if ($key -isnot [System.Security.Cryptography.RSACng]) { throw "refused: tpm-signer-not-cng: $($cert.Thumbprint) is not a CNG key; the TPM signer uses the $($settings.provider) only" }
-            if ([string] $key.Key.Provider.Provider -cne [string] $settings.provider) { throw "refused: tpm-signer-wrong-provider: $($cert.Thumbprint) lives in '$($key.Key.Provider.Provider)', not the $($settings.provider)" }
-            if ($key.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None) { throw "refused: tpm-signer-key-exportable: $($cert.Thumbprint) has export policy '$($key.Key.ExportPolicy)', not None; a TPM signer key is never exportable" }
+        try {
+            $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+            if ($null -eq $key) { throw "refused: tpm-signer-no-private-key: $($cert.Thumbprint) has no usable RSA private key" }
+            # What came back is asserted, never assumed: a CNG key in the data provider whose export policy is None. The test seam's
+            # in-memory key (accepted only under the harness) is exempt: on Windows an in-memory RSA is itself a CNG key in the
+            # software provider, so the live assertions would refuse the seam; the seam proves the creation PARAMETERS instead.
+            if (-not $seam) {
+                if ($key -isnot [System.Security.Cryptography.RSACng]) { throw "refused: tpm-signer-not-cng: $($cert.Thumbprint) is not a CNG key; the TPM signer uses the $($settings.provider) only" }
+                if ([string] $key.Key.Provider.Provider -cne [string] $settings.provider) { throw "refused: tpm-signer-wrong-provider: $($cert.Thumbprint) lives in '$($key.Key.Provider.Provider)', not the $($settings.provider)" }
+                if ($key.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None) { throw "refused: tpm-signer-key-exportable: $($cert.Thumbprint) has export policy '$($key.Key.ExportPolicy)', not None; a TPM signer key is never exportable" }
+            }
+            $algorithm = Select-SignerAlgorithm -Key $key -Order @($settings.algorithms | ForEach-Object { [string] $_ })
         }
-        $algorithm = Select-SignerAlgorithm -Key $key -Order @($settings.algorithms | ForEach-Object { [string] $_ })
+        catch {
+            # A key this call made and will not use does not stay behind; one that was already there is never touched.
+            if ($Create -and -not $Thumbprint -and -not $AnyOf) { $Provider.Remove($cert) }
+            throw
+        }
         return [pscustomobject]@{
             Signer           = 'tpm'
             KeySource        = $(if ($seam) { 'test-seam' } else { 'platform' })

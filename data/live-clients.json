@@ -105,7 +105,6 @@
   "arm": {
     "base_url": "https://management.azure.com",
     "calls": {
-      "GetAccount": { "method": "GET", "path": "/subscriptions/{subscription_id}", "api_version": "2022-12-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01", "maps_to": "tenantId = tenantId; id = subscriptionId; name = displayName; state = state (the shape az account show gives, which data/gates.json account_guard compares)" },
       "ListStampResources": { "method": "GET", "path": "/subscriptions/{subscription_id}/resourceGroups/{rg}/resources?$filter=tagName eq '{tag}'", "api_version": "2021-04-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/resources/list-by-resource-group?view=rest-resources-2021-04-01 ($filter tagName eq 'tag1'; nextLink paging)" }
     },
     "storage_accounts": {

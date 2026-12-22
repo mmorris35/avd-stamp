@@ -210,19 +210,18 @@ Describe 'switching the location policy on (-EnableLocationPolicy)' {
         $script:ew = New-FleetWorld
         $null = Invoke-FleetIdentityBootstrap -Client $ew.fake -ValuesPath $ew.values -CertificatePath $ew.cer
     }
-    It 'after the typed domain and tenant id, PATCHes state enabled and reads it back' {
-        $tenant = $ew.valuesObject.tenant_id
-        $q = [System.Collections.Queue]::new(@('example.invalid', $tenant))   # the domain prompt comes first, then the tenant id (lib/Confirm.ps1)
+    It 'after the operator''s yes, PATCHes state enabled and reads it back' {
+        $q = [System.Collections.Queue]::new(@('yes'))
         $reader = { param($Prompt) Write-Debug "prompt: $Prompt"; $q.Dequeue() }.GetNewClosure()
         $r = Invoke-FleetIdentityBootstrap -Client $ew.fake -ValuesPath $ew.values -EnableLocationPolicy -Reader $reader
         $r.policy_state | Should -BeExactly 'enabled'
         $ew.fake.State.policies[0].state | Should -BeExactly 'enabled'
         @($ew.fake.Requests | Where-Object Method -eq 'PATCH').Count | Should -Be 1
     }
-    It 'twin: a wrong typed tenant id refuses and nothing is PATCHed' {
-        $q = [System.Collections.Queue]::new(@('example.invalid', '0f0f0f0f-0000-4000-8000-00000000000f'))
+    It 'twin: anything but yes refuses and nothing is PATCHed' {
+        $q = [System.Collections.Queue]::new(@('no'))
         $reader = { param($Prompt) Write-Debug "prompt: $Prompt"; $q.Dequeue() }.GetNewClosure()
-        Get-RefusalReason { Invoke-FleetIdentityBootstrap -Client $ew.fake -ValuesPath $ew.values -EnableLocationPolicy -Reader $reader } | Should -Be 'confirm-tenant-id-mismatch'
+        Get-RefusalReason { Invoke-FleetIdentityBootstrap -Client $ew.fake -ValuesPath $ew.values -EnableLocationPolicy -Reader $reader } | Should -Be 'confirm-phrase-mismatch'
         @($ew.fake.Requests | Where-Object Method -eq 'PATCH').Count | Should -Be 0
     }
     It 'twin: a policy that targets more than the identity is never switched on' {

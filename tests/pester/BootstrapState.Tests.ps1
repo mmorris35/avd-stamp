@@ -11,7 +11,7 @@ BeforeAll {
     $script:StateRg = 'rg-stamp-state-example'
     $script:Account = 'ststampexample'
     $script:AccountScope = "/subscriptions/$script:Sub/resourcegroups/$script:StateRg/providers/Microsoft.Storage/storageAccounts/$script:Account"
-    function Invoke-Bootstrap { param([Parameter(Mandatory)] $World, [string[]] $Typed = @($script:Typed.domain, $script:Typed.tenant)) Invoke-Stamp -Verb 'bootstrap' -Values $World.values -Typed $Typed }
+    function Invoke-Bootstrap { param([Parameter(Mandatory)] $World) Invoke-Stamp -Verb 'bootstrap' -Values $World.values }
     function Get-DataRoleRows { param($State) @($State.azure_role_assignments | Where-Object { ([string] $_.properties.roleDefinitionId -split '/')[-1] -eq [string] $script:Rules.state.data_role.id -and ([string] $_.properties.scope) -ieq $script:AccountScope }) }
     function Get-GroupByName { param($State, [string] $Name) @($State.groups | Where-Object { $_.displayName -ceq $Name }) }
 }
@@ -23,11 +23,12 @@ Describe 'check 1: bootstrap creates the state group and the hardened state acco
         $script:r1 = Invoke-Bootstrap -World $script:w
         $script:s1 = Read-FakeState
     }
-    It 'exits 0 and creates the STATE resource group (its own, from state_resource_group_name, in the values location), never the stamp group' {
+    It 'exits 0 and creates the STATE resource group (its own, from state_resource_group_name, in the values location) beside the stamp''s' {
         $r1.exit | Should -Be 0 -Because $r1.output
-        @($s1.resource_groups).Count | Should -Be 1
-        $s1.resource_groups[0].name | Should -Be $StateRg
-        $s1.resource_groups[0].location | Should -Be 'eastus'
+        @($s1.resource_groups).Count | Should -Be 2
+        $state = @($s1.resource_groups | Where-Object { $_.name -eq $StateRg }); $state.Count | Should -Be 1
+        $state[0].location | Should -Be 'eastus'
+        $state[0].Contains('tags') | Should -BeFalse -Because 'only the stamp''s own group carries the stamp tag'
         $StateRg | Should -Not -Be 'rg-stamp-example'
     }
     It 'creates the storage account in the state group with every data setting: shared key OFF, TLS 1.2, no anonymous blob access, selected networks (Deny) with NO IP rule, public access = the firewall''s between-runs value, versioning ON' {
@@ -154,18 +155,18 @@ Describe 'check 1b: the state group is never the stamp group; undo and verify-cl
         $w = New-TestWorld
         (Invoke-Bootstrap -World $w).exit | Should -Be 0
         $s = Read-FakeState
-        @($s.resource_groups).Count | Should -Be 1
+        @($s.resource_groups).Count | Should -Be 2
         @($s.storage_accounts).Count | Should -Be 1
         $groupsBefore = @($s.groups).Count
-        $typed = @($Typed.domain, $Typed.tenant)
+        $typed = @($Typed.apply)
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
         (Invoke-Stamp -Verb apply -Values $w.values -Typed $typed).exit | Should -Be 0
-        $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed ($typed + @([string] $Phrases.enforce)); $e.exit | Should -Be 0 -Because $e.output
+        $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed @([string] $Phrases.enforce); $e.exit | Should -Be 0 -Because $e.output
         $callsBefore = @((Read-FakeState).calls).Count
-        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed ($typed + @([string] $Phrases.undo)); $u.exit | Should -Be 0 -Because $u.output
-        $u.output | Should -Match "undo: never touched: break-glass group and accounts; stamp-admin and device groups; state resource group '$StateRg' and account '$Account'"
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] $Phrases.undo); $u.exit | Should -Be 0 -Because $u.output
+        $u.output | Should -Match "undo: never touched: break-glass group and accounts; stamp-admin and device groups; the stamp's resource group itself \(emptied, not deleted\); state resource group '$StateRg' and account '$Account'"
         $s2 = Read-FakeState
-        @($s2.resource_groups).Count | Should -Be 1
+        @($s2.resource_groups).Count | Should -Be 2 -Because 'undo empties the stamp group and leaves it: the identity''s roles sit on it'
         @($s2.storage_accounts).Count | Should -Be 1
         $s2.storage_accounts[0].properties.allowSharedKeyAccess | Should -BeFalse
         @($s2.containers[$Account]).Count | Should -Be 2
@@ -178,7 +179,8 @@ Describe 'check 1b: the state group is never the stamp group; undo and verify-cl
         @($calls | Where-Object { $_ -like "*$StateRg*" -or $_ -like '*storageAccounts*' -or $_ -like 'DELETE groups*' }).Count | Should -Be 0
         $v = Invoke-Stamp -Verb verify-clean -Values $w.values
         $v.exit | Should -Be 0 -Because $v.output
-        $v.output | Should -Match 'kept on purpose \(never touched\): stamp-admin and device groups, 2 object\(s\); state resource group and storage account, 2 object\(s\)'
+        $v.output | Should -Match 'kept on purpose \(never touched\): stamp-admin and device groups, 2 object\(s\); state resource group and storage account, 2 object\(s\); the stamp''s resource group ''rg-stamp-example'' itself'
+        @((Get-LatestReadback $w).objects | Where-Object { $_.type -eq 'stamp-resource-group' -and $_.id -eq 'rg-stamp-example' -and $_.state -eq 'kept' }).Count | Should -Be 1
         $rb = Get-LatestReadback $w
         $rb.counts.groups_kept | Should -Be 2
         $rb.counts.state_kept | Should -Be 2
@@ -240,9 +242,9 @@ Describe 'check 2: the stamp-admin and device groups (end-to-end)' {
         $admin = @(Get-GroupByName -State $s1 -Name ([string] $Rules.groups.stamp_admin.display_name))[0]
         $device = @(Get-GroupByName -State $s1 -Name ([string] $Rules.groups.device.display_name))[0]
         $lines = @($r1.lines)
-        $start = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -like '*values file: copy this block*' })
+        $start = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -like '*values file: the ids*' })
         $start.Count | Should -Be 1
-        $block = @($lines | Select-Object -Skip $start[0] -First 8) -join "`n"   # J11: operator_user_object_id joined the block
+        $block = @($lines | Select-Object -Skip $start[0] -First 8) -join "`n"
         $block | Should -Match "client_id: $($s1.apps[0].appId)"
         $block | Should -Match "operator_user_object_id: $Operator"
         $block | Should -Match "stamp_admin_group_id: $($admin.id)"

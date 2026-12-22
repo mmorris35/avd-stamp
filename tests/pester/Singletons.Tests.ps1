@@ -7,8 +7,8 @@ BeforeAll {
     $script:Def = $script:Data.singletons.securityDefaults
     $script:Account = 'ststampexample'
     $script:Container = [string] $script:Data.record.container
-    $script:ApplyTyped = @('example.onmicrosoft.com', '11111111-2222-3333-4444-555555555555')
-    $script:UndoTyped = $script:ApplyTyped + @((Get-StampData 'confirmations').phrases.undo)
+    $script:ApplyTyped = @($script:Typed.apply)
+    $script:UndoTyped = @((Get-StampData 'confirmations').phrases.undo)
     function Get-BlobJson { (Read-FakeState).storage[$script:Account].blobs["$script:Container/securityDefaults.json"] }
     function Save-BlobJson { param([string] $Json) $s = Read-FakeState; $s.storage[$script:Account].blobs["$script:Container/securityDefaults.json"] = $Json; Save-FakeState $s }
     function New-CompliancePolicyRow {

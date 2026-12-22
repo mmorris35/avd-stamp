@@ -50,9 +50,11 @@ function Get-StampSignerPair {
       endpoint, stamp bootstrap and the plan-time identity check): Select-Signer (signers/Signer.ps1) holds the profile's
       signer rule; the key is the values file's signer_thumbprint when given. -DefaultSignerName (bootstrap: data/
       bootstrap.json default_signer) stands in when the values file has no 'signer'; without it the key is required.
-      -Create (bootstrap only, without a thumbprint) asks the signer to make the key. Returns @{ Signer; Info }.
+      -HeldThumbprints (bootstrap's re-run, without a thumbprint): the certificates the app registration already carries; the
+      signer finds the one whose key is on this machine, and never makes another. -Create (bootstrap only, with neither) asks
+      the signer to make the key. Returns @{ Signer; Info }.
     #>
-    param([Parameter(Mandatory)][hashtable] $Values, [string] $DefaultSignerName, [switch] $Create)
+    param([Parameter(Mandatory)][hashtable] $Values, [string] $DefaultSignerName, [string[]] $HeldThumbprints, [switch] $Create)
     $profileName = Get-LiveRequiredValue -Values $Values -Key 'profile'
     $signerName = $DefaultSignerName
     if ($Values.ContainsKey('signer') -and -not [string]::IsNullOrWhiteSpace([string] $Values['signer'])) { $signerName = [string] $Values['signer'] }
@@ -61,19 +63,20 @@ function Get-StampSignerPair {
     $options = @{}
     if ($Values.ContainsKey('client_id') -and -not [string]::IsNullOrWhiteSpace([string] $Values['client_id'])) { $options['ClientId'] = [string] $Values['client_id'] }
     if ($Values.ContainsKey('signer_thumbprint') -and -not [string]::IsNullOrWhiteSpace([string] $Values['signer_thumbprint'])) { $options['Thumbprint'] = [string] $Values['signer_thumbprint'] }
+    elseif ($HeldThumbprints) { $options['AnyOf'] = $HeldThumbprints }
     elseif ($Create) { $options['Create'] = $true }
     return [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options $options) }
 }
 
 function New-StampSignerSource {
-    # The signer entry of the client set (lib/Clients.ps1): Pair($values, $create) -> @{ Signer; Info } through
-    # Get-StampSignerPair; -SignerSource (tests) answers instead. The fake set has the same method (tests/pester/fakes/Clients.ps1).
+    # The signer entry of the client set (lib/Clients.ps1): Pair($values, $create, $held) -> @{ Signer; Info } through
+    # Get-StampSignerPair ($held: the thumbprints an existing app carries, bootstrap only); -SignerSource (tests) answers instead. The fake set has the same method (tests/pester/fakes/Clients.ps1).
     param([scriptblock] $SignerSource)
     $source = [pscustomobject]@{ kind = 'live'; name = 'Signer'; Override = $SignerSource }
     $source | Add-Member -MemberType ScriptMethod -Name Pair -Value {
-        param([hashtable] $values, [bool] $create)
+        param([hashtable] $values, [bool] $create, [string[]] $held)
         if ($null -ne $this.Override) { return (& $this.Override) }
-        if ($create) { return (Get-StampSignerPair -Values $values -DefaultSignerName ([string] (Get-StampData 'bootstrap').default_signer) -Create) }
+        if ($create -or $held) { return (Get-StampSignerPair -Values $values -DefaultSignerName ([string] (Get-StampData 'bootstrap').default_signer) -HeldThumbprints $held -Create:$create) }
         return (Get-StampSignerPair -Values $values)
     }
     return $source

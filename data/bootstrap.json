@@ -7,6 +7,27 @@
     "password_credentials": 0,
     "key_credentials_min": 1
   },
+  "resource_providers": {
+    "comment": "The Azure resource providers the stamp needs on the subscription. The azurerm provider registers none by default since 5.0 and the stamp identity has no right to (its roles stop at the resource group), so bootstrap reads each one's registrationState and registers what is missing under the operator's sign-in, waiting until all read registered_state, before it creates anything. Registering is per subscription, costs nothing and is never undone here.",
+    "api_version": "2021-04-01",
+    "registered_state": "Registered",
+    "namespaces": {
+      "Microsoft.Storage": "the state account",
+      "Microsoft.Network": "modules/avd: the network, subnet, security group and interface",
+      "Microsoft.Compute": "modules/avd: the session host",
+      "Microsoft.DesktopVirtualization": "modules/avd: the host pool, application group and workspace",
+      "Microsoft.OperationalInsights": "modules/avd: the Log Analytics workspace"
+    },
+    "poll": {
+      "attempts": 60,
+      "wait_seconds": 10
+    },
+    "get_learn": "https://learn.microsoft.com/en-us/rest/api/resources/providers/get?view=rest-resources-2021-04-01",
+    "register_learn": "https://learn.microsoft.com/en-us/rest/api/resources/providers/register?view=rest-resources-2021-04-01 (POST /subscriptions/{id}/providers/{namespace}/register)"
+  },
+  "stamp_resource_group": {
+    "comment": "The stamp's own resource group (values resource_group_name, location). Bootstrap creates it empty, tagged data/gates.json verify_clean.tag_key, BEFORE the identity's role assignments, because those are scoped to it and Azure answers 404 ResourceGroupNotFound for a group that does not exist. It is outside Terraform state (the root module reads it: main.tf create_resource_group = false), so undo empties it and leaves it, and verify-clean names it as kept. A group of that name without the tag refuses by name: the stamp identity gets Contributor on this group, so bootstrap never adopts one somebody else made. API version and pages: state.resource_group below."
+  },
   "state": {
     "comment": "Every setting of the state account, with its Learn page. publicNetworkAccess is NOT here: it is data/state-firewall.json public_network_access_between_runs (the per-run firewall owns that value and opens the account for a run). networkAcls.ipRules is sent empty at creation and never compared on read-back: the per-run firewall owns the rules. Each property under account.properties and blob_service.properties is read back after bootstrap and, on an account that already existed, compared BEFORE any write: a difference refuses by name (bootstrap never silently changes an account someone else configured). Containers and role assignments that are missing are completed on any run.",
     "values_keys": {

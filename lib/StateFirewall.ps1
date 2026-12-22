@@ -46,11 +46,12 @@ function Invoke-WithStateFirewall {
         [Parameter(Mandatory)][string] $RunId,
         [Parameter(Mandatory)][string] $StateDir,
         [Parameter(Mandatory)][scriptblock] $Body,
-        [Parameter(Mandatory)] $Readback
+        [Parameter(Mandatory)] $Readback,
+        [Parameter(Mandatory)] $Clock
     )
     $lock = Lock-StateAccount -Account $Account -StateDir $StateDir
     try {
-        return Invoke-StateFirewallLocked -Storage $Storage -Network $Network -Account $Account -RunId $RunId -StateDir $StateDir -Body $Body -Readback $Readback
+        return Invoke-StateFirewallLocked -Storage $Storage -Network $Network -Account $Account -RunId $RunId -StateDir $StateDir -Body $Body -Readback $Readback -Clock $Clock
     } finally { $lock.Dispose() }
 }
 
@@ -76,7 +77,8 @@ function Invoke-StateFirewallLocked {
         [Parameter(Mandatory)][string] $RunId,
         [Parameter(Mandatory)][string] $StateDir,
         [Parameter(Mandatory)][scriptblock] $Body,
-        [Parameter(Mandatory)] $Readback
+        [Parameter(Mandatory)] $Readback,
+        [Parameter(Mandatory)] $Clock
     )
     $cfg = Get-StampData 'state-firewall'
     $leftovers = @(Remove-LeftoverStampRules -Storage $Storage -Account $Account -StateDir $StateDir)
@@ -109,10 +111,7 @@ function Invoke-StateFirewallLocked {
             $added = $true
         }
         Write-StampLog "state account $Account open to the operator's egress address for run $RunId"
-        $probe = $Storage.ProbeBlob($Account, $egress)
-        if ([int] $probe.status -ne 200) {
-            throw (New-Refusal 'state-probe-failed' "refused: the state account answered $($probe.status) right after the rule was added")
-        }
+        Wait-StateAccountOpen -Storage $Storage -Account $Account -Egress $egress -Clock $Clock -Rules $cfg.probe
         $result = & $Body
         # Re-check the egress address: a mid-run change (mobile, CGNAT) is the 403 cause named in v1k section 3.4 [K].
         $again = [string] $Network.GetEgressAddress()
@@ -136,6 +135,24 @@ function Invoke-StateFirewallLocked {
         $Readback.state_network.public_network_access = [string] $Storage.GetPublicNetworkAccess($Account)
         $Readback.state_network.stamp_rules_remaining = $ours
         Write-StampLog "state account $Account closed (run $RunId, added: $added, $($Readback.state_network.public_network_access))"
+    }
+}
+
+function Wait-StateAccountOpen {
+    # Asks the blob endpoint until it answers 200 (data/state-firewall.json probe): a new rule, and a data role bootstrap has
+    # just assigned, take time to reach the data plane. Only a 403 is waited on.
+    param([Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $Egress, [Parameter(Mandatory)] $Clock, [Parameter(Mandatory)] $Rules)
+    $attempts = [int] $Rules.attempts
+    for ($i = 1; ; $i++) {
+        $probe = $Storage.ProbeBlob($Account, $Egress)
+        $status = [int] $probe.status
+        if ($status -eq 200) { return }
+        $code = if ($probe.Contains('code')) { " ($($probe.code))" } else { '' }
+        if ($status -ne 403 -or $i -ge $attempts) {
+            throw (New-Refusal 'state-probe-failed' "refused: the state account answered $status$code to blob requests after $i attempt(s) with the rule in place")
+        }
+        Write-StampLog "state account $Account answers 403$code; the rule or the data role has not reached it yet, asking again in $($Rules.wait_seconds) s ($i of $attempts)"
+        $Clock.Sleep([int] $Rules.wait_seconds)
     }
 }
 

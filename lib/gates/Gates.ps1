@@ -199,29 +199,29 @@ function Assert-FailClosed {
     <#
       .SYNOPSIS
       J11 check 4 (data/gates.json fail_closed): while anything the identity rests on is unbuilt or unproven, every profile
-      except the relaxed one is refused by name, naming every gap: (a) every signer the profile may use is on the known-unbuilt
-      list; (b) the location fence is not ON (read live); (c) the app holds a credential beyond this machine's signer
-      certificate. The relaxed profile records the gaps as exceptions and proceeds.
+      except the relaxed one is refused by name, naming every gap: (a) the signer the values file names is on the known-unbuilt
+      list; (b) the location fence is not ON (read live); (c) the app or its service principal holds any credential beyond this
+      machine's signer certificate. The relaxed profile records the gaps as exceptions and proceeds.
     #>
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)] $Identity)
     $rules = (Get-GateRules).fail_closed
     $profileName = [string] $V.profile
     $relaxed = ($profileName -ceq [string] $rules.relaxed_profile)
     $gaps = @()
-    # (a) the signer
-    $allowed = @(Get-AllowedSignerNames -ProfileName $profileName)
+    # (a) the signer this run uses: the one the values file names (else the bootstrap default), allowed for the profile and built
     $unbuilt = @(Get-UnbuiltSignerNames -Rules $rules)
-    $usable = @($allowed | Where-Object { $unbuilt -cnotcontains $_ })
-    if ($usable.Count -eq 0) { $gaps += 'signer-unbuilt' }
-    Write-StampLog "signers for profile '$profileName': $($allowed.Count) allowed, $(@($allowed | Where-Object { $unbuilt -ccontains $_ }).Count) listed unbuilt ($($rules.unbuilt_list)), $($usable.Count) usable"
+    $signer = [string] $(if ($V.ContainsKey('signer') -and $V['signer']) { $V['signer'] } else { (Get-StampData 'bootstrap').default_signer })
+    $signerOk = @(Get-AllowedSignerNames -ProfileName $profileName) -ccontains $signer -and $unbuilt -cnotcontains $signer
+    if (-not $signerOk) { $gaps += 'signer-unbuilt' }
+    Write-StampLog "signer '$signer' for profile '$profileName': $(if ($signerOk) { 'usable' } else { "not usable: not allowed for the profile, or listed unbuilt ($($rules.unbuilt_list))" })"
     # (b) the fence
     $fence = Get-FenceGapsLive -Graph $Clients.graph -V $V -ServicePrincipalId ([string] $Identity.service_principal_id) -Readback $Readback
     $gaps += @($fence.gaps)
-    # (c) the credentials: exactly this machine's signer certificate
-    $extra = @($Identity.thumbprints | Where-Object { $_ -cne ([string] $Identity.signer_thumbprint).ToUpperInvariant() })
-    $Readback.counts.identity_extra_credentials = $extra.Count
-    if ($extra.Count -gt 0) { $gaps += 'identity-extra-credential' }
-    Write-StampLog "identity credentials: $(@($Identity.thumbprints).Count) certificate(s) on the app, $($extra.Count) beyond this machine's signer certificate"
+    # (c) the credentials: exactly this machine's signer certificate, and nothing else anywhere (lib/identity/Bootstrap.ps1)
+    $credentials = $Identity.credentials
+    $Readback.counts.identity_extra_credentials = [int] $credentials.extra
+    if ([int] $credentials.extra -gt 0) { $gaps += 'identity-extra-credential' }
+    Write-StampLog "identity credentials: $($credentials.total) in all, $($credentials.extra) beyond this machine's signer certificate$(if ($credentials.kinds.Count -gt 0) { " ($($credentials.kinds -join ', '))" })"
     foreach ($g in $gaps) { if (@($Readback.exceptions) -cnotcontains $g) { $Readback.exceptions = @($Readback.exceptions) + @($g) } }
     if ($gaps.Count -eq 0) { Write-StampLog "fail-closed: no gap (signer built, fence on, credentials exact)"; return }
     if ($relaxed) { Write-StampLog "fail-closed: profile '$profileName' is the relaxed profile ($($rules.relaxed_profile)); $($gaps.Count) gap(s) recorded as EXCEPTIONS and the plan proceeds: $($gaps -join ', ')"; return }
@@ -232,7 +232,7 @@ function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
     # operator, name conflicts, then (J11) the fail-closed gate over the identity stamp plan resolved. Each refuses by name.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)] $Identity)
-    Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
+    Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
     Assert-StateOutsideStamp -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null

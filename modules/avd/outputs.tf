@@ -45,3 +45,13 @@ output "log_analytics_workspace_id" {
   description = "Resource id of the Log Analytics workspace."
   value       = azurerm_log_analytics_workspace.this.id
 }
+
+output "creates_resource_group" {
+  description = "Whether this module creates the resource group (false for the stamp: bootstrap does)."
+  value       = var.create_resource_group
+}
+
+output "tags" {
+  description = "The tags every resource here carries; read-back, enforce and verify-clean list by the stamp's tag key."
+  value       = var.tags
+}

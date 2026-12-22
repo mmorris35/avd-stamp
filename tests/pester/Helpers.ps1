@@ -52,6 +52,8 @@ function New-TestWorld {
         # J11: the identity location fence's allowed ranges (documentation range); bootstrap refuses without them.
         allowed_ip_ranges     = @('203.0.113.0/24')
     }
+    # The key bootstrap recorded; a bare tenant has none, because its bootstrap has not run.
+    if (-not $Bare) { $values['signer_thumbprint'] = [string] (Get-FakeSignerPair).Info.Thumbprint }
     $valuesPath = Join-Path $root 'values.json'
     $values | ConvertTo-Json | Set-Content -LiteralPath $valuesPath -Encoding utf8
     return [ordered]@{ root = $root; fake = $fakeDir; values = $valuesPath; valuesObject = $values; freshness = $fresh; state = $values.state_dir }
@@ -94,7 +96,7 @@ function Get-LatestReadback {
     return Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
 }
 
-$script:Typed = @{ domain = 'example.onmicrosoft.com'; tenant = '11111111-2222-3333-4444-555555555555' }
+$script:Typed = @{ apply = [string] (Get-StampData 'confirmations').phrases.apply; tenant = '11111111-2222-3333-4444-555555555555' }   # tenant: the fake tenant's id; nobody types it
 
 function New-StampClientsLiveForTest {
     # The live (not built) client set, built with the fake switch off, so tests can inspect its method surface.

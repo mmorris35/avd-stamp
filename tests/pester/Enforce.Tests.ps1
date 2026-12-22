@@ -3,8 +3,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:SdUrl = '/policies/identitySecurityDefaultsEnforcementPolicy'
     $script:Phrases = (Get-StampData 'confirmations').phrases
-    $script:ApplyTyped = @($Typed.domain, $Typed.tenant)
-    $script:EnforceTyped = $script:ApplyTyped + @([string] $script:Phrases.enforce)
+    $script:ApplyTyped = @($Typed.apply)
+    $script:EnforceTyped = @([string] $script:Phrases.enforce)
     function Initialize-StampedWorld {
         # plan + apply on a fresh gate-passing world: policies report-only, Intune unassigned, operator sign-ins seeded by the fake apply.
         $w = New-TestWorld
@@ -139,7 +139,7 @@ Describe 'enforce twins: deny by default (review B2) and the gates (end-to-end)'
         (Get-LatestReadback $w).refusal | Should -Be 'breakglass-signin-test-missing'
     }
     It 'twin: the wrong enforce phrase refuses before anything is read' {
-        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed ($ApplyTyped + @('please'))
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed @('please')
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-mismatch'
     }

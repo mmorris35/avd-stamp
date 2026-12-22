@@ -1,5 +1,5 @@
-# The live Arm client (J8a): the subscription read that stands for `az account show` (data/gates.json account_guard) and
-# the stamp-tagged resource listing, both as the stamp identity (ARM token). Calls: data/live-clients.json arm.calls.
+# The live Arm client (J8a): the stamp-tagged resource listing as the stamp identity (ARM token). Calls: data/live-clients.json
+# arm.calls. The account guard is not here: it reads the operator's own `az account show` (lib/identity/Bootstrap.ps1).
 Set-StrictMode -Version Latest
 
 function New-ArmUrl {
@@ -23,7 +23,6 @@ function New-ArmClientRequest {
     $sub = Get-LiveRequiredValue -Values $Values -Key 'subscription_id'
     if (-not (Test-Guid $sub)) { throw (New-Refusal 'subscription-id-shape' "refused: subscription_id '$sub' is not a GUID") }
     switch ($Name) {
-        'GetAccount' { return New-LiveRequest -Method 'GET' -Url (New-ArmUrl (([string] $call.path).Replace('{subscription_id}', $sub.ToLowerInvariant())) $call.api_version) -Resource 'arm' -What 'ARM GetAccount (subscription read)' }
         'ListStampResources' {
             $rg = Test-ArmName ([string] $Arguments.resourceGroup) 'resource group'
             $tag = Test-ArmName ([string] $Arguments.tagKey) 'tag key'
@@ -37,12 +36,6 @@ function New-ArmClientRequest {
 function New-LiveArmClient {
     param([Parameter(Mandatory)] $Transport, [Parameter(Mandatory)][hashtable] $Values)
     $arm = [pscustomobject]@{ kind = 'live'; name = 'Arm'; Transport = $Transport; Values = $Values }
-    # The signed-in identity's view of the values file's subscription: tenantId and id in the az account show shape.
-    $arm | Add-Member ScriptMethod GetAccount {
-        $r = Invoke-LiveJson -Client $this.Transport -Request (New-ArmClientRequest -Name 'GetAccount' -Values $this.Values)
-        $tenant = [string] (Get-LiveField $r 'tenantId'); $id = [string] (Get-LiveField $r 'subscriptionId')
-        if (-not (Test-Guid $tenant) -or -not (Test-Guid $id)) { throw (New-Refusal 'response-shape' 'refused: the subscription read returned no tenantId or subscriptionId') }
-        [ordered]@{ tenantId = $tenant; id = $id; name = [string] (Get-LiveField $r 'displayName'); state = [string] (Get-LiveField $r 'state') } }
     $arm | Add-Member ScriptMethod ListStampResources { param($resourceGroup, $tagKey)
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-ArmClientRequest -Name 'ListStampResources' -Values $this.Values -Arguments @{ resourceGroup = $resourceGroup; tagKey = $tagKey })) }
     return $arm

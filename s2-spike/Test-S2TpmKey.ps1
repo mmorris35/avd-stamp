@@ -9,7 +9,9 @@
     1. provider: the Microsoft Platform Crypto Provider is available (signers/tpm.ps1 IsAvailable; data/signers.json tpm)
     2. create:   a throwaway TPM key and its self-signed certificate are created through the TPM signer (-Create, 1 day)
     3. shape:    the key is a CNG key in the data provider with export policy None (read back from the key, never assumed)
-    4. export:   exporting the key (PFX export, and the CNG key export) FAILS; a success here is the FAIL
+    4. control:  the same export attempts on a throwaway EXPORTABLE software key all SUCCEED; an attempt that fails here
+                 proves nothing about the TPM, so it is a FAIL (s2-spike/KeyExport.ps1)
+       export:   every one of those attempts on the TPM key FAILS; a success here is the FAIL
     5. sign:     one client assertion is signed with the first algorithm of the data order the key accepts, and the
                  certificate verifies it (lib/identity/Assertion.ps1 Test-ClientAssertion); the algorithm used is printed
     6. ui:       the UI-protection decision from data is printed (deferred: no PIN prompt per signing; design 14 B3(a))
@@ -26,6 +28,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $repo 'signers' 'Signer.ps1')
+. (Join-Path $PSScriptRoot 'KeyExport.ps1')
 
 $script:failures = 0
 function Write-Step { param([string] $Name, [bool] $Ok, [string] $Detail) if (-not $Ok) { $script:failures++ }; Write-Host ("S2 {0,-4} {1,-9} {2}" -f $(if ($Ok) { 'PASS' } else { 'FAIL' }), $Name, $Detail) }
@@ -55,12 +58,12 @@ try {
     $policyOk = $isCng -and ($key.Key.ExportPolicy -eq [System.Security.Cryptography.CngExportPolicies]::None)
     Write-Step 'shape' ($providerOk -and $policyOk) "CNG key $isCng; provider '$(if ($isCng) { $key.Key.Provider.Provider } else { '?' })'; export policy '$policy' (must be None)"
 
-    # Export must FAIL. Two attempts: the certificate's PFX export (needs the private key out) and the CNG key export itself.
-    $pfxExported = $false
-    try { $null = $info.Certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx); $pfxExported = $true } catch { $pfxExported = $false }
-    $cngExported = $false
-    if ($isCng) { try { $null = $key.Key.Export([System.Security.Cryptography.CngKeyBlobFormat]::GenericPrivateBlob); $cngExported = $true } catch { $cngExported = $false } }
-    Write-Step 'export' (-not $pfxExported -and -not $cngExported) "PFX export $(if ($pfxExported) { 'SUCCEEDED (the key left the TPM)' } else { 'refused' }); CNG private blob export $(if ($cngExported) { 'SUCCEEDED (the key left the TPM)' } else { 'refused' })"
+    # Export must FAIL on the TPM key, by attempts proven to work on a key that may be exported.
+    $control = New-ExportableControlCertificate -KeyLength ([int] $settings.key_length)
+    try { $controlRows = @(Get-KeyExportAttempts -Certificate $control) } finally { $control.Dispose() }
+    Write-Step 'control' (@($controlRows | Where-Object { -not $_.exported }).Count -eq 0) "exportable software key: $(@($controlRows | ForEach-Object { "$($_.name) $(if ($_.exported) { 'exported' } else { "FAILED ($($_.error)), so it proves nothing" })" }) -join '; ')"
+    $rows = @(Get-KeyExportAttempts -Certificate $info.Certificate)
+    Write-Step 'export' ($rows.Count -eq $controlRows.Count -and @($rows | Where-Object { $_.exported }).Count -eq 0) "TPM key: $(@($rows | ForEach-Object { "$($_.name) $(if ($_.exported) { 'SUCCEEDED (the key left the TPM)' } else { "refused ($($_.error))" })" }) -join '; ')"
 
     try {
         $audience = Get-AssertionAudience -TenantId $tenantId

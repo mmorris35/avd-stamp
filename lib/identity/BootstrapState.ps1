@@ -2,7 +2,8 @@
 # sign-in through the one bootstrap client (lib/identity/BootstrapClient.ps1): the STATE resource group (its own group, values
 # state_resource_group_name, never the stamp's resource_group_name), the hardened state storage account in it, blob versioning,
 # the two containers, the data-plane role for the stamp service principal and the operator; then the stamp-admin and device
-# security groups, the operator a member of stamp-admin. Every setting is data/bootstrap.json state and groups (each with its
+# security groups, the operator a member of stamp-admin. Before those, the subscription's resource providers and the stamp's own
+# (empty) resource group, which the identity's roles are scoped to. Every setting is data/bootstrap.json state and groups (each with its
 # Learn page); the container names come from data/terraform.json and data/singletons.json (one owner each) and
 # publicNetworkAccess from data/state-firewall.json. Nothing here is in Terraform state: undo never touches any of it and
 # verify-clean names it as kept (lib/undo/Undo.ps1). Idempotent: what exists is read back and compared, what is missing is
@@ -57,6 +58,55 @@ function Assert-OperatorCanAssignRoles {
     }
     Write-StampLog "operator: holds $(@($held) -join ', ') (the role assignments can be made)"
     return @($held)
+}
+
+function Read-ResourceProviders {
+    # The READ half: the data-listed resource providers not registered on the subscription (data/bootstrap.json
+    # resource_providers), before any write. Callers wrap the result in @().
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)][string] $SubscriptionId)
+    $rp = $Rules.resource_providers
+    $missing = @(foreach ($ns in @($rp.namespaces.Keys)) {
+            $read = $Client.Invoke('GET', "$script:BootstrapArm/subscriptions/$SubscriptionId/providers/$ns`?api-version=$($rp.api_version)", $null)
+            if ([string] (Get-LiveField $read 'registrationState') -ne [string] $rp.registered_state) { [string] $ns }
+        })
+    Write-StampLog "resource providers: $($rp.namespaces.Count - $missing.Count) of $($rp.namespaces.Count) registered$(if ($missing.Count -gt 0) { "; to register: $($missing -join ', ')" })"
+    return $missing
+}
+
+function Complete-ResourceProviders {
+    # The WRITE half: registers what Read-ResourceProviders found missing and waits until each reads registered. Returns the writes.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Clock, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Missing, [Parameter(Mandatory)][string] $SubscriptionId)
+    $rp = $Rules.resource_providers
+    $base = "$script:BootstrapArm/subscriptions/$SubscriptionId/providers"
+    foreach ($ns in $Missing) { $null = $Client.Invoke('POST', "$base/$ns/register?api-version=$($rp.api_version)", $null) }
+    $waiting = @($Missing)
+    for ($i = 1; $waiting.Count -gt 0; $i++) {
+        $waiting = @($waiting | Where-Object { [string] (Get-LiveField ($Client.Invoke('GET', "$base/$_`?api-version=$($rp.api_version)", $null)) 'registrationState') -ne [string] $rp.registered_state })
+        if ($waiting.Count -eq 0) { break }
+        if ($i -ge [int] $rp.poll.attempts) { throw (New-Refusal 'bootstrap-provider-registration' "refused: $($waiting -join ', ') did not read $($rp.registered_state) after $i read(s); run bootstrap again, it goes on from here") }
+        Write-StampLog "resource providers: waiting for $($waiting -join ', ') ($i of $($rp.poll.attempts))"
+        $Clock.Sleep([int] $rp.poll.wait_seconds)
+    }
+    if ($Missing.Count -gt 0) { Write-StampLog "resource providers: $($Missing -join ', ') registered" }
+    return $Missing.Count
+}
+
+function Get-StampGroupTagKey { return [string] (Get-StampData 'gates').verify_clean.tag_key }
+
+function Complete-StampResourceGroup {
+    # The stamp's resource group (data/bootstrap.json stamp_resource_group), created empty and tagged when Read-StateLocation did
+    # not find it, BEFORE the identity plan assigns roles on it. Returns the writes.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)] $Snapshot, [Parameter(Mandatory)][string] $SubscriptionId, [Parameter(Mandatory)] $Readback)
+    $name = [string] $Snapshot.stamp_group
+    $writes = 0
+    if (-not $Snapshot.stamp_group_exists) {
+        $body = [ordered]@{ location = [string] $Snapshot.location; tags = [ordered]@{ (Get-StampGroupTagKey) = $name } }
+        $null = $Client.Invoke('PUT', "$script:BootstrapArm/subscriptions/$SubscriptionId/resourcegroups/$name`?api-version=$($Rules.state.resource_group.api_version)", ($body | ConvertTo-Json -Compress))
+        $writes = 1
+        Write-StampLog "stamp: resource group '$name' created empty ($($Snapshot.location))"
+    }
+    $Readback.objects = @($Readback.objects) + @([ordered]@{ id = $name; type = 'stamp-resource-group'; state = $(if ($writes -gt 0) { 'created' } else { 'OK' }) })
+    return $writes
 }
 
 function Get-StateContainerNames {
@@ -119,7 +169,7 @@ function Get-RoleAssignmentsHeld {
 function Read-StateLocation {
     <#
       .SYNOPSIS
-      Check 1, the READ half, before any write: the state group (exists or not), the state account (absent, or present with
+      Check 1, the READ half, before any write: the stamp group (exists or not; one without the stamp's tag refuses), the state group (exists or not), the state account (absent, or present with
       every data setting; a difference or an account outside the state group refuses by name here, with nothing written), the
       blob service, the containers held and the role assignments held. Returns the snapshot Complete-StateLocation completes.
     #>
@@ -128,7 +178,8 @@ function Read-StateLocation {
     $rg = Get-BootstrapRequiredValue -V $V -Key ([string] $st.values_keys.resource_group)
     $account = Test-StorageAccountName (Get-BootstrapRequiredValue -V $V -Key ([string] $st.values_keys.account))
     $location = Get-BootstrapRequiredValue -V $V -Key ([string] $st.values_keys.location)
-    if ($rg -notmatch '^[-\w\.\(\)]{1,90}$') { throw (New-Refusal 'resource-group-shape' "refused: '$rg' is not a resource group name") }
+    $stampGroup = Get-BootstrapRequiredValue -V $V -Key 'resource_group_name'
+    foreach ($n in $rg, $stampGroup) { if ($n -notmatch '^[-\w\.\(\)]{1,90}$') { throw (New-Refusal 'resource-group-shape' "refused: '$n' is not a resource group name") } }
     $subUrl = "$script:BootstrapArm/subscriptions/$SubscriptionId"
     $rgUrl = "$subUrl/resourcegroups/$rg"
     $accountUrl = "$rgUrl/providers/Microsoft.Storage/storageAccounts/$account"
@@ -143,13 +194,23 @@ function Read-StateLocation {
         want = (Get-StateAccountExpected -Rules $Rules)
         service_want = [ordered]@{}
         container_names = (Get-StateContainerNames)
+        stamp_group = $stampGroup; stamp_group_exists = $false
         group_exists = $false; account_existed = $false; service_differs = $false
         containers_held = @(); roles_held = @()
     }
     foreach ($k in @($st.blob_service.properties.Keys)) { $snap.service_want[[string] $k] = $st.blob_service.properties[$k].value }
 
-    # The state group: its own group, owned by bootstrap only.
+    # The stamp group: created here when missing, adopted only when it carries the stamp's tag.
     $groups = @($Client.List("$subUrl/resourcegroups?$($snap.rg_api)") | Where-Object { $null -ne $_ })
+    $held = @($groups | Where-Object { [string] (Get-LiveField $_ 'name') -ieq $stampGroup })
+    if ($held.Count -gt 0) {
+        $tagKey = Get-StampGroupTagKey
+        if ($null -eq (Get-LiveField (Get-LiveField $held[0] 'tags') $tagKey)) { throw (New-Refusal 'bootstrap-stamp-group-not-ours' "refused: resource group '$stampGroup' already exists without the '$tagKey' tag; the stamp identity gets Contributor on this group, so bootstrap never adopts one it did not make. Name another resource_group_name, or add the tag if the group is meant for the stamp. Nothing was written") }
+        $snap.stamp_group_exists = $true
+    }
+    Write-StampLog "stamp: resource group '$stampGroup' $(if ($snap.stamp_group_exists) { 'found' } else { 'missing (created after the reads)' })"
+
+    # The state group: its own group, owned by bootstrap only.
     $snap.group_exists = @($groups | Where-Object { [string] (Get-LiveField $_ 'name') -ieq $rg }).Count -gt 0
     Write-StampLog "state: resource group '$rg' $(if ($snap.group_exists) { 'found' } else { 'missing (created after the reads)' })"
 

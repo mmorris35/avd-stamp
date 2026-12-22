@@ -1,10 +1,12 @@
 {
-  "comment": "The workload-identity location fence (design v1m 11 V2, 14 'Workload-identity CA' and B3(c), 18.1; J11 check 3). stamp bootstrap, the one owner of the identity objects outside Terraform state, creates or finds ONE ip named location from the values file's allowed_ip_ranges and ONE Conditional Access policy that targets exactly the stamp's service principal (conditions.clientApplications.includeServicePrincipals), all resources, every location except the named one, grant block; created report-only (states.report_only). Learn conditional-access/workload-identity (read 2026-12-22 through Context7): 'Workload Identities Premium licenses are required to create or modify Conditional Access policies scoped to service principals' and 'Block access is the only available option'. Bootstrap reads subscribedSkus FIRST (licence.from): without the licence it creates NOTHING for the fence, prints 'workload-identity CA: NOT AVAILABLE (licence)' and the read-back lists licence.exception in exceptions (B1). A fence that exists with a target, location, ranges or grant that differ from data is a named refusal, never corrected (N1). Switching the policy from report-only to ON is a separate typed step (stamp bootstrap -EnableFence, enable below) after the operator has proven a sign-in from inside the range, as for the fleet-test identity. The plan gate (data/gates.json fail_closed) reads the fence live under the stamp identity's Policy.Read.All (graph.permission); a read failure is fence-unreadable, never 'no fence' (N2).",
+  "comment": "The workload-identity location fence (design v1m 11 V2, 14 'Workload-identity CA' and B3(c), 18.1; J11 check 3). stamp bootstrap, the one owner of the identity objects outside Terraform state, creates or finds ONE ip named location from the values file's allowed_ip_ranges and ONE Conditional Access policy that targets exactly the stamp's service principal (conditions.clientApplications.includeServicePrincipals), all resources, every location except the named one, grant block; created report-only (states.report_only). Learn conditional-access/workload-identity (read 2026-12-22 through Context7): 'Workload Identities Premium licenses are required to create or modify Conditional Access policies scoped to service principals' and 'Block access is the only available option'. Bootstrap reads subscribedSkus FIRST (licence.from): without the licence it creates NOTHING for the fence, prints 'workload-identity CA: NOT AVAILABLE (licence)' and the read-back lists licence.exception in exceptions (B1). A fence that exists with a target, location, ranges or grant that differ from data, or with any condition bootstrap did not write, is a named refusal, never corrected (N1). Switching the policy from report-only to ON is a separate typed step (stamp bootstrap -EnableFence, enable below) after the operator has proven a sign-in from inside the range, as for the fleet-test identity. The plan gate (data/gates.json fail_closed) reads the fence live under the stamp identity's Policy.Read.All (graph.permission); a read failure is fence-unreadable, never 'no fence' (N2).",
   "policy_display_name": "avd-stamp identity location fence",
   "named_location_display_name": "avd-stamp identity allowed ranges",
   "values_key": "allowed_ip_ranges",
   "cidr_pattern": "^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})/(\\d{1,2})$",
   "cidr_max_prefix": 32,
+  "cidr_min_prefix": 9,
+  "cidr_min_prefix_learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-assignment-network (Only CIDR masks greater than /8 are allowed when defining an IP range)",
   "states": {
     "report_only": "enabledForReportingButNotEnforced",
     "enabled": "enabled",
@@ -14,6 +16,14 @@
   "grant_operator": "OR",
   "include_applications": ["All"],
   "include_locations": ["All"],
+  "condition_defaults": {
+    "comment": "What Graph may add to the conditions of a policy written without them, and what adds nothing: every client app type, and no users (a workload-identity policy targets none). Every other condition beyond the ones bootstrap writes is fence-conditions-differ.",
+    "learn": "https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessconditionset?view=graph-rest-1.0",
+    "values": {
+      "clientAppTypes": ["all"],
+      "users.includeUsers": ["None"]
+    }
+  },
   "named_location_odata_type": "#microsoft.graph.ipNamedLocation",
   "ip_range_odata_type": "#microsoft.graph.iPv4CidrRange",
   "is_trusted": false,
@@ -29,7 +39,7 @@
     "design": "14 B3(c)"
   },
   "enable": {
-    "comment": "stamp bootstrap -EnableFence: the account guard, the typed tenant pair, then the phrase named below (data/confirmations.json); refuses unless exactly one policy carries the name, it is report-only, targets exactly the stamp's service principal and the named location's ranges equal allowed_ip_ranges; then PATCH state to states.enabled and read it back. The operator runs it only after proving a sign-in from inside the range (a stamp plan from the install machine, with the policy report-only, and no report-only failure for it in the sign-in log).",
+    "comment": "stamp bootstrap -EnableFence: the account guard, the tenant check, this machine's egress address inside allowed_ip_ranges, then the phrase named below (data/confirmations.json); refuses unless exactly one policy carries the name, it is report-only, targets exactly the stamp's service principal and the named location's ranges equal allowed_ip_ranges; then PATCH state to states.enabled and read it back. The operator runs it only after proving a sign-in from inside the range (a stamp plan from the install machine, with the policy report-only, and no report-only failure for it in the sign-in log).",
     "phrase_name": "enable_identity_fence",
     "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-update?view=graph-rest-1.0"
   },
