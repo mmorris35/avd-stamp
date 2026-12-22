@@ -1,7 +1,44 @@
 # Check 3: the signer interface, two implementations, the ONE selection rule [X1], and the test-only key gate [J3-3].
+# J11 check 1: the TPM signer against a provider seam (the contract, the creation parameters, the unavailable twin, the data
+# algorithm order and its fallback twin), and on Windows the live Platform Crypto Provider when the host has one.
+
+# A twin key for design 18.3: an RSA that refuses one padding mode the way the operator's TPM refused RSA-PSS in S1
+# ('Invalid flags specified'), delegating everything else to a real in-memory key.
+class RefusingRsa : System.Security.Cryptography.RSA {
+    [System.Security.Cryptography.RSA] $Inner
+    [System.Security.Cryptography.RSASignaturePaddingMode] $Refuse
+    RefusingRsa([System.Security.Cryptography.RSA] $inner, [System.Security.Cryptography.RSASignaturePaddingMode] $refuse) { $this.Inner = $inner; $this.Refuse = $refuse }
+    [System.Security.Cryptography.RSAParameters] ExportParameters([bool] $includePrivate) { return $this.Inner.ExportParameters($includePrivate) }
+    [void] ImportParameters([System.Security.Cryptography.RSAParameters] $p) { $this.Inner.ImportParameters($p) }
+    [byte[]] SignData([byte[]] $data, [System.Security.Cryptography.HashAlgorithmName] $hash, [System.Security.Cryptography.RSASignaturePadding] $padding) {
+        if ($padding.Mode -eq $this.Refuse) { throw [System.Security.Cryptography.CryptographicException]::new('Invalid flags specified') }
+        return $this.Inner.SignData($data, $hash, $padding)
+    }
+}
+
 BeforeAll {
     . (Join-Path $PSScriptRoot 'IdentityHelpers.ps1')
     $script:ProfilesPath = Join-Path (Get-RepoRoot) 'data' 'profiles.json'
+    $script:TpmSettings = (Get-SignerSettings).tpm
+
+    function New-TestKeyProvider {
+        # The provider seam for the TPM signer (signers/tpm.ps1 -Provider): records the creation parameters it is handed and
+        # answers with an in-memory key and certificate; -Unavailable models a host without the Platform Crypto Provider.
+        param([switch] $Unavailable)
+        $p = [pscustomobject]@{ Kind = 'test-seam'; Available = (-not $Unavailable); Calls = [System.Collections.Generic.List[string]]::new(); CreateParameters = $null; Certificate = $null }
+        $p | Add-Member -MemberType ScriptMethod -Name IsAvailable -Value { $this.Calls.Add('IsAvailable'); return [bool] $this.Available }
+        $p | Add-Member -MemberType ScriptMethod -Name Create -Value {
+            param([hashtable] $Parameters)
+            $this.Calls.Add('Create'); $this.CreateParameters = $Parameters
+            $rsa = [System.Security.Cryptography.RSA]::Create([int] $Parameters.KeyLength)
+            $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new([string] $Parameters.Subject, $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $this.Certificate = $request.CreateSelfSigned([datetime] $Parameters.NotBefore, [datetime] $Parameters.NotAfter)
+            return $this.Certificate
+        }
+        $p | Add-Member -MemberType ScriptMethod -Name Open -Value { param([string] $StorePath, [string] $Thumbprint) $this.Calls.Add("Open $StorePath $Thumbprint"); if ($this.Certificate -and $this.Certificate.Thumbprint -eq $Thumbprint) { return $this.Certificate }; return $null }
+        $p | Add-Member -MemberType ScriptMethod -Name Remove -Value { param($Certificate) $this.Calls.Add('Remove'); $this.Certificate = $null }
+        return $p
+    }
 }
 
 Describe 'interface (unit)' {
@@ -21,13 +58,126 @@ Describe 'interface (unit)' {
     }
 }
 
-Describe 'tpm stub (unit)' {
-    It 'refuses Get-SignerInfo with the spike message' {
-        { Get-SignerInfo -Signer (Get-Signer tpm) } | Should -Throw '*TPM signer not yet spiked (S2)*'
+Describe 'J11 check 1: the TPM signer against a provider seam (unit, twins)' {
+    It 'contract: the TPM signer''s info carries every property the software signer''s does, plus Algorithm, Provider and UiProtected' {
+        $seam = New-TestKeyProvider
+        $tpm = Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; ClientId = $script:TestClientId; Provider = $seam }
+        $soft = (New-TestSignerPair).Info
+        $softNames = @($soft.PSObject.Properties.Name | Sort-Object)
+        $tpmNames = @($tpm.PSObject.Properties.Name | Sort-Object)
+        foreach ($n in $softNames) { $tpmNames | Should -Contain $n }
+        $tpmNames | Should -Contain 'Provider'; $tpmNames | Should -Contain 'UiProtected'
+        $tpm.Signer | Should -BeExactly 'tpm'
+        $tpm.KeySource | Should -Be 'test-seam'
+        $tpm.TestOnly | Should -BeTrue
+        $tpm.Exportable | Should -BeFalse
+        $tpm.Provider | Should -Be $TpmSettings.provider
+        $tpm.UiProtected | Should -BeFalse -Because 'data/signers.json tpm.ui_protection.decision is deferred (W1)'
+        $TpmSettings.ui_protection.decision | Should -Be 'deferred'
+        $tpm.Certificate.HasPrivateKey | Should -BeTrue
+        @($seam.Calls) | Should -Be @('IsAvailable', 'Create')
     }
-    It 'refuses New-Assertion with the spike message' {
+    It 'creation parameters, asserted on the seam: export policy NonExportable, the data provider, RSA, the data length, SHA256, protection as data decides (None: deferred)' {
+        $seam = New-TestKeyProvider
+        $null = Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; ClientId = $script:TestClientId; Provider = $seam }
+        $p = $seam.CreateParameters
+        $p.KeyExportPolicy | Should -BeExactly 'NonExportable'
+        $p.Provider | Should -BeExactly 'Microsoft Platform Crypto Provider'
+        $p.Provider | Should -BeExactly $TpmSettings.provider
+        $p.KeyAlgorithm | Should -BeExactly 'RSA'
+        $p.KeyLength | Should -Be ([int] $TpmSettings.key_length)
+        $p.HashAlgorithm | Should -BeExactly 'SHA256'
+        $p.KeyProtection | Should -BeExactly 'None'
+        $p.KeyUsage | Should -BeExactly 'DigitalSignature'
+        $p.CertStoreLocation | Should -Be "Cert:\$($TpmSettings.store_location)\$($TpmSettings.store_name)"
+        $p.Subject | Should -Be "$($TpmSettings.subject_prefix) $($script:TestClientId)"
+        ([datetime] $p.NotAfter - [datetime] $p.NotBefore).TotalDays | Should -BeGreaterThan ([int] $TpmSettings.certificate_lifetime_days - 1)
+    }
+    It 'twin: a host without the Platform Crypto Provider refuses by name (tpm-signer-unavailable) and never falls back to the software signer' {
+        $seam = New-TestKeyProvider -Unavailable
+        $e = { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; Provider = $seam } } | Should -Throw -PassThru
+        $e.Exception.Message | Should -Match 'tpm-signer-unavailable'
+        $e.Exception.Message | Should -Match 'never falls back to the software signer'
+        @($seam.Calls) | Should -Be @('IsAvailable') -Because 'nothing is created'
+        (Get-Content -LiteralPath (Join-Path (Get-RepoRoot) 'signers' 'tpm.ps1') -Raw) | Should -Not -Match "Get-Signer -Name 'software'|software\.ps1'" -Because 'no code path reaches the software signer'
+    }
+    It 'twin: without -Thumbprint or -Create the TPM signer refuses by name; an unknown thumbprint refuses by name' {
+        $seam = New-TestKeyProvider
+        { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Provider = $seam } } | Should -Throw '*tpm-signer-cert-unspecified*'
+        { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Provider = $seam; Thumbprint = ('0' * 40) } } | Should -Throw '*tpm-signer-cert-missing*'
+    }
+    It 'signs a client assertion with the first algorithm of the data order the key accepts (RS256 first, S1) and the certificate verifies it; the header names it' {
+        @($TpmSettings.algorithms) | Should -Be @('RS256', 'PS256')
+        $seam = New-TestKeyProvider
+        $signer = Get-Signer tpm
+        $info = Get-SignerInfo -Signer $signer -Options @{ Create = $true; ClientId = $script:TestClientId; Provider = $seam }
+        $info.Algorithm | Should -BeExactly 'RS256'
+        $audience = Get-AssertionAudience $script:TestTenantId
+        $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $script:TestClientId -Audience $audience
+        $check = Test-ClientAssertion -Jwt $jwt -Certificate $info.Certificate -ClientId $script:TestClientId -Audience $audience
+        $check.Valid | Should -BeTrue -Because ($check.Reasons -join '; ')
+        $check.Header.alg | Should -BeExactly 'RS256'
+        # The same key found again by thumbprint (a later run) carries the same algorithm.
+        $again = Get-SignerInfo -Signer $signer -Options @{ Thumbprint = $info.Thumbprint; Provider = $seam }
+        $again.Thumbprint | Should -Be $info.Thumbprint
+        $again.Algorithm | Should -Be 'RS256'
+    }
+    It 'design 18.3 twin: a key that refuses RSA-PSS (as the operator''s TPM did) falls to RS256 under the software order, and one refusing PKCS#1 falls to PS256 under the TPM order; a key refusing both refuses by name' {
+        $inner = [System.Security.Cryptography.RSA]::Create(2048)
+        $noPss = [RefusingRsa]::new($inner, [System.Security.Cryptography.RSASignaturePaddingMode]::Pss)
+        Select-SignerAlgorithm -Key $noPss -Order @((Get-SignerSettings).software.algorithms) | Should -BeExactly 'RS256'
+        $noPkcs1 = [RefusingRsa]::new($inner, [System.Security.Cryptography.RSASignaturePaddingMode]::Pkcs1)
+        Select-SignerAlgorithm -Key $noPkcs1 -Order @($TpmSettings.algorithms) | Should -BeExactly 'PS256'
+        Select-SignerAlgorithm -Key $inner -Order @('PS256') | Should -BeExactly 'PS256'
+        { Select-SignerAlgorithm -Key $noPss -Order @('PS256') } | Should -Throw '*signer-no-algorithm*'
+        { Select-SignerAlgorithm -Key $inner -Order @('ES256') } | Should -Throw '*assertion-algorithm*'
+    }
+    It 'the software signer carries its algorithm too (PS256 first in its data order) and its assertion header names it' {
         $pair = New-TestSignerPair
-        { New-Assertion -Signer (Get-Signer tpm) -SignerInfo $pair.Info -ClientId $script:TestClientId -Audience 'x' } | Should -Throw '*TPM signer not yet spiked (S2)*'
+        $pair.Info.Algorithm | Should -BeExactly 'PS256'
+        $jwt = New-Assertion -Signer $pair.Signer -SignerInfo $pair.Info -ClientId $script:TestClientId -Audience (Get-AssertionAudience $script:TestTenantId)
+        (ConvertFrom-Jwt -Jwt $jwt).Header.alg | Should -BeExactly 'PS256'
+    }
+    It '[J3-3] a provider seam outside the Pester harness is refused by name (end-to-end, child process)' {
+        $entry = Join-Path (Get-RepoRoot) 'signers' 'Signer.ps1'
+        $script = ". '$entry'; `$seam = [pscustomobject]@{}; `$seam | Add-Member -MemberType ScriptMethod -Name IsAvailable -Value { `$true }; try { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = `$true; Provider = `$seam } | Out-Null; 'SELECTED' } catch { 'REFUSED: ' + `$_.Exception.Message }"
+        $out = & pwsh -NoProfile -NonInteractive -Command $script 2>&1 | Out-String
+        $out | Should -Match 'REFUSED: refused: tpm-signer-seam-outside-tests'
+        $out | Should -Not -Match 'SELECTED'
+    }
+    It 'the TPM signer is listed on data/live-seam.json known_unbuilt until S2 passes, and the file carries the data marker that keeps the entry honest' {
+        $seam = Get-StampData 'live-seam'
+        @($seam.known_unbuilt | Where-Object { $_.path -eq 'signers/tpm.ps1' }).Count | Should -Be 1
+        $raw = Get-Content -LiteralPath (Join-Path (Get-RepoRoot) 'signers' 'tpm.ps1') -Raw
+        @($seam.markers | Where-Object { $raw -match [regex]::Escape($_) }).Count | Should -BeGreaterThan 0
+        $raw | Should -Not -Match 'not yet spiked'
+    }
+}
+
+Describe 'J11 check 1: the TPM signer on the live Platform Crypto Provider (Windows only; either outcome asserted)' -Skip:(-not $IsWindows) {
+    It 'with a TPM key storage provider: a non-exportable key is created, asserted, signs, verifies and is removed; without one: refuses by name' {
+        $signer = Get-Signer tpm
+        $provider = New-PlatformKeyProvider -Settings $TpmSettings
+        if (-not $provider.IsAvailable()) {
+            $e = { Get-SignerInfo -Signer $signer -Options @{ Create = $true; ClientId = $script:TestClientId; LifetimeDays = 1 } } | Should -Throw -PassThru
+            $e.Exception.Message | Should -Match 'tpm-signer-unavailable'
+            Write-Host 'no Platform Crypto Provider on this host: the unavailable refusal is what ran (the create path runs on the operator PC through S2)'
+            return
+        }
+        $info = Get-SignerInfo -Signer $signer -Options @{ Create = $true; ClientId = $script:TestClientId; LifetimeDays = 1 }
+        try {
+            $info.Exportable | Should -BeFalse
+            $info.KeySource | Should -Be 'platform'
+            $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($info.Certificate)
+            $key | Should -BeOfType [System.Security.Cryptography.RSACng]
+            $key.Key.ExportPolicy | Should -Be ([System.Security.Cryptography.CngExportPolicies]::None)
+            $key.Key.Provider.Provider | Should -Be $TpmSettings.provider
+            { $info.Certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx) } | Should -Throw
+            $audience = Get-AssertionAudience $script:TestTenantId
+            $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $script:TestClientId -Audience $audience
+            (Test-ClientAssertion -Jwt $jwt -Certificate $info.Certificate -ClientId $script:TestClientId -Audience $audience).Valid | Should -BeTrue
+        }
+        finally { $provider.Remove($info.Certificate) }
     }
 }
 

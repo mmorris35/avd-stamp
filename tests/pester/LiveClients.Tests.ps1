@@ -179,6 +179,7 @@ Describe 'check 6: request shapes, one builder per client (unit)' {
         @{ name = 'ListSubscribedSkus'; arguments = @{}; method = 'GET'; url = "$G/subscribedSkus" },
         @{ name = 'ListSignIns'; arguments = @{ userId = '77777777-7777-7777-7777-777777777777'; fromUtc = [datetime]::new(2026, 12, 18, 12, 0, 0, [System.DateTimeKind]::Utc); toUtc = [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc); headers = @{ Prefer = 'include-unknown-enum-members' } }; method = 'GET'; url = "$G/auditLogs/signIns?`$filter=userId%20eq%20'77777777-7777-7777-7777-777777777777'%20and%20createdDateTime%20ge%202026-12-18T12:00:00Z%20and%20createdDateTime%20le%202026-12-21T12:00:00Z"; headers = @{ Prefer = 'include-unknown-enum-members' } },
         @{ name = 'ListConditionalAccessPolicies'; arguments = @{}; method = 'GET'; url = "$G/identity/conditionalAccess/policies" },
+        @{ name = 'ListNamedLocations'; arguments = @{}; method = 'GET'; url = "$G/identity/conditionalAccess/namedLocations" },
         @{ name = 'ListAuthenticationStrengthPolicies'; arguments = @{}; method = 'GET'; url = "$G/policies/authenticationStrengthPolicies" },
         @{ name = 'ListCompliancePolicies'; arguments = @{}; method = 'GET'; url = "$GB/deviceManagement/deviceCompliancePolicies" },
         @{ name = 'ListCompliancePolicies'; arguments = @{ id = 'aaaaaaaa-1111-1111-1111-111111111111' }; sub = 'assignments'; method = 'GET'; url = "$GB/deviceManagement/deviceCompliancePolicies/aaaaaaaa-1111-1111-1111-111111111111/assignments" },

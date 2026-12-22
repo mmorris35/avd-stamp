@@ -50,9 +50,13 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $rb.counts.identity_certificates | Should -Be 1
         $rb.counts.identity_graph_roles | Should -Be @($Product.Graph).Count
         $rb.counts.identity_azure_roles | Should -Be (@($Product.AzureRoles).Count + 1) -Because 'the profile roles on the stamp group plus (J10b) Storage Blob Data Contributor on the state account'
-        $rb.counts.bootstrap_writes_sent | Should -Be (2 + @($Product.Graph).Count + @($Product.AzureRoles).Count + 7 + 3) -Because 'the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write); J10b: the state group, the account, its blob service, 2 containers, 2 data roles (7); 2 groups and the operator membership (3)'
+        $rb.counts.bootstrap_writes_sent | Should -Be (2 + @($Product.Graph).Count + @($Product.AzureRoles).Count + 7 + 3) -Because 'the app, the SP, one grant per permission, one PUT per role (the Graph SP read is not a write); J10b: the state group, the account, its blob service, 2 containers, 2 data roles (7); 2 groups and the operator membership (3); J11: the bare world has no Workload ID licence, so the fence adds 0'
         $rb.counts.state_writes_sent | Should -Be 7
         $rb.counts.group_writes_sent | Should -Be 3
+        $rb.counts.fence_writes_sent | Should -Be 0
+        @($rb.exceptions) | Should -Contain (Get-StampData 'identity-fence').licence.exception
+        $r1.output | Should -Match 'workload-identity CA: NOT AVAILABLE \(licence\)'
+        $r1.output | Should -Match "operator_user_object_id: $((Read-FakeState).operator_object_id)" 
         @($rb.objects | Where-Object { $_.type -eq 'application' -and $_.id -eq $s1.apps[0].appId -and $_.state -eq 'created' }).Count | Should -Be 1
         @($rb.objects | Where-Object { $_.type -eq 'servicePrincipal' -and $_.state -eq 'created' }).Count | Should -Be 1
     }
@@ -61,7 +65,7 @@ Describe 'check 1: stamp bootstrap creates the identity under the operator''s si
         $before = [int] $s1.bootstrap_writes
         $r2 = Invoke-Bootstrap -World $w
         $r2.exit | Should -Be 0 -Because $r2.output
-        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\) in the identity plan; identity 0, state 0, groups 0\), \d+ identity step\(s\) already in place; no change'
+        $r2.output | Should -Match '0 write\(s\) sent \(1 read\(s\) in the identity plan; identity 0, state 0, groups 0, fence 0\), \d+ identity step\(s\) already in place; no change'
         $s2 = Read-FakeState
         [int] $s2.bootstrap_writes | Should -Be $before
         @($s2.apps).Count | Should -Be 1
