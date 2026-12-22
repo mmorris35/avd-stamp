@@ -1,4 +1,4 @@
-# J11 (Nagatha 59672def): data/** is committed and checked out with LF line endings on every OS. The freshness gate hashes
+# J11 (review 59672def): data/** is committed and checked out with LF line endings on every OS. The freshness gate hashes
 # the working-tree data/catalog.json; core.autocrlf on Windows would otherwise change the bytes and the hash. CI's Windows
 # leg hashes data/catalog.json after checkout and compares it with the Linux hash (.github/workflows/ci.yml).
 data/** text eol=lf
