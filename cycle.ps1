@@ -1,27 +1,40 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  One scripted stamp cycle against the offline fakes (job J7 check 9; MVP-PLAN row J7).
+  One scripted stamp cycle: against the offline fakes (-Offline, job J7 check 9) or the operator's first live session
+  (-Live, MVP-PLAN row L1; job J8b check 4).
 .DESCRIPTION
   cycle.ps1 -Offline [-BundleDir <path>]
   Runs, as separate stamp.ps1 processes: plan, apply, readback, undo, verify-clean, re-apply (plan + apply), ONE REFUSED
   enforce (the fake reports reportOnlyFailure for one policy; the refusal exit code 2 is asserted), a passing enforce, readback,
   a plain plan + apply AFTER enforce (review B1: the policies must stay enabled and Security Defaults off, with no CA state
   write), undo, verify-clean; then collects every step's bundle (logs and read-back JSON, counts only) under -BundleDir and scans it
-  for secrets. Each step's EXIT CODE is asserted, never its text. Nothing here touches a tenant: -Offline is the only mode
-  built (a live cycle is the operator's L1/L2 session, MVP-PLAN rows L1 and L2).
-  Exit codes: 0 every step as expected; 1 a step's exit code differed (named); 2 refused (no -Offline).
+  for secrets. Each step's EXIT CODE is asserted, never its text. Nothing here touches a tenant.
+
+  cycle.ps1 -Live -Values <path> [-BundleDir <path>]
+  The L1 sequence against the real tenant, as separate stamp.ps1 processes with the live clients: plan (the J7 gates, each a
+  named refusal), apply, readback, undo, verify-clean. Before anything runs it refuses by name unless: -Values names a readable
+  values file (profile, mode, dirs: lib/Values.ps1); STAMP_FAKE_CLIENTS is unset (a live cycle never runs on the fakes); the
+  operator typed the tenant pair (the default domain and the tenant id, the latter equal to the values file's tenant_id) and the
+  undo phrase. The typed lines are handed to the confirming steps (apply, undo) through stdin; Graph checks the pair there. The
+  first step with an unexpected exit code stops the cycle (a refusal, exit 2, is passed through; anything else is 1). The
+  bundle goes under -BundleDir (default: <state_dir>/cycle-bundles/<stamp>) and is scanned for secrets like the offline one.
+  Exit codes: 0 every step as expected; 1 a step's exit code differed (named); 2 refused (no mode, both modes, -Live without
+  its inputs, or a live step refused).
 #>
 [CmdletBinding()]
 param(
     [switch] $Offline,
+    [switch] $Live,
+    [string] $Values,
     [string] $BundleDir
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-if (-not $Offline) { Write-Error -Message 'refused: only -Offline is built (the fakes); a live cycle is the operator''s session (MVP-PLAN L1/L2)' -ErrorAction Continue; exit 2 }
+if ($Offline -and $Live) { Write-Error -Message 'refused: -Offline and -Live together; one cycle is one mode' -ErrorAction Continue; exit 2 }
+if (-not $Offline -and -not $Live) { Write-Error -Message 'refused: give -Offline (the fakes) or -Live -Values <path> (the operator''s L1 session, MVP-PLAN L1)' -ErrorAction Continue; exit 2 }
 
 $repo = $PSScriptRoot
 foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo') {
@@ -31,6 +44,62 @@ foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'Stat
 }
 $fakes = Join-Path $repo 'tests' 'pester' 'fakes' 'Clients.ps1'
 . $fakes
+
+if ($Live) {
+    # J8b check 4: the refusals, each by name, BEFORE any stamp.ps1 process runs. Nothing below this block runs for -Live.
+    if ([string]::IsNullOrWhiteSpace($Values)) { Write-Error -Message 'refused: live-values-missing: -Live needs -Values <path>, the operator''s values file (never committed)' -ErrorAction Continue; exit 2 }
+    if ($env:STAMP_FAKE_CLIENTS) { Write-Error -Message 'refused: live-with-fakes: STAMP_FAKE_CLIENTS is set; a live cycle never runs on the fakes (unset it, or use -Offline)' -ErrorAction Continue; exit 2 }
+    try { $v = Get-StampValues -Path $Values } catch {
+        $ex = $_.Exception
+        while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+        Write-Error -Message "refused: live-values-invalid: $($ex.Message)" -ErrorAction Continue; exit 2
+    }
+    $expectedTenant = [string] $(if ($v.ContainsKey('tenant_id')) { $v['tenant_id'] } else { '' })
+    if ([string]::IsNullOrWhiteSpace($expectedTenant)) { Write-Error -Message "refused: live-values-missing-key: the values file has no 'tenant_id' (data/gates.json values_keys account_guard)" -ErrorAction Continue; exit 2 }
+    $confirm = Get-StampData 'confirmations'
+    $prompts = $confirm.prompts
+    Write-Information -MessageData "[cycle] live: profile $($v.profile), mode $($v.mode), tenant $expectedTenant. Type the tenant pair and the undo phrase once; they are handed to apply and undo."
+    $typedDomain = (Read-TypedLine -Prompt ([string] $prompts.domain)).Trim()
+    if ([string]::IsNullOrWhiteSpace($typedDomain)) { Write-Error -Message 'refused: live-domain-empty: no tenant domain was typed' -ErrorAction Continue; exit 2 }
+    $typedTenant = (Read-TypedLine -Prompt ([string] $prompts.tenant_id)).Trim()
+    if ([string]::IsNullOrWhiteSpace($typedTenant)) { Write-Error -Message 'refused: live-tenant-id-empty: no tenant id was typed' -ErrorAction Continue; exit 2 }
+    if ($typedTenant -ne $expectedTenant) { Write-Error -Message 'refused: live-tenant-id-mismatch: the typed tenant id does not equal the values file''s tenant_id; nothing runs against a tenant the values file does not name' -ErrorAction Continue; exit 2 }
+    $typedUndo = (Read-TypedLine -Prompt "$($prompts.phrase) for undo").Trim()
+    if ($typedUndo -cne [string] $confirm.phrases.undo) { Write-Error -Message 'refused: live-undo-phrase-mismatch: the typed phrase is not the undo phrase (data/confirmations.json)' -ErrorAction Continue; exit 2 }
+    $liveStateDir = Resolve-PriorRecordsDir -Dir ([string] $v.state_dir)
+    if (-not $BundleDir) { $BundleDir = Join-Path $liveStateDir 'cycle-bundles' ((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
+    New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null
+    $pwsh = (Get-Process -Id $PID).Path
+    $steps = [System.Collections.Generic.List[object]]::new()
+    $pair = @($typedDomain, $typedTenant)
+    $plan = @(
+        [ordered]@{ name = 'plan'; verb = 'plan'; typed = @() },
+        [ordered]@{ name = 'apply'; verb = 'apply'; typed = $pair },
+        [ordered]@{ name = 'readback'; verb = 'readback'; typed = @() },
+        [ordered]@{ name = 'undo'; verb = 'undo'; typed = ($pair + @($typedUndo)) },
+        [ordered]@{ name = 'verify-clean'; verb = 'verify-clean'; typed = @() }
+    )
+    $stopped = 0
+    foreach ($st in $plan) {
+        $stdin = (@($st.typed) -join "`n") + "`n"
+        $out = $stdin | & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'stamp.ps1') $st.verb -Values $Values 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+        $ok = ($code -eq 0)
+        Write-Information -MessageData ("[cycle] {0,-14} {1,-13} exit {2} (expected 0) {3}" -f $st.name, $st.verb, $code, $(if ($ok) { 'ok' } else { 'STOPPED' }))
+        foreach ($l in $out) { Write-Information -MessageData "    $l" }
+        $steps.Add([ordered]@{ step = $st.name; verb = $st.verb; exit = $code; expected = 0; ok = $ok })
+        if (-not $ok) { $stopped = $code; break }
+    }
+    $runBundles = Join-Path $liveStateDir ([string] (Get-StampData 'gates').bundle.dir)
+    if (Test-Path -LiteralPath $runBundles) { Copy-Item -LiteralPath $runBundles -Destination (Join-Path $BundleDir 'runs') -Recurse -Force }
+    Write-JsonFile -Path (Join-Path $BundleDir 'steps.json') -Value @{ mode = 'live'; steps = @($steps); stopped_at_exit = $stopped; written_utc = (Get-Date).ToUniversalTime().ToString('o') }
+    $hits = Test-RunBundle -Dir $BundleDir
+    Write-Information -MessageData "[cycle] bundle $BundleDir : $(@(Get-ChildItem -LiteralPath $BundleDir -Recurse -File).Count) file(s); forbidden-pattern hits $hits"
+    Write-Information -MessageData "[cycle] live steps run $($steps.Count) of $($plan.Count)$(if ($stopped -ne 0) { "; stopped at exit $stopped" })"
+    if ($hits -gt 0) { exit 1 }
+    if ($stopped -eq 2) { exit 2 }
+    exit $(if ($stopped -eq 0) { 0 } else { 1 })
+}
 
 # The offline world: a temp dir outside the repo, the fake tenant that passes every gate, a values file naming it.
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-cycle-" + [guid]::NewGuid().ToString('N').Substring(0, 8))

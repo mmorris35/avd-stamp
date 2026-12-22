@@ -114,6 +114,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Live seam (review B1, J8b) - no not-built client in lib/, stamp.ps1 or cycle.ps1; stamp plan with fakes unset refuses at sign-in, never at not built
+        shell: pwsh
+        run: pwsh -NoProfile -File ci/live-seam.ps1
+      - name: Live seam twin must fail by name (a not-built client put back)
+        shell: pwsh
+        run: pwsh -NoProfile -File ci/live-seam.ps1 -Twin
       - name: Wrapper offline harness (Pester and PSScriptAnalyzer, exact versions from tests/pester/requirements.psd1)
         shell: pwsh
         run: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1

@@ -1,0 +1,84 @@
+{
+  "comment": "The live Terraform client (J8b; design v1m sections 1, 3.2, 14 and the [K] endpoint contract). Every CLI verb, flag, environment entry, backend setting, root-variable mapping and plan-summary rule the client uses is here: lib/clients/Terraform.ps1 holds no literal of its own. Nothing here is a tenant value or a secret. Read on 2026-12-22. Trusted-path list (brief rule 7): the client reads this file (reviewed PR only), the operator's values file keys in root_variables and backend (the operator), the signer data/profiles.json allows for the profile (reviewed PR only), the per-run endpoint token (minted per run, handed to the terraform process environment only, never argv, a second file, a log line or the operator's session), the terraform binary on PATH or at values terraform_path (the operator's machine), and the repository root module itself (reviewed PR only).",
+  "schema_version": 1,
+  "cli": {
+    "comment": "The pinned CLI: versions.tf says 1.15.x and CI runs 1.15.1; the client refuses by name (terraform-version) when `terraform version -json` names another version, before any other run. binary_values_key is an optional values key with the full path; without it the client takes `terraform` from PATH. Every run gets -chdir=<repository root> as its first argument (Terraform CLI docs: Switching working directory with -chdir) and the environment below (CLI docs: Environment Variables; CHECKPOINT_DISABLE from the HashiCorp checkpoint client).",
+    "learn": "https://developer.hashicorp.com/terraform/cli/commands#switching-working-directory-with--chdir",
+    "environment_learn": "https://developer.hashicorp.com/terraform/cli/config/environment-variables",
+    "version_learn": "https://developer.hashicorp.com/terraform/cli/commands/version",
+    "version": "1.15.1",
+    "binary_name": "terraform",
+    "binary_values_key": "terraform_path",
+    "environment": { "CHECKPOINT_DISABLE": "1", "TF_IN_AUTOMATION": "1", "TF_INPUT": "0" },
+    "version_arguments": ["version", "-json"],
+    "version_field": "terraform_version",
+    "output_lines_logged": 20
+  },
+  "oidc": {
+    "comment": "NB7 (review N1): the assertion endpoint's URL and per-run token reach Terraform through the CHILD PROCESS environment only, as the two ephemeral root variables (variables.tf: ephemeral, sensitive) for the providers and as the backend's own names for state access (backend azurerm docs: oidc_request_url / oidc_request_token sourced from ARM_OIDC_REQUEST_URL / ARM_OIDC_REQUEST_TOKEN). Never argv, never a second file, never the operator's session. Both values are scrubbed from stdout and stderr before any line is logged or thrown.",
+    "learn": "https://developer.hashicorp.com/terraform/language/backend/azurerm",
+    "provider_variables": { "url": "TF_VAR_oidc_request_url", "token": "TF_VAR_oidc_request_token" },
+    "backend_environment": { "url": "ARM_OIDC_REQUEST_URL", "token": "ARM_OIDC_REQUEST_TOKEN" },
+    "run_dir": "terraform",
+    "scrub_replacement": "<redacted>"
+  },
+  "backend": {
+    "comment": "Partial backend configuration (versions.tf: use_oidc only; the names are supplied at init, never committed). The state account is the operator's state_storage_account; the container and key equal modules/state defaults. Entra ID auth to the data plane (use_azuread_auth: design 3.4, shared key off). The identity for the backend comes from the environment entries below (backend azurerm docs: ARM_USE_OIDC, ARM_CLIENT_ID, ARM_TENANT_ID, ARM_SUBSCRIPTION_ID).",
+    "learn": "https://developer.hashicorp.com/terraform/language/backend/azurerm#microsoft-entra-id-with-openid-connect--workload-identity-federation",
+    "init_arguments": ["init", "-input=false", "-lockfile=readonly", "-no-color", "-reconfigure"],
+    "config_from_values": { "storage_account_name": "state_storage_account" },
+    "config_fixed": { "container_name": "tfstate", "key": "avd-stamp.tfstate", "use_azuread_auth": "true" },
+    "environment_fixed": { "ARM_USE_OIDC": "true" },
+    "environment_from_values": { "ARM_CLIENT_ID": "client_id", "ARM_TENANT_ID": "tenant_id", "ARM_SUBSCRIPTION_ID": "subscription_id" }
+  },
+  "commands": {
+    "comment": "The two-step workflow the CLI documents for automation (Running Terraform in Automation): plan -out=<file>, show -json <file> for the summary, apply <file>. A saved plan carries its own targets and variables, so apply takes none of the planning options (apply docs: Saved Plan Mode); -auto-approve is dropped because passing the plan file is the approval. The stage lists in data/ca-templates.json apply and data/gates.json undo destroy_stages are the source of -target and -parallelism.",
+    "learn": "https://developer.hashicorp.com/terraform/tutorials/automation/automate-terraform",
+    "apply_learn": "https://developer.hashicorp.com/terraform/cli/commands/apply#saved-plan-mode",
+    "plan_arguments": ["plan", "-input=false", "-no-color"],
+    "plan_destroy_flag": "-destroy",
+    "plan_out_flag": "-out",
+    "plan_file_name": "stage.tfplan",
+    "show_arguments": ["show", "-json"],
+    "apply_arguments": ["apply", "-input=false", "-no-color"],
+    "stage_flags_kept_for_plan": ["-target=", "-parallelism=", "-input="],
+    "stage_flags_kept_for_apply": ["-parallelism="],
+    "stage_flags_dropped": ["-auto-approve"]
+  },
+  "root_variables": {
+    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced) arrive per call from lib/TerraformArgs.ps1 and lib/Singletons.ps1, not from here.",
+    "learn": "https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_var_name",
+    "variables": {
+      "tenant_id": { "values_key": "tenant_id", "required": true, "kind": "string" },
+      "client_id": { "values_key": "client_id", "required": true, "kind": "string" },
+      "subscription_id": { "values_key": "subscription_id", "required": true, "kind": "string" },
+      "profile": { "values_key": "profile", "required": true, "kind": "string" },
+      "emergency_group_id": { "values_key": "emergency_group_id", "required": true, "kind": "string" },
+      "stamp_admin_group_id": { "values_key": "stamp_admin_group_id", "required": true, "kind": "string" },
+      "device_group_id": { "values_key": "device_group_id", "required": true, "kind": "string" },
+      "vm_device_ids": { "values_key": "vm_device_ids", "required": true, "kind": "list" },
+      "resource_group_name": { "values_key": "resource_group_name", "required": true, "kind": "string" },
+      "location": { "values_key": "location", "required": false, "kind": "string" },
+      "operator_user_object_id": { "values_key": "operator_user_object_id", "required": false, "kind": "string" },
+      "terms_of_use_id": { "values_key": "terms_of_use_id", "required": false, "kind": "string" },
+      "allow_device_based_push": { "values_key": "allow_device_based_push", "required": false, "kind": "bool" },
+      "intune_compliance_values": { "values_key": "intune_compliance_values", "required": false, "kind": "object" }
+    }
+  },
+  "summary": {
+    "comment": "J7 owner N1: the plan summary names every Conditional Access policy whose state the apply would change, from `terraform show -json` (JSON output format: resource_changes[].change.actions, before, after). A row counts as a resource change when its actions are not exactly [no-op]. A CA row is named when its type equals ca_policy_resource_type, its before and after are both present, and before.state differs from after.state (an after.state that is unknown is named as unknown). The wording for each target state is here, keyed by the state value (data/gates.json enforce.ca_enabled_state and data/ca-templates.json state.report_only).",
+    "learn": "https://developer.hashicorp.com/terraform/internals/json-format#plan-representation",
+    "ca_policy_resource_type": "azuread_conditional_access_policy",
+    "state_field": "state",
+    "name_field": "display_name",
+    "id_field": "id",
+    "no_op_action": "no-op",
+    "unknown_state_label": "(unknown until apply)",
+    "wording": {
+      "enabled": "will re-enable",
+      "enabledForReportingButNotEnforced": "will set report-only",
+      "other": "will change state"
+    },
+    "none_line": "no Conditional Access policy changes state"
+  }
+}

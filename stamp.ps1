@@ -99,6 +99,11 @@ function Invoke-StampVerb {
                 # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
                 $plan = $Clients.terraform.Plan($V, (Get-CaEnforcedTerraformVariables -Enforced (Test-StampEnforced -Current $current)))
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
+                # J7 owner N1: the plan summary names every Conditional Access policy whose state this plan would change; it is
+                # recorded with the plan and printed again by stamp apply BEFORE the typed confirmation.
+                $caChanges = @($(if ($plan.Contains('ca_state_changes')) { $plan.ca_state_changes } else { @() }) | Where-Object { $null -ne $_ })
+                foreach ($line in @(Get-CaStateChangeLines -Changes $caChanges)) { Write-StampLog "plan summary: $line" }
+                $Readback.counts.ca_policies_changing_state = $caChanges.Count
                 $from = if ($current) { [string] $current.mode } else { $null }
                 if ($current -and $current.profile -ne $V.profile) {
                     throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
@@ -107,17 +112,23 @@ function Invoke-StampVerb {
                     $Readback.mode_change = [ordered]@{ from = $from; to = [string] $V.mode }
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
                 }
-                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; planned_at = (Get-Date).ToUniversalTime().ToString('o') }
+                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
         }
         'apply' {
             Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
+            $plan = Get-LatestPlanRecord -StateDir $stateDir
+            if (-not $plan) { throw (New-Refusal 'plan-missing' 'refused: no plan on record; run stamp plan first') }
+            # J7 owner N1: BEFORE the typed confirmation, the recorded plan summary names every Conditional Access policy whose
+            # state this apply would change ("will re-enable: <names>" / "will set report-only: <names>"), so a policy someone
+            # set by hand is never changed back silently. A plan record from before the summary existed says so.
+            if ($plan.Contains('ca_state_changes')) {
+                foreach ($line in @(Get-CaStateChangeLines -Changes @($plan.ca_state_changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
+            } else { Write-StampLog "plan summary (run $($plan.run_id)): the plan record carries no Conditional Access summary; run stamp plan again to see one" }
             $tenant = Confirm-TypedTenant -Graph $Clients.graph
             $Readback.tenant_id = $tenant.tenant_id
             Test-FreshnessRecord -RecordPath ([string] $V['freshness_record']) | Out-Null
-            $plan = Get-LatestPlanRecord -StateDir $stateDir
-            if (-not $plan) { throw (New-Refusal 'plan-missing' 'refused: no plan on record; run stamp plan first') }
             if ($plan.profile -ne $V.profile -or $plan.mode -ne $V.mode) {
                 throw (New-Refusal 'plan-stale' "refused: the last plan was for profile '$($plan.profile)' mode '$($plan.mode)' but the values file now says '$($V.profile)' '$($V.mode)'; run stamp plan again (a mode switch is never applied without a plan)")
             }

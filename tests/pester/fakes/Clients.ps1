@@ -245,10 +245,19 @@ function New-FakeClients {
     $network | Add-Member ScriptMethod GetEgressAddress { (Read-FakeState).egress }
 
     $terraform = [pscustomobject]@{ kind = 'fake'; name = 'Terraform' }
+    # Plan returns what `terraform show -json` gives the live client (lib/clients/Terraform.ps1 Get-TerraformPlanSummary): the
+    # resource count and ca_state_changes, one row {id, display_name, from, to} per stamped Conditional Access policy whose
+    # state differs from the state TF_VAR_ca_enforced asks for (J7 owner N1: named before the typed apply confirmation).
     $terraform | Add-Member ScriptMethod Plan { param($values, $variables)
         $s = Read-FakeState; $s.calls += @("plan:$($values.mode)")
         if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("plan tfvar $k=$($variables[$k])") } }
-        Save-FakeState $s; @{ resources_planned = 7 } }
+        $gates = Get-StampData 'gates'
+        $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
+        $desired = if ($null -ne $variables -and $variables.Contains($enforcedVar) -and [string] $variables[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
+        $prefix = "$($gates.name_conflicts.policy_prefix): "
+        $changes = @(foreach ($p in @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith($prefix, [System.StringComparison]::Ordinal) -and [string] $_.state -ne $desired })) {
+            [ordered]@{ id = [string] $p.id; display_name = [string] $p.displayName; from = [string] $p.state; to = $desired } })
+        Save-FakeState $s; @{ resources_planned = 7; ca_state_changes = @($changes) } }
     # Apply models what the providers would do to the tenant: the stamped Conditional Access policies (report-only, emergency
     # group excluded), the strength, the Intune objects (unassigned) and the tagged Azure resources appear in the fake Graph and
     # ARM listings (idempotent by name), and operator sign-ins land for each policy. The TF_VAR_ singleton values are applied as

@@ -116,7 +116,7 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
         @($live.Keys | Where-Object { $_ -ne 'kind' } | Sort-Object) | Should -Be @($fake.Keys | Sort-Object)
     }
     It 'live <name> exposes exactly the fake''s methods, each with the same parameter count' -ForEach @(
-        @{ name = 'graph' }, @{ name = 'operator' }, @{ name = 'storage' }, @{ name = 'network' }, @{ name = 'arm' }
+        @{ name = 'graph' }, @{ name = 'operator' }, @{ name = 'storage' }, @{ name = 'network' }, @{ name = 'arm' }, @{ name = 'terraform' }
     ) {
         $f = Get-MethodSurface $fake[$name]; $l = Get-MethodSurface $live[$name]
         @($l.Keys) | Should -Be @($f.Keys)
@@ -124,9 +124,10 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
         $live[$name].kind | Should -Be 'live'
         $live[$name].name | Should -Be $fake[$name].name
     }
-    It 'the Terraform client stays not built (J8b) and refuses by name' {
-        @((Get-MethodSurface $live.terraform).Keys) | Should -Be @((Get-MethodSurface $fake.terraform).Keys)
-        Get-RefusalReason { $live.terraform.Plan(@{}, @{}) } | Should -Be 'not-built'
+    It 'no client is built as a placeholder (J8b): New-NotBuiltClient is gone from lib/, stamp.ps1 and cycle.ps1 (count 0; the CI live-seam check asserts the same)' {
+        $files = @(Get-ChildItem (Join-Path $RepoRoot 'lib') -Recurse -Filter '*.ps1' | ForEach-Object FullName) + @($StampScript, (Join-Path $RepoRoot 'cycle.ps1'))
+        @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern 'New-NotBuiltClient' -SimpleMatch }).Count | Should -Be 0
+        Get-Command New-NotBuiltClient -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
     It 'the operator client has no delete or remove method, live as in the fake' {
         @($live.operator.PSObject.Methods | Where-Object { $_.Name -match '(?i)delete|remove' }).Count | Should -Be 0

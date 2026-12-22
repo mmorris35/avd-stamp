@@ -19,7 +19,7 @@ function New-Readback {
         protection     = $null
         enforce_without_signin_evidence = $false
         state_network  = [ordered]@{ public_network_access = 'unknown'; stamp_rules_remaining = 0; leftover_rules_removed = 0 }
-        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0; ca_policies_report_only = 0; ca_policies_not_report_only = 0; ca_policies_without_emergency_exclusion = 0; breakglass_members = 0; breakglass_accounts_created = 0; intune_policies_ok = 0; intune_policies_not_ok = 0; gates_passed = 0; ca_policies_enabled = 0; intune_policies_assigned = 0; azure_resources = 0; signins_evaluated = 0; breakglass_kept = 0 }
+        counts         = [ordered]@{ resources_planned = 0; resources_changed = 0; prior_records_written = 0; prior_records_verified = 0; objects_left = 0; ca_policies_report_only = 0; ca_policies_not_report_only = 0; ca_policies_without_emergency_exclusion = 0; breakglass_members = 0; breakglass_accounts_created = 0; intune_policies_ok = 0; intune_policies_not_ok = 0; gates_passed = 0; ca_policies_enabled = 0; intune_policies_assigned = 0; azure_resources = 0; signins_evaluated = 0; breakglass_kept = 0; ca_policies_changing_state = 0 }
         objects        = @()
     }
 }
