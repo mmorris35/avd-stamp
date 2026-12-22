@@ -1,5 +1,5 @@
 {
-  "comment": "Typed confirmation phrases (design v1k sections 3.2, 3.3, 15.1). Nobody types a tenant domain or id: every verb that changes the tenant compares the tenant id Graph returns with the values file's tenant_id, refuses by name when they differ, and prints the domain and id (lib/Confirm.ps1 Assert-ValuesTenant). bootstrap asks nothing; apply asks for its own word after the plan summary; undo and enforce each need their own phrase. A prompt keyed by the phrase's name is shown as written; any other phrase is shown inside the generic prompt. Phrases are compared after trimming, case-sensitively.",
+  "comment": "Typed confirmation phrases (design v1k sections 3.2, 3.3, 15.1). Nobody types a tenant domain or id: every verb that changes the tenant compares the tenant id Graph returns with the values file's tenant_id, refuses by name when they differ, and prints the domain and id (lib/Confirm.ps1 Assert-ValuesTenant). bootstrap asks nothing; apply asks for its own word after the plan summary; undo and enforce each need their own phrase. Every phrase has a prompt of the same name that says in plain words what will happen; the instruction line and the phrase itself follow on their own lines, then the entry prompt. cycle is the text cycle.ps1 -Live shows before it asks for the undo phrase. Phrases are compared after trimming, case-sensitively.",
   "phrases": {
     "apply": "yes",
     "enable_location_policy": "yes",
@@ -10,8 +10,24 @@
     "undo_leaves_no_mfa": "leave this tenant without MFA"
   },
   "prompts": {
-    "apply": "Apply this plan to the tenant named above? Type yes to go on",
-    "enable_location_policy": "Turn the location policy on in the tenant named above? Type yes to go on",
-    "phrase": "Type the phrase"
+    "apply": "This applies the plan shown above to the tenant named above.",
+    "enable_location_policy": "This turns the location policy on in the tenant named above.",
+    "undo": "This removes the policies, settings and Azure resources the stamp made in this tenant. It keeps the stamp's own app identity, the emergency accounts, the two groups, the state storage and the empty resource group.",
+    "enforce": "This turns the stamp's sign-in rules on for real in this tenant.",
+    "enforce_without_signin_evidence": "The sign-in logs could not be read, so nothing shows that the rules would let you in.",
+    "undo_customer_enclave": "This tenant is a customer enclave. Undo destroys it.",
+    "undo_leaves_no_mfa": "After this undo, nothing in this tenant will require a second sign-in step (MFA).",
+    "cycle": [
+      "This runs one full test cycle in the tenant above, in five steps:",
+      "  1. plan          works out what it would make; changes nothing",
+      "  2. apply         makes it, with every sign-in rule in report-only",
+      "  3. readback      checks what was made",
+      "  4. undo          removes it all again",
+      "  5. verify-clean  checks nothing is left",
+      "You answer once, now. After that it runs by itself, and a step can show nothing for 15 minutes or more. Leave this window open.",
+      "The cycle ends with that undo, so it needs your OK for it before it starts."
+    ],
+    "instruction": "To go on, type exactly this and press Enter:",
+    "entry": "Type it here"
   }
 }

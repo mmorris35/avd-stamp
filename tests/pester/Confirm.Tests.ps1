@@ -23,7 +23,16 @@ Describe 'Assert-ValuesTenant: the tenant id comes from the values file and is c
         ({ Assert-ValuesTenant -Graph $clients.graph -TenantId 'not-a-guid' } | Should -Throw -PassThru).Exception.Reason | Should -Be 'graph-organization-invalid'
     }
     It 'no code asks for a tenant domain or id: the prompts in data are the phrases'' only' {
-        @((Get-StampData 'confirmations').prompts.Keys | Sort-Object) | Should -Be @('apply', 'enable_location_policy', 'phrase')
+        $c = Get-StampData 'confirmations'
+        @($c.prompts.Keys | Sort-Object) | Should -Be @(@($c.phrases.Keys) + @('cycle', 'entry', 'instruction') | Sort-Object)
+        ($c.prompts.Values | ForEach-Object { $_ }) -join ' ' | Should -Not -Match '(?i)type the (tenant|domain)'
+    }
+    It 'the request for <name> says what happens, then shows the exact words alone on their own line' -ForEach @(@{ name = 'undo' }, @{ name = 'enforce' }, @{ name = 'apply' }) {
+        $lines = @(Show-PhraseRequest -Name $name -Data (Get-StampData 'confirmations') 6>&1 | ForEach-Object { "$_" })
+        $at = [array]::IndexOf($lines, "    $($phrases[$name])")
+        $at | Should -BeGreaterThan 0
+        $lines[$at - 2] | Should -Be 'To go on, type exactly this and press Enter:'
+        $lines[1] | Should -Match '^This '
     }
 }
 

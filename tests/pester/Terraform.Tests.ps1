@@ -368,7 +368,7 @@ Describe 'check 3 twin (end-to-end on the fakes): a policy hand-set to report-on
         (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-empty'
         $lines = @($apply.lines)
         $summaryAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match [regex]::Escape("will re-enable: $name") })
-        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'Apply this plan to the tenant named above' })
+        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'This applies the plan shown above' })
         $refusalAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'no phrase was typed for apply' })
         $summaryAt.Count | Should -Be 1
         $promptAt.Count | Should -BeGreaterThan 0
