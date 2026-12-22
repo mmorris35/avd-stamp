@@ -4,6 +4,6 @@
   "scan": ["lib", "ops", "signers", "modules", "stamp.ps1", "cycle.ps1"],
   "known_unbuilt": [
     { "path": "signers/tpm.ps1", "reason": "S2", "detail": "the TPM signer is not built until spike S2 passes; every method refuses by name, which blocks every profile except personal-research (data/profiles.json allowed_signers lists the software signer for that profile only)" },
-    { "path": "modules/identity/main.tf", "reason": "J3 fence", "detail": "records the identity fence inputs for plan and validate and claims no resource; the identity itself is made by stamp bootstrap (lib/identity/Bootstrap.ps1)" }
+    { "path": "modules/identity/main.tf", "reason": "J11 fence", "detail": "the workload-identity location fence (design 11 V2, 18.1) is NOT built: no Conditional Access policy limits the stamp identity's sign-ins to allowed_ip_ranges, so it can sign in from anywhere. Blocks every profile except personal-research, and any live use beyond the test tenant. Built in J11." }
   ]
 }
