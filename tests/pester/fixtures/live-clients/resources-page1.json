@@ -1,0 +1,13 @@
+{
+ "nextLink": "https://management.azure.com/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-stamp-example/resources?$skiptoken=page2&api-version=2021-04-01",
+ "value": [
+  {
+   "id": "/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-stamp-example/providers/Microsoft.DesktopVirtualization/hostPools/hp-stamp",
+   "name": "hp-stamp",
+   "type": "Microsoft.DesktopVirtualization/hostPools",
+   "tags": {
+    "stamp": "true"
+   }
+  }
+ ]
+}

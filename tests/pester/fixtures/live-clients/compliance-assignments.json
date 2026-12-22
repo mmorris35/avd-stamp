@@ -1,0 +1,11 @@
+{
+ "value": [
+  {
+   "id": "aaaaaaaa-1111-1111-1111-111111111111_33333333-3333-3333-3333-333333333333",
+   "target": {
+    "@odata.type": "#microsoft.graph.groupAssignmentTarget",
+    "groupId": "33333333-3333-3333-3333-333333333333"
+   }
+  }
+ ]
+}

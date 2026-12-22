@@ -1,0 +1,20 @@
+{
+ "value": [
+  {
+   "id": "11111111-2222-3333-4444-555555555555",
+   "displayName": "Example",
+   "verifiedDomains": [
+    {
+     "name": "example.onmicrosoft.com",
+     "isDefault": true,
+     "isInitial": true
+    },
+    {
+     "name": "example.invalid",
+     "isDefault": false,
+     "isInitial": false
+    }
+   ]
+  }
+ ]
+}

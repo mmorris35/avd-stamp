@@ -1,0 +1,6 @@
+{
+ "error": {
+  "code": "SubscriptionNotFound",
+  "message": "The subscription could not be found."
+ }
+}
