@@ -12,7 +12,9 @@
     "environment": { "CHECKPOINT_DISABLE": "1", "TF_IN_AUTOMATION": "1", "TF_INPUT": "0" },
     "version_arguments": ["version", "-json"],
     "version_field": "terraform_version",
-    "output_lines_logged": 20
+    "output_lines_logged": 20,
+    "state_lock_error": "Error acquiring the state lock",
+    "state_lock_learn": "https://developer.hashicorp.com/terraform/language/state/locking"
   },
   "oidc": {
     "comment": "NB7 (review N1): the assertion endpoint's URL and per-run token reach Terraform through the CHILD PROCESS environment only, as the two ephemeral root variables (variables.tf: ephemeral, sensitive) for the providers and as the backend's own names for state access (backend azurerm docs: oidc_request_url / oidc_request_token sourced from ARM_OIDC_REQUEST_URL / ARM_OIDC_REQUEST_TOKEN). Never argv, never a second file, never the operator's session. Both values are scrubbed from stdout and stderr before any line is logged or thrown.",

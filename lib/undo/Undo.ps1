@@ -70,9 +70,14 @@ function Invoke-Undo {
     $assignedBefore = @(@($compliance) + @($catalog) | Where-Object { @(Get-ReadbackField -Object $_ -Name 'assignments' | Where-Object { $null -ne $_ }).Count -gt 0 })
     foreach ($p in $compliance) { if (@(Get-ReadbackField -Object $p -Name 'assignments' | Where-Object { $null -ne $_ }).Count -gt 0) { $null = $graph.AssignCompliancePolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $empty) } }
     foreach ($p in $catalog) { if (@(Get-ReadbackField -Object $p -Name 'assignments' | Where-Object { $null -ne $_ }).Count -gt 0) { $null = $graph.AssignConfigurationPolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $empty) } }
-    $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
-    Invoke-IntuneReadback -Graph $graph -Readback $Readback -ComplianceOverrides $overrides
-    if ([int] $Readback.counts.intune_policies_not_ok -gt 0) { throw (New-Refusal 'intune-unassign-readback' "refused: $($Readback.counts.intune_policies_not_ok) Intune polic$(if ($Readback.counts.intune_policies_not_ok -eq 1) { 'y' } else { 'ies' }) still read back assigned (or differ from data); nothing is destroyed") }
+    # Only "unassigned" is asked before the destroy. Settings that differ from data (a half-made policy, a value Graph writes in
+    # another form) are about to be deleted with the policy; refusing on them would leave everything else running.
+    $now = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $now += @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'name')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $assigned = @($now | Where-Object { -not (Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $_ -Name 'assignments')) })
+    foreach ($p in $now) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'intune-policy'; state = $(if ($assigned -contains $p) { 'left' } else { 'OK' }) }) }
+    $Readback.counts.intune_policies_assigned = $assigned.Count
+    if ($assigned.Count -gt 0) { throw (New-Refusal 'intune-unassign-readback' "refused: $($assigned.Count) Intune polic$(if ($assigned.Count -eq 1) { 'y' } else { 'ies' }) still read back assigned; nothing is destroyed") }
     Write-StampLog "undo: $($assignedBefore.Count) Intune assignment set(s) removed; $($compliance.Count + $catalog.Count) object(s) read back unassigned"
 
     # Step 4: terraform destroy in the data stages (identity first, everything else with AVD last).
