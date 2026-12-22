@@ -1,7 +1,8 @@
 # Software signer (design v1k section 14 [J2]): an RSA key in the current user's certificate store under the
 # Microsoft Software Key Storage Provider, created NON-EXPORTABLE (export policy none). No -KeySpec: that is a
 # legacy-CSP parameter and a CNG KSP refuses it (NTE_PROV_TYPE_NOT_DEF, B1). Certificate lifetime
-# comes from data/signers.json (default 30 days). Which profiles may use it is Select-Signer's rule, read from data.
+# comes from data/signers.json (default 30 days). Which profiles may use it is Select-Signer's rule, read from data. The
+# assertion algorithm is the first of data software.algorithms the key accepts (design 18.3), carried in the info as Algorithm.
 #
 # TEST-ONLY KEY SOURCE: 'test-in-memory' builds an ephemeral RSA key and self-signed certificate in process memory.
 # It exists so the suite runs on Linux and macOS, where there is no Windows certificate store. It is refused by
@@ -71,6 +72,7 @@ Set-StrictMode -Version Latest
                     NotAfter         = $cert.NotAfter.ToUniversalTime()
                     Exportable       = $false
                     TestOnly         = $false
+                    Algorithm        = Select-SignerAlgorithm -Key $key -Order @($settings.algorithms | ForEach-Object { [string] $_ })
                 }
             }
             'test-in-memory' {
@@ -92,6 +94,7 @@ Set-StrictMode -Version Latest
                     NotAfter         = $cert.NotAfter.ToUniversalTime()
                     Exportable       = $true
                     TestOnly         = $true
+                    Algorithm        = Select-SignerAlgorithm -Key $rsa -Order @($settings.algorithms | ForEach-Object { [string] $_ })
                 }
             }
             default { throw "refused: software-signer-key-source: '$KeySource' is not 'store' or 'test-in-memory'" }
@@ -108,10 +111,12 @@ Set-StrictMode -Version Latest
         $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2] $SignerInfo.Certificate
         $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
         if ($null -eq $key) { throw "refused: software-signer-no-private-key: $($cert.Thumbprint) has no usable RSA private key" }
+        $algorithm = [string] $SignerInfo.Algorithm
+        $padding = Get-AssertionPadding -Algorithm $algorithm
         $sign = {
             param([byte[]] $Bytes)
-            $key.SignData($Bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss)
+            $key.SignData($Bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, $padding)
         }.GetNewClosure()
-        New-ClientAssertion -Certificate $cert -ClientId $ClientId -Audience $Audience -LifetimeSeconds $LifetimeSeconds -SignBytes $sign
+        New-ClientAssertion -Certificate $cert -ClientId $ClientId -Audience $Audience -LifetimeSeconds $LifetimeSeconds -SignBytes $sign -Algorithm $algorithm
     }
 }

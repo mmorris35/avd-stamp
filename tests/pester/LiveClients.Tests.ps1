@@ -335,7 +335,7 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         # The token reaches the wire in the Authorization header on every resource call and nowhere else.
         foreach ($c in @($set.transport.Calls | Where-Object { $_.url -notlike 'https://login.microsoftonline.com/*' })) { $c.headers['Authorization'] | Should -Be ('Bearer ' + $StampToken) }
     }
-    It 'the default assertion source is the profile''s signer through signers/Signer.ps1 (software, test-only key): a real PS256 assertion with the tenant token endpoint as aud' {
+    It 'the default assertion source is the profile''s signer through signers/Signer.ps1 (software, test-only key): a real RS256 assertion with the tenant token endpoint as aud' {
         # Pester is on the call stack, so the software signer's test-in-memory key is allowed (Signers.Tests.ps1 covers the gate).
         $signer = Select-Signer -ProfileName 'personal-research' -Name 'software'
         $info = Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $C }
@@ -380,7 +380,7 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $C -Audience (Get-AssertionAudience -TenantId $T)
         $r = @{ status = 401; headers = @{ Date = [datetimeoffset]::UtcNow.AddMinutes(-20).ToString('r') }; body = '' }
         $lines = @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = $info }) -Response $r -ClientId $C -TenantId $T)
-        $lines[0] | Should -Match "$($info.Thumbprint).*PS256.*verifies on this machine: True"
+        $lines[0] | Should -Match "$($info.Thumbprint).*RS256.*verifies on this machine: True"
         $lines[1] | Should -Match 'clock is (1199|120[0-3]) s ahead'
         $other = Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $C }
         @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = $other }) -Response $r -ClientId $C -TenantId $T)[0] | Should -Match 'verifies on this machine: False'

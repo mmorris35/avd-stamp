@@ -1,4 +1,19 @@
 # Check 3: the signer interface, two implementations, the ONE selection rule [X1], and the test-only key gate [J3-3].
+
+# A twin key for design 18.3: an RSA that refuses one padding mode the way the operator's TPM refused RSA-PSS in S1
+# ('Invalid flags specified'), delegating everything else to a real in-memory key.
+class RefusingRsa : System.Security.Cryptography.RSA {
+    [System.Security.Cryptography.RSA] $Inner
+    [System.Security.Cryptography.RSASignaturePaddingMode] $Refuse
+    RefusingRsa([System.Security.Cryptography.RSA] $inner, [System.Security.Cryptography.RSASignaturePaddingMode] $refuse) { $this.Inner = $inner; $this.Refuse = $refuse }
+    [System.Security.Cryptography.RSAParameters] ExportParameters([bool] $includePrivate) { return $this.Inner.ExportParameters($includePrivate) }
+    [void] ImportParameters([System.Security.Cryptography.RSAParameters] $p) { $this.Inner.ImportParameters($p) }
+    [byte[]] SignData([byte[]] $data, [System.Security.Cryptography.HashAlgorithmName] $hash, [System.Security.Cryptography.RSASignaturePadding] $padding) {
+        if ($padding.Mode -eq $this.Refuse) { throw [System.Security.Cryptography.CryptographicException]::new('Invalid flags specified') }
+        return $this.Inner.SignData($data, $hash, $padding)
+    }
+}
+
 BeforeAll {
     . (Join-Path $PSScriptRoot 'IdentityHelpers.ps1')
     $script:ProfilesPath = Join-Path (Get-RepoRoot) 'data' 'profiles.json'
@@ -83,6 +98,22 @@ Describe 'software signer, test-only in-memory key (unit)' {
         $short = Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'test-in-memory'; LifetimeDays = 3 }
         ($short.NotAfter - [datetime]::UtcNow).TotalDays | Should -BeLessThan 4
     }
+    It 'signs with the first algorithm of its data order the key accepts, RS256, and the header names it' {
+        $pair = New-TestSignerPair
+        $pair.Info.Algorithm | Should -BeExactly 'RS256'
+        $audience = Get-AssertionAudience $script:TestTenantId
+        $check = Test-ClientAssertion -Jwt (New-Assertion -Signer $pair.Signer -SignerInfo $pair.Info -ClientId $script:TestClientId -Audience $audience) -Certificate $pair.Info.Certificate -ClientId $script:TestClientId -Audience $audience
+        $check.Valid | Should -BeTrue -Because ($check.Reasons -join '; ')
+        $check.Header.alg | Should -BeExactly 'RS256'
+    }
+    It 'design 18.3 twin: a key that refuses the first algorithm falls to the next; one that accepts none, or an unlisted name, refuses by name' {
+        $order = @((Get-SignerSettings).software.algorithms)
+        $inner = [System.Security.Cryptography.RSA]::Create(2048)
+        $noPkcs1 = [RefusingRsa]::new($inner, [System.Security.Cryptography.RSASignaturePaddingMode]::Pkcs1)
+        Select-SignerAlgorithm -Key $noPkcs1 -Order $order | Should -BeExactly 'PS256'
+        { Select-SignerAlgorithm -Key $noPkcs1 -Order @('RS256') } | Should -Throw '*signer-no-algorithm*'
+        { Select-SignerAlgorithm -Key $inner -Order @('ES256') } | Should -Throw '*assertion-algorithm*'
+    }
     It 'refuses an unknown key source by name' {
         { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'usb' } } | Should -Throw "*software-signer-key-source*'usb'*"
     }
@@ -117,6 +148,7 @@ Describe 'software signer, certificate store (Windows only)' -Skip:(-not $IsWind
             $again.Thumbprint | Should -Be $info.Thumbprint
             $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $script:TestClientId -Audience (Get-AssertionAudience $script:TestTenantId)
             (Test-ClientAssertion -Jwt $jwt -Certificate $info.Certificate -ClientId $script:TestClientId -Audience (Get-AssertionAudience $script:TestTenantId)).Valid | Should -BeTrue
+            (ConvertFrom-Jwt $jwt).Header.alg | Should -BeExactly 'RS256' -Because 'the software KSP key accepts the first algorithm of the data order'
         }
         finally {
             Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -Force

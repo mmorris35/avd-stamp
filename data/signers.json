@@ -1,15 +1,20 @@
 {
-  "comment": "Signer and assertion settings (design v1k section 14). software.certificate_lifetime_days is the software signer's certificate lifetime (J2: data, default 30 days). assertion: header algorithm and the claims the Microsoft identity platform documents for certificate credentials (learn.microsoft.com/entra/identity-platform/certificate-credentials); exchange_audience is the audience query the Terraform providers send (go-azure-sdk sdk/auth/github_oidc_authorizer.go).",
+  "comment": "Signer and assertion settings (design v1k section 14). software.certificate_lifetime_days is the software signer's certificate lifetime (J2: data, default 30 days). software.algorithms is the ORDERED list the signer probes: the first one the key accepts signs, and the header names it. RS256 is first because Entra accepted it on a real tenant (S1). assertion.algorithms is the set Test-ClientAssertion accepts, with the RSA padding each names. assertion: the claims the Microsoft identity platform documents for certificate credentials (learn.microsoft.com/entra/identity-platform/certificate-credentials); exchange_audience is the audience query the Terraform providers send (go-azure-sdk sdk/auth/github_oidc_authorizer.go).",
   "software": {
     "certificate_lifetime_days": 30,
     "key_length": 2048,
     "store_location": "CurrentUser",
     "store_name": "My",
     "provider": "Microsoft Software Key Storage Provider",
-    "subject_prefix": "CN=avd-stamp identity"
+    "subject_prefix": "CN=avd-stamp identity",
+    "algorithms": ["RS256", "PS256"]
   },
   "assertion": {
-    "algorithm": "PS256",
+    "algorithms": ["PS256", "RS256"],
+    "paddings": {
+      "PS256": "Pss",
+      "RS256": "Pkcs1"
+    },
     "audience_template": "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
     "lifetime_seconds": 300,
     "exchange_audience": "api://AzureADTokenExchange",

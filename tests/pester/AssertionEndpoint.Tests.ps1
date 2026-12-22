@@ -75,7 +75,7 @@ Describe 'the [K] contract (end-to-end over HTTP)' {
         $check = Test-ClientAssertion -Jwt $json.value -Certificate $script:Pair.Info.Certificate -ClientId $script:TestClientId -Audience $script:Audience
         $check.Reasons | Should -BeNullOrEmpty
         $check.Valid | Should -BeTrue
-        $check.Header.alg | Should -Be 'PS256'
+        $check.Header.alg | Should -Be 'RS256'
     }
     It 'every request mints a fresh assertion (new jti)' {
         $a = ((Invoke-EndpointRequest -Url $script:Ep.Url -Token $script:Token).Body | ConvertFrom-Json).value
