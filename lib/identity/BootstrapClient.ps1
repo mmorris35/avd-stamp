@@ -72,8 +72,8 @@ function New-BootstrapClient {
       .SYNOPSIS
       The live client: Invoke(method, url, bodyJson) and List(url) for the plan and the fleet identity tools, AccountShow()
       for the account guard. -Transport, -AzInvoker and -Sleeper exist for tests (a scripted transport receives the request
-      with its Authorization header and answers {status; headers; body}; an invoker receives the az argument list and returns
-      exit, stdout, stderr); the defaults are HttpClient, the az process and Start-Sleep.
+      as the transport sends it and answers {status; headers; body}; an invoker receives the az argument list and returns
+      exit, stdout, stderr); the defaults are the live wire, the az process and Start-Sleep.
     #>
     param([scriptblock] $Transport, [scriptblock] $AzInvoker, [scriptblock] $Sleeper)
     $provider = New-OperatorTokenProvider -AzInvoker $AzInvoker -Resources @((Get-LiveClientRules).operator.bootstrap_resources)

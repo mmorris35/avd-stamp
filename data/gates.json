@@ -4,6 +4,7 @@
   "values_keys": {
     "comment": "Keys the gates read from the operator's values file, by gate. A missing key is a named refusal (values-missing-key).",
     "account_guard": ["tenant_id", "subscription_id"],
+    "emergency_group": ["emergency_group_id"],
     "operator": ["stamp_admin_group_id", "operator_user_object_id"],
     "enforce": ["device_group_id"],
     "verify_clean": ["resource_group_name"]

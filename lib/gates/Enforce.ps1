@@ -146,7 +146,7 @@ function Invoke-Enforce {
     }
 
     # The break-glass sign-in test inside the cadence.
-    $emergency = Assert-EmergencyGroupReady -Graph $graph -Readback $Readback
+    $emergency = Assert-EmergencyGroupReady -Graph $graph -V $V -Readback $Readback
     Assert-BreakGlassSignInTest -Graph $graph -Clock $Clients.clock -Members $emergency.members
 
     # Order (review B1), step 1: Terraform, the only writer of CA state, applies the CA stage with the enforced flag on;

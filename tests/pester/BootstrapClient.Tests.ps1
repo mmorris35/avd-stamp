@@ -40,15 +40,15 @@ BeforeAll {
     function New-ScriptedAz {
         # Answers get-access-token per resource type and account show; records every argument list.
         param([int] $Exit = 0, [string] $Stderr = '')
-        $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new(); Exit = $Exit; Stderr = $Stderr }
+        $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new(); Exit = $Exit; Stderr = $Stderr; GraphToken = $script:GraphToken; ArmToken = $script:ArmToken }
         $rec | Add-Member -MemberType ScriptProperty -Name Invoker -Value {
             $self = $this
             { param([string[]] $Arguments)
                 $self.Calls.Add(@($Arguments))
                 if ($self.Exit -ne 0) { return [pscustomobject]@{ exit = $self.Exit; stdout = ''; stderr = $self.Stderr } }
                 $out = if ($Arguments -contains 'show') { [ordered]@{ tenantId = 't'; id = 's'; name = 'Example'; user = @{ name = 'operator@example.invalid' } } }
-                elseif ($Arguments -contains 'arm') { [ordered]@{ accessToken = $script:ArmToken; expires_on = 4102444800; tokenType = 'Bearer' } }
-                else { [ordered]@{ accessToken = $script:GraphToken; expires_on = 4102444800; tokenType = 'Bearer' } }
+                elseif ($Arguments -contains 'arm') { [ordered]@{ accessToken = $self.ArmToken; expires_on = 4102444800; tokenType = 'Bearer' } }
+                else { [ordered]@{ accessToken = $self.GraphToken; expires_on = 4102444800; tokenType = 'Bearer' } }
                 return [pscustomobject]@{ exit = 0; stdout = ($out | ConvertTo-Json -Compress); stderr = '' }
             }.GetNewClosure()
         }
