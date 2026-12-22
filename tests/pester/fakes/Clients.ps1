@@ -40,6 +40,8 @@ function New-FakeState {
         egress_after_body   = $null
         apply_delay_seconds = 0
         apply_fails_after   = ''
+        # assign_ignored: an Intune assign answers 200 and changes nothing.
+        assign_ignored      = $false
         add_ip_rule_throws  = $false
         stamp_objects       = @()
         # storage[<account>].blobs: '<container>/<name>' -> content; the prior records live here (data/singletons.json record).
@@ -184,7 +186,7 @@ function New-FakeClients {
         $s = Read-FakeState
         $hit = @($s.compliance_policies | Where-Object { $_.id -eq $id })
         if ($hit.Count -ne 1) { throw "fake: compliance policy $id not found" }
-        $hit[0].assignments = @($body.assignments)
+        if (-not $s.assign_ignored) { $hit[0].assignments = @($body.assignments) }
         $s.calls += @("POST deviceManagement/deviceCompliancePolicies/$id/assign $(@($body.assignments).Count)")
         Save-FakeState $s; @{ value = @($body.assignments) } }
     # POST /deviceManagement/configurationPolicies/{id}/assign {assignments:[...]} : 200.
@@ -192,7 +194,7 @@ function New-FakeClients {
         $s = Read-FakeState
         $hit = @($s.configuration_policies | Where-Object { $_.id -eq $id })
         if ($hit.Count -ne 1) { throw "fake: configuration policy $id not found" }
-        $hit[0].assignments = @($body.assignments)
+        if (-not $s.assign_ignored) { $hit[0].assignments = @($body.assignments) }
         $s.calls += @("POST deviceManagement/configurationPolicies/$id/assign $(@($body.assignments).Count)")
         Save-FakeState $s; @{ value = @($body.assignments) } }
 
