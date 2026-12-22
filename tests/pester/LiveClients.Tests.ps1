@@ -31,7 +31,8 @@ BeforeAll {
             $self = $this
             { param($Request)
                 $copy = @{}; foreach ($k in @($Request.headers.Keys)) { $copy[[string] $k] = [string] $Request.headers[$k] }   # the lib scrubs Authorization after the send
-                $self.Calls.Add([pscustomobject]@{ method = $Request.method; url = $Request.url; headers = $copy; body = $Request.body; content_type = $Request.content_type })
+                $timeout = $(if ($Request.Contains('timeout_seconds')) { $Request.timeout_seconds } else { $null })
+                $self.Calls.Add([pscustomobject]@{ method = $Request.method; url = $Request.url; headers = $copy; body = $Request.body; content_type = $Request.content_type; timeout_seconds = $timeout })
                 $key = "$($Request.method) $($Request.url)"
                 foreach ($r in $self.Routes) {
                     if ($key -like ([string] $r.match).Replace('?', '[?]')) {   # '?' in a URL is literal, not the -like wildcard
@@ -263,6 +264,38 @@ Describe 'check 6: request shapes, one builder per client (unit)' {
         }
         Get-RefusalReason { New-NetworkClientRequest -Service @{ name = 'plain'; url = 'http://example.invalid/ip' } } | Should -Be 'egress-data'
     }
+    It 'Network (review N2): every egress request carries data egress.timeout_seconds; a Graph request carries no timeout of its own' {
+        $rules = Get-StampData 'live-clients'
+        [int] $rules.egress.timeout_seconds | Should -BeGreaterThan 0
+        foreach ($svc in @($rules.egress.services)) { (New-NetworkClientRequest -Service $svc).timeout_seconds | Should -Be ([int] $rules.egress.timeout_seconds) }
+        (New-LiveRequest -Method 'GET' -Url "$G/me" -Resource 'graph' -What 'x').Contains('timeout_seconds') | Should -BeFalse
+    }
+    It 'twin (review N2): data without a usable egress.timeout_seconds is refused by name (egress-data) before any request' {
+        $saved = $script:LiveClientRules
+        try {
+            foreach ($bad in @($null, 0, -1, 'soon')) {
+                $rules = Get-StampData 'live-clients'
+                if ($null -eq $bad) { $rules.egress.Remove('timeout_seconds') } else { $rules.egress.timeout_seconds = $bad }
+                $script:LiveClientRules = $rules
+                Get-RefusalReason { New-NetworkClientRequest -Service $rules.egress.services[0] } | Should -Be 'egress-data' -Because "timeout_seconds = '$bad'"
+            }
+        } finally { $script:LiveClientRules = $saved }
+    }
+    It 'review B1: a next link is the same authority only when its parsed scheme, host and port equal the first page''s: <link> -> <same>' -ForEach @(
+        @{ link = 'https://graph.microsoft.com/v1.0/subscribedSkus?$skiptoken=page2'; same = $true },
+        @{ link = 'https://GRAPH.Microsoft.com:443/v1.0/subscribedSkus?$skiptoken=page2'; same = $true },
+        @{ link = 'https://graph.microsoft.com.example.net/v1.0/subscribedSkus'; same = $false },
+        @{ link = 'https://graph.microsoft.com.example.net:443/v1.0/subscribedSkus'; same = $false },
+        @{ link = 'http://graph.microsoft.com/v1.0/subscribedSkus'; same = $false },
+        @{ link = 'https://graph.microsoft.com:8443/v1.0/subscribedSkus'; same = $false },
+        @{ link = 'https://graph.microsoft.com@example.net/v1.0/subscribedSkus'; same = $false },
+        @{ link = 'https://example.net/?u=https://graph.microsoft.com/'; same = $false },
+        @{ link = '/v1.0/subscribedSkus?$skiptoken=page2'; same = $false },
+        @{ link = 'graph.microsoft.com/v1.0/subscribedSkus'; same = $false },
+        @{ link = ''; same = $false }
+    ) {
+        Test-LiveSameAuthority -Url "$G/subscribedSkus" -Link $link | Should -Be $same
+    }
     It 'no builder can set Authorization: the transport owns the token' {
         Get-RefusalReason { New-LiveRequest -Method 'GET' -Url 'https://graph.microsoft.com/v1.0/me' -Headers @{ Authorization = 'x' } -Resource 'graph' -What 'x' } | Should -Be 'request-header'
     }
@@ -397,6 +430,29 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         @($set.transport.Calls | Where-Object { $_.method -eq 'GET' }).Count | Should -Be $cap
         $set2 = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus"; reply = (Get-Ok '{"@odata.nextLink":"https://example.invalid/next","value":[]}') })
         Get-RefusalReason { $set2.clients.graph.ListSubscribedSkus() } | Should -Be 'paging-link'
+    }
+    It 'twin (review B1): a next link on a look-alike host (<link>) is refused paging-link, and the token never reaches it' -ForEach @(
+        @{ link = 'https://graph.microsoft.com.example.net/v1.0/subscribedSkus?$skiptoken=page2' },
+        @{ link = 'http://graph.microsoft.com/v1.0/subscribedSkus?$skiptoken=page2' },
+        @{ link = 'https://graph.microsoft.com:8443/v1.0/subscribedSkus?$skiptoken=page2' },
+        @{ link = 'https://graph.microsoft.com@example.net/v1.0/subscribedSkus?$skiptoken=page2' }
+    ) {
+        $set = New-LiveSet -Routes @(
+            @{ match = "GET $G/subscribedSkus"; reply = (Get-Ok ('{"@odata.nextLink":' + ($link | ConvertTo-Json) + ',"value":[{"skuId":"1"}]}')) },
+            @{ match = "GET $link"; reply = (Get-Ok '{"value":[{"skuId":"2"}]}') }
+        )
+        Get-RefusalReason { $set.clients.graph.ListSubscribedSkus() } | Should -Be 'paging-link'
+        $gets = @($set.transport.Calls | Where-Object { $_.method -eq 'GET' })
+        $gets.Count | Should -Be 1 -Because 'the link was refused before any request to it'
+        $gets[0].url | Should -Be "$G/subscribedSkus"
+    }
+    It 'the real next link passes the same check: the first page''s scheme, host and port (2 pages followed)' {
+        $set = New-LiveSet -Routes @(
+            @{ match = "GET $G/subscribedSkus"; reply = (Get-Ok (Get-Fixture 'subscribedSkus-page1.json')) },
+            @{ match = "GET $G/subscribedSkus?`$skiptoken=page2"; reply = (Get-Ok (Get-Fixture 'subscribedSkus-page2.json')) }
+        )
+        @($set.clients.graph.ListSubscribedSkus()).Count | Should -Be 3
+        @($set.transport.Calls | Where-Object { $_.method -eq 'GET' }).Count | Should -Be 2
     }
     It 'twin: a page without a value collection is a refusal, not an empty list' {
         $set = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus"; reply = (Get-Ok '{"unexpected":true}') })
@@ -658,5 +714,140 @@ Describe 'check 5: Network.GetEgressAddress (review N2): two independent service
         $patches[1] | Should -Match '203\.0\.113\.10'
         $patches[2] | Should -Match '"publicNetworkAccess":"Disabled"'
         @($set.transport.Calls | Where-Object { $_.url -like 'https://ststampexample.blob.core.windows.net/[?]comp=list' }).Count | Should -Be 1 -Because 'the probe ran once'
+    }
+}
+
+Describe 'review N1 and N2: no redirect is ever followed; the egress timeout is applied on the wire' {
+    BeforeAll {
+        $script:w = New-TestWorld
+        function Start-LoopbackServer {
+            # A 127.0.0.1 HttpListener served from its own runspace: 'redirect' answers every request 302 to /landed on itself
+            # (a client that followed would be seen twice); 'hang' holds every request HangSeconds before answering 200.
+            param([ValidateSet('redirect', 'hang')][string] $Mode, [int] $HangSeconds = 3)
+            $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $probe.Start()
+            try { $port = ([System.Net.IPEndPoint] $probe.LocalEndpoint).Port } finally { $probe.Stop() }
+            $listener = [System.Net.HttpListener]::new()
+            $listener.Prefixes.Add("http://127.0.0.1:$port/")
+            $listener.Start()
+            $state = [hashtable]::Synchronized(@{ Requests = 0; Stop = $false })
+            $worker = [powershell]::Create()
+            $null = $worker.AddScript({
+                param($Listener, $State, $Mode, $HangSeconds, $Port)
+                while (-not $State.Stop) {
+                    try {
+                        $t = $Listener.GetContextAsync()
+                        while (-not $t.Wait(200)) { if ($State.Stop) { return } }
+                        $ctx = $t.Result
+                    } catch { return }
+                    $State.Requests++
+                    try {
+                        if ($Mode -eq 'hang') { Start-Sleep -Seconds $HangSeconds; $ctx.Response.StatusCode = 200 }
+                        else { $ctx.Response.StatusCode = 302; $ctx.Response.RedirectLocation = "http://127.0.0.1:$Port/landed" }
+                        $ctx.Response.Close()
+                    } catch { $null = $_ }
+                }
+            }).AddArgument($listener).AddArgument($state).AddArgument($Mode).AddArgument($HangSeconds).AddArgument($port)
+            $handle = $worker.BeginInvoke()
+            return [pscustomobject]@{ Url = "http://127.0.0.1:$port/probe"; Listener = $listener; State = $state; Worker = $worker; Handle = $handle }
+        }
+        function Stop-LoopbackServer {
+            param($Server)
+            $Server.State.Stop = $true
+            try { $Server.Listener.Stop(); $Server.Listener.Close() } catch { $null = $_ }
+            try { $null = $Server.Worker.EndInvoke($Server.Handle) } catch { $null = $_ }
+            $Server.Worker.Dispose()
+        }
+        function New-RealWireClient {
+            # The transport client with the DEFAULT (real HttpClient) transport and a fixed synthetic token.
+            $provider = [pscustomobject]@{ Token = $script:StampToken }
+            $provider | Add-Member ScriptMethod Get { param([string] $Resource) if ($Resource) { $this.Token } else { $null } }
+            New-LiveTransportClient -TokenProvider $provider
+        }
+    }
+    It 'the shared HttpClient handler has AllowAutoRedirect off' {
+        $null = Get-LiveHttpClient
+        $script:LiveHttpHandler | Should -Not -BeNullOrEmpty
+        $script:LiveHttpHandler.AllowAutoRedirect | Should -BeFalse
+    }
+    It 'twin: a scripted <status> on a Graph call is the named refusal redirected; no second request is made and the message carries the Location host, not the token' -ForEach @(
+        @{ status = 301 }, @{ status = 302 }, @{ status = 303 }, @{ status = 307 }, @{ status = 308 }
+    ) {
+        $set = New-LiveSet -Routes @(
+            @{ match = "GET $G/subscribedSkus"; reply = (Get-Status $status '' @{ Location = 'https://login.example.net/moved?token=1' }) },
+            @{ match = 'GET https://login.example.net/*'; reply = (Get-Ok '{"value":[]}') }
+        )
+        Get-RefusalReason { $set.clients.graph.ListSubscribedSkus() } | Should -Be 'redirected'
+        @($set.transport.Calls | Where-Object { $_.method -eq 'GET' }).Count | Should -Be 1
+        $msg = Get-ThrownMessage { $set.clients.graph.ListSubscribedSkus() }
+        $msg | Should -Match "answered $status"
+        $msg | Should -Match 'login\.example\.net'
+        $msg | Should -Not -Match 'moved\?token'
+        $msg | Should -Not -Match ([regex]::Escape($script:StampToken))
+    }
+    It 'twin: a scripted 302 from an egress service is refused redirected (never read as unreachable or as an address)' {
+        $svc = @((Get-StampData 'live-clients').egress.services)
+        $set = New-LiveSet -Routes @(
+            @{ match = "GET $($svc[0].url)"; reply = (Get-Status 302 '' @{ Location = 'https://mirror.example.net/ip' }) },
+            @{ match = "GET $($svc[1].url)"; reply = (Get-Ok "203.0.113.10`n") }
+        )
+        Get-RefusalReason { $set.clients.network.GetEgressAddress() } | Should -Be 'redirected'
+        @($set.transport.Calls).Count | Should -Be 1 -Because 'the first service was refused before the second was asked'
+    }
+    It 'twin (real wire): a 302 served on 127.0.0.1 reaches the transport as status 302, the listener sees exactly one request, and Send-LiveRequest refuses it redirected' {
+        $server = Start-LoopbackServer -Mode 'redirect'
+        try {
+            $r = Invoke-LiveHttpTransport -Request ([ordered]@{ method = 'GET'; url = $server.Url; headers = @{}; body = $null; content_type = 'text/plain'; what = 'loopback' })
+            $r.status | Should -Be 302
+            $r.headers['Location'] | Should -Match '^http://127\.0\.0\.1:\d+/landed$'
+            $server.State.Requests | Should -Be 1 -Because 'a client that followed the hop would have asked /landed as well'
+            $client = New-RealWireClient
+            $req = New-LiveRequest -Method 'GET' -Url $server.Url -Resource 'graph' -What 'loopback'
+            Get-RefusalReason { Send-LiveRequest -Client $client -Request $req } | Should -Be 'redirected'
+            $server.State.Requests | Should -Be 2
+        } finally { Stop-LoopbackServer -Server $server }
+    }
+    It 'twin (real wire): a request''s timeout_seconds cancels the call on the wire before the server answers; a request without one is not cut short' {
+        $server = Start-LoopbackServer -Mode 'hang' -HangSeconds 3
+        try {
+            $req = [ordered]@{ method = 'GET'; url = $server.Url; headers = @{ Accept = 'text/plain' }; body = $null; content_type = 'text/plain'; what = 'egress loopback'; timeout_seconds = 1 }
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $thrown = Get-ThrownMessage { Invoke-LiveHttpTransport -Request $req }
+            $sw.Stop()
+            $thrown | Should -Match 'CanceledException|TimeoutException'
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 3 -Because 'the per-request timeout (1 s) fired before the server answered (3 s)'
+            $plain = [ordered]@{ method = 'GET'; url = $server.Url; headers = @{}; body = $null; content_type = 'text/plain'; what = 'loopback' }
+            (Invoke-LiveHttpTransport -Request $plain).status | Should -Be 200 -Because 'no timeout_seconds: the shared client timeout (100 s) applies'
+        } finally { Stop-LoopbackServer -Server $server }
+    }
+    It 'twin: a cancelled egress call (the timeout on the wire) is the named refusal egress-unreachable carrying the exception type; a data refusal from the builder keeps its own name' {
+        $svc = @((Get-StampData 'live-clients').egress.services)
+        $set = New-LiveSet -Routes @(@{ match = "GET $($svc[0].url)"; reply = { throw [System.Threading.Tasks.TaskCanceledException]::new('timed out') } })
+        Get-RefusalReason { $set.clients.network.GetEgressAddress() } | Should -Be 'egress-unreachable'
+        Get-ThrownMessage { $set.clients.network.GetEgressAddress() } | Should -Match 'TaskCanceledException'
+        $saved = $script:LiveClientRules
+        try {
+            $rules = Get-StampData 'live-clients'
+            $rules.egress.timeout_seconds = 0
+            $script:LiveClientRules = $rules
+            $set2 = New-LiveSet -Routes @()
+            Get-RefusalReason { $set2.clients.network.GetEgressAddress() } | Should -Be 'egress-data'
+            $set2.transport.Calls.Count | Should -Be 0
+        } finally { $script:LiveClientRules = $saved }
+    }
+    It 'through the seam, the egress calls carry data egress.timeout_seconds and the token and Graph calls carry none' {
+        $svc = @((Get-StampData 'live-clients').egress.services)
+        $set = New-LiveSet -Routes @(
+            @{ match = "GET $($svc[0].url)"; reply = (Get-Ok (Get-Fixture 'cloudflare-trace.txt')) },
+            @{ match = "GET $($svc[1].url)"; reply = (Get-Ok "203.0.113.10`n") },
+            @{ match = "GET $G/organization"; reply = (Get-Ok (Get-Fixture 'organization.json')) }
+        )
+        $set.clients.network.GetEgressAddress() | Should -Be '203.0.113.10'
+        $null = $set.clients.graph.GetOrganization()
+        $want = [int] (Get-StampData 'live-clients').egress.timeout_seconds
+        foreach ($c in @($set.transport.Calls)) {
+            if ($c.url -eq $svc[0].url -or $c.url -eq $svc[1].url) { $c.timeout_seconds | Should -Be $want -Because $c.url }
+            else { $c.timeout_seconds | Should -BeNullOrEmpty -Because $c.url }
+        }
     }
 }

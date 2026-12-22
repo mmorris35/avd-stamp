@@ -1,7 +1,8 @@
 # The one REST transport for the live clients (J8a). Every Graph, ARM and blob request is built as a plain request
 # object (method, url, headers without the token, body) by the client that owns it, then sent through Send-LiveRequest:
 # the token is added here, right before the wire, and never appears in a log line, a thrown message, a file or argv.
-# Rules (retry status codes, Retry-After cap, paging caps, timeout) are data/live-clients.json "http".
+# Rules (retry status codes, Retry-After cap, paging caps, timeout) are data/live-clients.json "http". Redirects are never
+# followed (AllowAutoRedirect off): any 3xx is the named refusal redirected, on the token path and the egress path alike.
 # Tests replace the transport with a scripted one (-Transport): it receives the request (with the Authorization
 # header) and answers {status; headers; body}. The default transport is one System.Net.Http.HttpClient.
 Set-StrictMode -Version Latest
@@ -60,7 +61,12 @@ function New-LiveRequest {
 function Get-LiveHttpClient {
     if (-not (Get-Variable -Name LiveHttpClient -Scope Script -ErrorAction SilentlyContinue) -or $null -eq $script:LiveHttpClient) {
         $rules = Get-LiveClientRules
-        $client = [System.Net.Http.HttpClient]::new()
+        # Review N1: no request follows a redirect on its own. A 3xx comes back as a status and is refused by name downstream
+        # (Assert-LiveNotRedirected), so a token or an egress read never silently travels to a second location.
+        $handler = [System.Net.Http.HttpClientHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $script:LiveHttpHandler = $handler
+        $client = [System.Net.Http.HttpClient]::new($handler)
         $client.Timeout = [timespan]::FromSeconds([int] $rules.http.timeout_seconds)
         $null = $client.DefaultRequestHeaders.UserAgent.TryParseAdd([string] $rules.http.user_agent)
         $script:LiveHttpClient = $client
@@ -70,9 +76,14 @@ function Get-LiveHttpClient {
 
 function Invoke-LiveHttpTransport {
     # The default transport: one HttpClient call. Returns {status; headers (name -> first value); body (string)}.
+    # A request carrying timeout_seconds (the egress GETs: data egress.timeout_seconds) is cancelled after that many seconds;
+    # the others run under the client's http.timeout_seconds.
     param([Parameter(Mandatory)] $Request)
     $client = Get-LiveHttpClient
     $msg = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Request.method), [uri] $Request.url)
+    $cts = [System.Threading.CancellationTokenSource]::new()
+    $perRequest = Get-LiveField $Request 'timeout_seconds'
+    if ($null -ne $perRequest) { $cts.CancelAfter([timespan]::FromSeconds([int] $perRequest)) }
     try {
         foreach ($k in @($Request.headers.Keys)) {
             if ($k -ieq 'Content-Type') { continue }
@@ -81,15 +92,43 @@ function Invoke-LiveHttpTransport {
         if ($null -ne $Request.body -and $Request.method -ne 'GET') {
             $msg.Content = [System.Net.Http.StringContent]::new([string] $Request.body, [System.Text.Encoding]::UTF8, [string] $Request.content_type)
         }
-        $response = $client.SendAsync($msg).GetAwaiter().GetResult()
+        $response = $client.SendAsync($msg, $cts.Token).GetAwaiter().GetResult()
         try {
             $headers = @{}
             foreach ($h in $response.Headers) { $headers[[string] $h.Key] = [string] (@($h.Value) | Select-Object -First 1) }
             foreach ($h in $response.Content.Headers) { $headers[[string] $h.Key] = [string] (@($h.Value) | Select-Object -First 1) }
-            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $body = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
             return [ordered]@{ status = [int] $response.StatusCode; headers = $headers; body = $body }
         } finally { $response.Dispose() }
-    } finally { $msg.Dispose() }
+    } finally { $msg.Dispose(); $cts.Dispose() }
+}
+
+function Assert-LiveNotRedirected {
+    # Review N1: a 3xx answer is the named refusal redirected. The transport never follows a hop, so the status reaches here;
+    # the message names the status and the Location host only, never the token, the body or the full target.
+    param([Parameter(Mandatory)] $Response, [Parameter(Mandatory)][string] $What)
+    $status = [int] $Response.status
+    if ($status -lt 300 -or $status -ge 400) { return }
+    $where = 'no Location header'
+    $location = Get-LiveResponseHeader -Response $Response -Name 'Location'
+    if ($location) {
+        $target = $null
+        $where = if ([uri]::TryCreate([string] $location, [System.UriKind]::Absolute, [ref] $target)) { "Location host $($target.DnsSafeHost)" } else { 'a relative Location' }
+    }
+    throw (New-Refusal 'redirected' "refused: $What answered $status ($where); redirects are never followed")
+}
+
+function Test-LiveSameAuthority {
+    # Review B1: whether $Link is an absolute URL on the same scheme, host and port as $Url, compared on the PARSED parts
+    # (a string prefix lets https://graph.microsoft.com.example.net through). A relative or unparsable link is not the same.
+    param([Parameter(Mandatory)][string] $Url, [AllowNull()][AllowEmptyString()][string] $Link)
+    $origin = $null
+    $target = $null
+    if (-not [uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref] $origin)) { return $false }
+    if (-not [uri]::TryCreate([string] $Link, [System.UriKind]::Absolute, [ref] $target)) { return $false }
+    return ($target.Scheme -eq $origin.Scheme) -and
+        [string]::Equals($target.DnsSafeHost, $origin.DnsSafeHost, [System.StringComparison]::OrdinalIgnoreCase) -and
+        ($target.Port -eq $origin.Port)
 }
 
 function Get-LiveResponseHeader {
@@ -143,6 +182,7 @@ function Send-LiveRequest {
         try { $response = & $Client.Transport $wire }
         catch { throw (New-Refusal 'request-failed' "refused: $($Request.what) ($($Request.method) $(($Request.url -split '\?')[0])) could not be sent: $($_.Exception.GetType().Name)") }
         finally { $wire.headers['Authorization'] = $null; $wire = $null }
+        Assert-LiveNotRedirected -Response $response -What $Request.what
         $status = [int] $response.status
         if ($status -ge 200 -and $status -lt 300) { return $response }
         if ($Expect -contains $status) { return $response }
@@ -212,7 +252,7 @@ function Invoke-LivePagedList {
         if ([string]::IsNullOrWhiteSpace([string] $link)) { $next = $null }
         else {
             $base = ([uri] $Request.url).GetLeftPart([System.UriPartial]::Authority)
-            if (-not ([string] $link).StartsWith($base, [System.StringComparison]::Ordinal)) { throw (New-Refusal 'paging-link' "refused: $($Request.what) gave a next link outside $base") }
+            if (-not (Test-LiveSameAuthority -Url $Request.url -Link ([string] $link))) { throw (New-Refusal 'paging-link' "refused: $($Request.what) gave a next link outside $base (scheme, host and port must match)") }
             $next = New-LiveRequest -Method 'GET' -Url ([string] $link) -Headers $Request.headers -Resource $Request.resource -What "$($Request.what) (page $($pages + 1))"
         }
     }

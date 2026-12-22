@@ -11,17 +11,23 @@ function Get-EgressServices {
 }
 
 function New-NetworkClientRequest {
-    # The one request builder for the Network client: an anonymous GET to one named service.
+    # The one request builder for the Network client: an anonymous GET to one named service, cancelled after the data
+    # egress.timeout_seconds (review N2: the shared client's http.timeout_seconds is for Graph, ARM and blob calls).
     param([Parameter(Mandatory)] $Service)
     $url = [string] $Service.url
     if (-not $url.StartsWith('https://', [System.StringComparison]::Ordinal)) { throw (New-Refusal 'egress-data' "refused: egress service '$($Service.name)' is not https") }
-    return [ordered]@{ method = 'GET'; url = $url; headers = @{ Accept = 'text/plain' }; body = $null; content_type = 'text/plain'; what = "egress $($Service.name)" }
+    $timeout = 0
+    if (-not [int]::TryParse([string] (Get-LiveField (Get-LiveClientRules).egress 'timeout_seconds'), [ref] $timeout) -or $timeout -lt 1) {
+        throw (New-Refusal 'egress-data' "refused: data/live-clients.json egress.timeout_seconds must be a whole number of seconds, at least 1")
+    }
+    return [ordered]@{ method = 'GET'; url = $url; headers = @{ Accept = 'text/plain' }; body = $null; content_type = 'text/plain'; what = "egress $($Service.name)"; timeout_seconds = $timeout }
 }
 
 function ConvertFrom-EgressAnswer {
     # The address a service answered, or a named refusal: a non-IPv4 answer (text, IPv6, an error page) is never used.
     param([Parameter(Mandatory)] $Service, [Parameter(Mandatory)] $Response)
     $name = [string] $Service.name
+    Assert-LiveNotRedirected -Response $Response -What "egress service $name"
     if ([int] $Response.status -ne 200) { throw (New-Refusal 'egress-unreachable' "refused: egress service $name answered HTTP $($Response.status)") }
     $text = [string] $Response.body
     $answer = switch ([string] $Service.format) {
@@ -41,7 +47,8 @@ function New-LiveNetworkClient {
     $network | Add-Member ScriptMethod GetEgressAddress {
         $answers = [ordered]@{}
         foreach ($svc in @(Get-EgressServices)) {
-            try { $response = & $this.Transport.Transport (New-NetworkClientRequest -Service $svc) }
+            $request = New-NetworkClientRequest -Service $svc   # its own refusals (egress-data) keep their name: only the wire is caught below
+            try { $response = & $this.Transport.Transport $request }
             catch { throw (New-Refusal 'egress-unreachable' "refused: egress service $($svc.name) could not be reached: $($_.Exception.GetType().Name)") }
             $answers[[string] $svc.name] = ConvertFrom-EgressAnswer -Service $svc -Response $response
         }
