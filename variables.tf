@@ -98,8 +98,14 @@ variable "ca_enforced" {
 }
 
 variable "vm_device_ids" {
-  description = "Entra device id(s) of the stamped session host VM: the device-class block-all policy excludes them by filter (design section 13)."
+  description = "Optional: Entra device id(s) of the stamped session host VM, excluded by the device-class block-all filter (design section 13). Empty is allowed at plan and apply (the policies are report-only, so the filter has no effect yet; the VM clause is then omitted from the rule); stamp enforce refuses unless the list is non-empty and equals the device id(s) Graph holds for the stamp's VM."
   type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for v in var.vm_device_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", v))])
+    error_message = "every vm_device_ids entry must be a device id GUID."
+  }
 }
 
 variable "operator_user_object_id" {

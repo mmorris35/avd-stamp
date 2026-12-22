@@ -327,3 +327,69 @@ Describe 'review C1 (b): not enforced, Security Defaults off from before the sta
         (Get-LatestReadback $w).refusal | Should -BeNullOrEmpty
     }
 }
+
+Describe 'J9: vm_device_ids is optional until enforce, then must equal the device id Graph holds for the VM (J8b owner review point 1, design 13)' {
+    BeforeEach { $script:w = Initialize-StampedWorld }
+    It 'twin: an empty vm_device_ids refuses enforce by name before any write (CA still report-only, Security Defaults still on)' {
+        Set-TestValues -World $w -Changes @{ vm_device_ids = @() }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-ids-empty'
+        $s = Read-FakeState
+        @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -ne 'enabledForReportingButNotEnforced' }).Count | Should -Be 0
+        $s.singletons[$SdUrl].isEnabled | Should -BeTrue
+        @($s.calls | Where-Object { $_ -like 'tfvar TF_VAR_ca_enforced=true' }).Count | Should -Be 0
+    }
+    It 'twin: a values file without vm_device_ids refuses enforce the same way' {
+        Set-TestValues -World $w -Changes @{ vm_device_ids = $null }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-ids-empty'
+    }
+    It 'twin: a vm_device_ids that is not the device id Graph holds for the VM refuses naming both ids and the VM, before any write' {
+        Set-TestValues -World $w -Changes @{ vm_device_ids = @('99999999-9999-9999-9999-999999999999') }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-mismatch'
+        $r.output | Should -Match '99999999-9999-9999-9999-999999999999'
+        $r.output | Should -Match '55555555-5555-5555-5555-555555555555'
+        $r.output | Should -Match 'vm-stamp-01'
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
+    }
+    It 'twin: a second id next to the right one is a mismatch too (the sets must be equal)' {
+        Set-TestValues -World $w -Changes @{ vm_device_ids = @('55555555-5555-5555-5555-555555555555', '99999999-9999-9999-9999-999999999999') }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-mismatch'
+    }
+    It 'twin: the VM registered no Entra device refuses by name' {
+        Edit-FakeState { param($s) $s.devices = @() }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-missing'
+    }
+    It 'a vm_device_ids equal to the device id Graph holds passes, in any letter case, and the read-back names it' {
+        Set-TestValues -World $w -Changes @{ vm_device_ids = @('55555555-5555-5555-5555-555555555555'.ToUpperInvariant()) }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match 'values vm_device_ids equal the Entra device id'
+        @((Read-FakeState).calls | Where-Object { $_ -like 'tfvar TF_VAR_ca_enforced=true' }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'J9: plan and apply with an empty vm_device_ids pass (the list is optional until enforce)' {
+    It 'plan then apply with vm_device_ids [] : exit 0 both, every stamped policy report-only' {
+        $w = New-TestWorld
+        Set-TestValues -World $w -Changes @{ vm_device_ids = @() }
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
+        $a.exit | Should -Be 0 -Because $a.output
+        @((Read-FakeState).ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -ne 'enabledForReportingButNotEnforced' }).Count | Should -Be 0
+    }
+    It 'plan then apply with no vm_device_ids key at all: exit 0 both' {
+        $w = New-TestWorld
+        Set-TestValues -World $w -Changes @{ vm_device_ids = $null }
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+    }
+}

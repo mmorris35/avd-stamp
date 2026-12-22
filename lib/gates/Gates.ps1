@@ -4,7 +4,8 @@
 # What this file reads, and who can edit it (rule 7):
 #   data/gates.json, data/breakglass.json, data/ca-templates.json, data/auth-strength.json, data/intune.json
 #                                 reviewed pull request only
-#   the operator's values file   the operator (never committed); a missing key refuses by name
+#   the operator's values file   the operator (never committed); a missing key refuses by name; emergency_group_id is
+#                                 cross-checked against the group found by name (J9)
 #   az account show              the operator's own CLI sign-in
 #   Graph: subscribedSkus, groups and their members, Conditional Access policies, authentication strengths, Intune policies
 #                                 the tenant, read through the stamp identity's application permissions
@@ -79,19 +80,25 @@ function Assert-LicencesPresent {
 }
 
 function Assert-EmergencyGroupReady {
-    # Design 3.1 and 9: the emergency group exists, is unique, and has at least the data minimum of members. Returns @{ id; members }.
-    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback)
+    # Design 3.1 and 9: the emergency group exists, is unique, has at least the data minimum of members, and (J9, J8b owner
+    # review point 2) its id equals the values file's emergency_group_id, the id Terraform excludes from every policy: the
+    # group found by name and the group the policies exclude must be the same object, or refuse naming both. Returns @{ id; members }.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
     $bg = Get-StampData 'breakglass'
     $minimum = [int] (Get-StampData 'ca-templates').emergency_group.minimum_members
     $name = [string] $bg.group_display_name
+    $want = Get-RequiredValue -V $V -Key 'emergency_group_id'
     $groups = @($Graph.FindGroupByDisplayName($name))
     if ($groups.Count -eq 0) { throw (New-Refusal 'emergency-group-missing' "refused: no group named '$name' exists; run stamp breakglass -Create under the operator's sign-in first (design 3.1)") }
     if ($groups.Count -gt 1) { throw (New-Refusal 'emergency-group-ambiguous' "refused: $($groups.Count) groups are named '$name'; the emergency group must be unique") }
     $id = [string] (Get-ReadbackField -Object $groups[0] -Name 'id')
+    if ($id -ine $want) {
+        throw (New-Refusal 'emergency-group-id-mismatch' "refused: the group named '$name' has id $id, but the values file's emergency_group_id is $want; the policies would exclude a group that is not the break-glass group found by name (design 3.1). Fix the values file or the group, then plan again")
+    }
     $members = @($Graph.ListGroupMembers($id) | Where-Object { $null -ne $_ })
     if ($members.Count -lt $minimum) { throw (New-Refusal 'emergency-group-short' "refused: the emergency group has $($members.Count) member(s), minimum $minimum (data/ca-templates.json emergency_group)") }
     $Readback.counts.breakglass_members = $members.Count
-    Write-StampLog "emergency group: present with $($members.Count) member(s) (minimum $minimum)"
+    Write-StampLog "emergency group: present with $($members.Count) member(s) (minimum $minimum); id $id equals the values file's emergency_group_id"
     return [ordered]@{ id = $id; members = $members }
 }
 
@@ -143,7 +150,7 @@ function Invoke-PlanGates {
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
     Assert-SignedInAccount -Arm $Clients.arm -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
-    Assert-EmergencyGroupReady -Graph $Clients.graph -Readback $Readback | Out-Null
+    Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null
     Assert-OperatorInStampAdminGroup -Graph $Clients.graph -V $V
     Assert-NoNameConflicts -Graph $Clients.graph -Current $Current
     $Readback.counts.gates_passed = 5

@@ -128,10 +128,28 @@ Describe 'permission profiles in the plan (fleet identity design v2 sections 1 a
         $script:Frozen = Join-Path $PSScriptRoot 'fixtures' 'identity-permissions.32d56b0.json'
         $script:PlanArgs = @{ DisplayName = 'stamp identity (test)'; Certificate = $script:Pair.Info.Certificate; SubscriptionId = $script:TestSubscriptionId; ResourceGroupName = 'rg-stamp-test' }
     }
-    It 'product: the plan is byte for byte the one the 32d56b0 code built from the 32d56b0 data, by default and with -Profile product' {
+    It 'product: the plan is byte for byte the one the 32d56b0 code built from the 32d56b0 data plus exactly one step, the J9 Device.Read.All grant, by default and with -Profile product' {
+        # J9 added Device.Read.All to the product profile (the enforce gate reads the VM's device). The frozen plan is the
+        # 32d56b0 product plan; today's plan must equal it once that ONE grant step is removed, and must carry exactly that step.
+        $deviceReadAll = '7438b122-aefc-4978-80ed-43db9fcc7715'
+        function Remove-DeviceGrant {
+            param($Plan)
+            $extra = @($Plan.Steps | Where-Object { $_.Purpose -eq 'Grant application permission Device.Read.All (admin consent as an app role assignment)' })
+            $extra.Count | Should -Be 1
+            [string] $extra[0].Body.appRoleId | Should -Be $deviceReadAll
+            $extra[0].SaveAs | Should -Be 'grant:Device.Read.All'
+            $Plan.Steps = @($Plan.Steps | Where-Object { $_.SaveAs -ne 'grant:Device.Read.All' })
+            # The application body lists the same permission under requiredResourceAccess (one Role entry): remove exactly that one.
+            $app = @($Plan.Steps | Where-Object { $_.SaveAs -eq 'application' })[0]
+            $access = @($app.Body.requiredResourceAccess[0].resourceAccess)
+            @($access | Where-Object { [string] $_.id -eq $deviceReadAll }).Count | Should -Be 1
+            $app.Body.requiredResourceAccess[0].resourceAccess = @($access | Where-Object { [string] $_.id -ne $deviceReadAll })
+            return $Plan
+        }
         $then = New-IdentityBootstrapPlan32d56b0 @PlanArgs -PermissionsPath $script:Frozen | ConvertTo-Json -Depth 12
-        $default = New-IdentityBootstrapPlan @PlanArgs | ConvertTo-Json -Depth 12
-        $named = New-IdentityBootstrapPlan @PlanArgs -Profile product | ConvertTo-Json -Depth 12
+        $then | Should -Not -Match $deviceReadAll -Because 'the frozen plan predates J9'
+        $default = Remove-DeviceGrant (New-IdentityBootstrapPlan @PlanArgs) | ConvertTo-Json -Depth 12
+        $named = Remove-DeviceGrant (New-IdentityBootstrapPlan @PlanArgs -Profile product) | ConvertTo-Json -Depth 12
         $then.Length | Should -BeGreaterThan 1000
         $default | Should -BeExactly $then
         $named | Should -BeExactly $then

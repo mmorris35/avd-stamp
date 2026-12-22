@@ -69,6 +69,27 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'emergency-group-missing'
     }
+    It 'twin (J9, J8b review point 2): a values emergency_group_id that is not the id of the group found by name refuses naming both ids, before any plan' {
+        Set-TestValues -World $w -Changes @{ emergency_group_id = '34343434-3434-3434-3434-343434343434' }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'emergency-group-id-mismatch'
+        $r.output | Should -Match '12121212-1212-1212-1212-121212121212'
+        $r.output | Should -Match '34343434-3434-3434-3434-343434343434'
+        @((Read-FakeState).calls | Where-Object { $_ -like 'plan:*' }).Count | Should -Be 0
+    }
+    It 'twin (J9): a values file without emergency_group_id refuses by name' {
+        Set-TestValues -World $w -Changes @{ emergency_group_id = '' }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'values-missing-key'
+        $r.output | Should -Match "'emergency_group_id'"
+    }
+    It 'a values emergency_group_id equal to the group found by name passes (the id is named in the log)' {
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match 'id 12121212-1212-1212-1212-121212121212 equals the values file'
+    }
     It 'twin: an emergency group with one member (below the data minimum) refuses naming the counts' {
         Edit-FakeState { param($s) foreach ($g in $s.groups) { if ($g.displayName -eq 'Emergency Access') { $g.members = @($g.members[0]) } } }
         $r = Invoke-Stamp -Verb plan -Values $w.values

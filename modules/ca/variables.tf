@@ -22,12 +22,13 @@ variable "authentication_strength_policy_id" {
 }
 
 variable "vm_device_ids" {
-  description = "Entra device id(s) of the stamped session host VM, matched by the device-class block-all filter (design v1k section 13)."
+  description = "Entra device id(s) of the stamped session host VM, matched by the device-class block-all filter (design v1k section 13). Empty is allowed: the rule is then rendered without the deviceId clause (data device_class.rule_template_no_vm), never with an empty list."
   type        = list(string)
+  default     = []
 
   validation {
-    condition     = length(var.vm_device_ids) > 0 && alltrue([for v in var.vm_device_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", v))])
-    error_message = "vm_device_ids must hold at least one device id GUID."
+    condition     = alltrue([for v in var.vm_device_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", v))])
+    error_message = "every vm_device_ids entry must be a device id GUID."
   }
 }
 

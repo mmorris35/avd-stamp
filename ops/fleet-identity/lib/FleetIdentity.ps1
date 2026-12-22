@@ -1,8 +1,8 @@
 # Fleet-test identity tools (fleet identity design v2, sections 2, 4 and 5). Dot-sourced by
 # Invoke-FleetIdentityBootstrap.ps1, Remove-FleetIdentity.ps1 and the tests. Every Graph and ARM call goes through a
-# client object with Invoke(method, url, bodyJson) and AccountShow(): lib/identity/AzRestClient.ps1 live (az rest under
-# the operator's own sign-in; this code never signs in and never sees a token), tests/pester/fakes/FleetIdentityAzure.ps1
-# in tests. Rules are data/fleet-identity.json, data/identity-permissions.json and data/avd.json "rehearsal"; tenant
+# client object with Invoke(method, url, bodyJson), List(url) and AccountShow(): lib/identity/BootstrapClient.ps1 live (the
+# one REST transport, lib/clients/Http.ps1, with the operator's own delegated token held by lib/clients; this code never
+# signs in and never sees a token), tests/pester/fakes/FleetIdentityAzure.ps1 in tests. Rules are data/fleet-identity.json, data/identity-permissions.json and data/avd.json "rehearsal"; tenant
 # values are the operator's private values file (outside the repo).
 #
 # Endpoints (Learn):
@@ -32,7 +32,7 @@ $script:FleetRepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' '..')).
 . (Join-Path $script:FleetRepoRoot 'lib' 'Common.ps1')
 . (Join-Path $script:FleetRepoRoot 'lib' 'Confirm.ps1')
 . (Join-Path $script:FleetRepoRoot 'lib' 'identity' 'BootstrapPlan.ps1')
-. (Join-Path $script:FleetRepoRoot 'lib' 'identity' 'AzRestClient.ps1')
+. (Join-Path $script:FleetRepoRoot 'lib' 'identity' 'BootstrapClient.ps1')
 
 $script:FleetGraph = 'https://graph.microsoft.com/v1.0'
 $script:FleetArm = 'https://management.azure.com'
@@ -110,20 +110,10 @@ function Assert-FleetAccount {
 }
 
 function Get-FleetList {
-    # A Graph or ARM list, following @odata.nextLink (Graph) and nextLink (ARM). Callers wrap the result in @().
+    # A Graph or ARM list to its end through the client's List (live: lib/clients/Http.ps1 Invoke-LivePagedList, the one
+    # place that follows @odata.nextLink and nextLink under the data paging caps). Callers wrap the result in @().
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $Url)
-    $items = [System.Collections.Generic.List[object]]::new()
-    $next = $Url
-    $pages = 0
-    while ($next) {
-        $pages++
-        if ($pages -gt 100) { throw (New-Refusal 'fleet-list-too-long' "more than 100 pages from $(($Url -split '\?')[0])") }
-        $r = $Client.Invoke('GET', $next, $null)
-        foreach ($item in @(Get-FleetProperty $r 'value')) { if ($null -ne $item) { $items.Add($item) } }
-        $next = [string] (Get-FleetProperty $r '@odata.nextLink')
-        if (-not $next) { $next = [string] (Get-FleetProperty $r 'nextLink') }
-    }
-    return $items.ToArray()
+    return @($Client.List($Url) | Where-Object { $null -ne $_ })
 }
 
 function Get-FleetUrls {

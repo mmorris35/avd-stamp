@@ -4,8 +4,9 @@
   "values_keys": {
     "comment": "Keys the gates read from the operator's values file, by gate. A missing key is a named refusal (values-missing-key).",
     "account_guard": ["tenant_id", "subscription_id"],
+    "emergency_group": ["emergency_group_id"],
     "operator": ["stamp_admin_group_id", "operator_user_object_id"],
-    "enforce": ["device_group_id"],
+    "enforce": ["device_group_id", "vm_device_ids"],
     "verify_clean": ["resource_group_name"]
   },
   "account_guard": {
@@ -52,6 +53,12 @@
     "ca_state_owner": "Review B1 (fix round): Terraform is the ONLY writer of Conditional Access state. The root input ca_enforced (TF_VAR_ca_enforced) sets every stamped policy's state: enabled when true, report-only when false (modules/ca precondition). The wrapper never PATCHes a policy. enforce applies the CA stage (data/ca-templates.json apply, the same stage stamp apply runs first) with ca_enforced=true and reads the policies back; undo applies it with false. The flag is persisted in the stamp's current record (state_dir/current.json, 'enforced'), written by enforce and carried forward by every apply, so a plain stamp apply after enforce plans no change to CA state. Every terraform run carries the variable, including the singletons stage: -target=module.tenant_singletons pulls module.ca in as a dependency (ca_mfa_policy_id), so a run without it would revert the policies.",
     "apply_revert_guard": "stamp apply refuses by name (apply-would-revert-ca) when the record says not enforced but a stamped policy reads enabled: the record and the tenant disagree, and applying would silently return the policies to report-only with Security Defaults possibly off. Review C1: it also refuses by name (apply-would-reenable-ca-mfa) when the record says enforced but the stamp's MFA policy (ca_mfa_template) does not read enabled: Security Defaults is held off, the tenant is without MFA, and the CA stage would silently re-enable a policy someone set back to report-only by hand. The same rule is in Terraform (modules/tenant-singletons precondition on ca_enforced), read live on every plan; neither is keyed on Security Defaults off alone, so a tenant that had it off before the stamp and is not enforced still applies.",
     "intune_assign_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicy-assign?view=graph-rest-beta (POST /deviceManagement/deviceCompliancePolicies/{id}/assign {assignments:[{target}]}, 200; application DeviceManagementConfiguration.ReadWrite.All); settings catalog: POST /deviceManagement/configurationPolicies/{id}/assign (same body and permission)",
+    "vm_device": {
+      "comment": "J9 (J8b owner review point 1; design 13): vm_device_ids is optional at plan and apply, where the policies are report-only and the device filter has no effect; with the list empty the block-all exclude rule is rendered without a deviceId clause (data/ca-templates.json device_class.rule_template_no_vm). Enforce refuses by name unless the list is non-empty AND equals, as a set, the Entra deviceId(s) read back for the stamp's VM(s): the ARM stamp listing (verify_clean.tag_key, type resource_type) gives the VM name(s); GET /devices?$filter=displayName eq '<name>' gives each device's deviceId, the value the filter attribute device.deviceId compares (not the directory object id). An Entra-joined Azure VM registers a device whose displayName is the VM's computer name.",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/device-list?view=graph-rest-1.0",
+      "device_id_learn": "https://learn.microsoft.com/en-us/graph/api/resources/device?view=graph-rest-1.0 (deviceId: identifier set by Azure Device Registration Service at registration; id: the directory object id)",
+      "resource_type": "Microsoft.Compute/virtualMachines"
+    },
     "security_defaults_stage": {
       "comment": "The ONE place Security Defaults goes off: a terraform apply targeted at the singletons module with allow_change, after the CA MFA policy read back enabled. The module's own precondition (N1) refuses the switch unless the policy reads enabled through Graph.",
       "name": "singletons",

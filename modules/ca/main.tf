@@ -34,9 +34,12 @@ locals {
   }
 
   # The device-class filter, rendered from data exactly as section 13 writes it (an OR between the Autopilot clause
-  # and the VM clause; an AND would make the VM's own exclusion match nothing).
-  dc = local.ca_data.device_class
-  device_rule = replace(replace(replace(replace(local.dc.rule_template,
+  # and the VM clause; an AND would make the VM's own exclusion match nothing). With no VM id yet (J9: vm_device_ids is
+  # optional until enforce) the data template WITHOUT the VM clause is rendered: the filter syntax has no empty list
+  # (data device_class.syntax_learn), so `device.deviceId -in []` is never written.
+  dc                   = local.ca_data.device_class
+  device_rule_template = length(var.vm_device_ids) > 0 ? local.dc.rule_template : local.dc.rule_template_no_vm
+  device_rule = replace(replace(replace(replace(local.device_rule_template,
     "PROFILES", join(", ", [for p in local.dc.autopilot_profile_names : "\"${p}\""])),
     "TRUST", local.dc.trust_type),
     "OS", local.dc.operating_system),

@@ -174,3 +174,22 @@ run "malformed_tenant_id_is_refused" {
 
   expect_failures = [var.tenant_id]
 }
+
+# J9: vm_device_ids is optional at plan and apply; the root plans with an empty list and the filter carries no deviceId term.
+run "root_plans_with_no_vm_device_ids" {
+  command = plan
+
+  variables {
+    vm_device_ids = []
+  }
+
+  assert {
+    condition     = module.ca.device_filter_rule == "(device.enrollmentProfileName -in [\"Stamp Autopilot\"] -and device.trustType -eq \"AzureAD\" -and device.operatingSystem -eq \"Windows\")"
+    error_message = "with no VM id the device filter is the data template without the VM clause"
+  }
+
+  assert {
+    condition     = alltrue([for k, st in module.ca.policy_states : st == "enabledForReportingButNotEnforced"])
+    error_message = "every stamped policy must be report-only"
+  }
+}

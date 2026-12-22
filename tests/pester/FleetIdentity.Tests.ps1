@@ -293,9 +293,9 @@ Describe 'the scripts and lib never sign in or touch a token' {
             $code | Should -Not -Match '(?i)\baz login|get-access-token|Connect-(Mg|Az)|Invoke-RestMethod|Invoke-WebRequest|Bearer ' -Because $f.Name
         }
     }
-    It 'both scripts build the live client (az rest) and nothing else' {
+    It 'both scripts build the live client (the one transport) and nothing else' {
         foreach ($n in 'Invoke-FleetIdentityBootstrap.ps1', 'Remove-FleetIdentity.ps1') {
-            (Get-Content -LiteralPath (Join-Path $Ops $n) -Raw) | Should -Match 'New-AzRestClient'
+            (Get-Content -LiteralPath (Join-Path $Ops $n) -Raw) | Should -Match 'New-BootstrapClient'
         }
     }
 }

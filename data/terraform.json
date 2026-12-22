@@ -56,7 +56,7 @@
       "emergency_group_id": { "values_key": "emergency_group_id", "required": true, "kind": "string" },
       "stamp_admin_group_id": { "values_key": "stamp_admin_group_id", "required": true, "kind": "string" },
       "device_group_id": { "values_key": "device_group_id", "required": true, "kind": "string" },
-      "vm_device_ids": { "values_key": "vm_device_ids", "required": true, "kind": "list" },
+      "vm_device_ids": { "values_key": "vm_device_ids", "required": false, "kind": "list" },
       "resource_group_name": { "values_key": "resource_group_name", "required": true, "kind": "string" },
       "location": { "values_key": "location", "required": false, "kind": "string" },
       "operator_user_object_id": { "values_key": "operator_user_object_id", "required": false, "kind": "string" },

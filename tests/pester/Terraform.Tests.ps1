@@ -205,12 +205,22 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match "1\.14\.0.*pins $([regex]::Escape($script:Rules.cli.version))"
         @($tf.Calls | ForEach-Object { $_.verb }) | Should -Be @('version', 'version')
     }
-    It 'a required root input missing from the values file (vm_device_ids) refuses by name before any process starts' {
+    It 'a required root input missing from the values file (device_group_id) refuses by name before any process starts' {
         $tf = New-ScriptedTerraform
-        $set = New-TfSet -Values (New-TfValues -Changes @{ vm_device_ids = $null }) -Terraform $tf
+        $set = New-TfSet -Values (New-TfValues -Changes @{ device_group_id = $null }) -Terraform $tf
         Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'values-missing-key'
-        Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match "'vm_device_ids'"
+        Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match "'device_group_id'"
         $tf.Calls.Count | Should -Be 0
+    }
+    It 'J9: vm_device_ids is optional: absent passes no TF_VAR_vm_device_ids (the root default applies), an empty list passes []' {
+        $rules = (Get-StampData 'terraform').root_variables.variables
+        [bool] $rules['vm_device_ids'].required | Should -BeFalse
+        $absent = Get-TerraformRootVariables -Values (New-TfValues -Changes @{ vm_device_ids = $null })
+        $absent.Contains('TF_VAR_vm_device_ids') | Should -BeFalse
+        $empty = Get-TerraformRootVariables -Values (New-TfValues -Changes @{ vm_device_ids = @() })
+        $empty['TF_VAR_vm_device_ids'] | Should -Be '[]'
+        $one = Get-TerraformRootVariables -Values (New-TfValues)
+        $one['TF_VAR_vm_device_ids'] | Should -Be '["66666666-6666-6666-6666-666666666666"]'
     }
     It 'a values terraform_path that names no file refuses by name (terraform-missing) with no process started; the resolved binary is what the start info runs' {
         $tf = New-ScriptedTerraform

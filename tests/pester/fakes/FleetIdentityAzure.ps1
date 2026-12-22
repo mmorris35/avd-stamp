@@ -5,7 +5,7 @@
 Set-StrictMode -Version Latest
 
 function ConvertTo-FakeObject {
-    # Responses come back the way ConvertFrom-Json gives them from az rest: pscustomobjects.
+    # Responses come back the way ConvertFrom-Json gives them from the live client: pscustomobjects.
     param($Value)
     if ($null -eq $Value) { return $null }
     return ($Value | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20)
@@ -42,6 +42,19 @@ function New-FakeFleetAzure {
     $fake | Add-Member -MemberType ScriptMethod -Name AccountShow -Value {
         $this.AccountCalls++
         return (ConvertTo-FakeObject $this.State.account)
+    }
+    $fake | Add-Member -MemberType ScriptMethod -Name List -Value {
+        # The live client's List: every page's value rows, following @odata.nextLink / nextLink (the fake never pages, so one GET).
+        param([string] $Url)
+        $rows = [System.Collections.Generic.List[object]]::new()
+        $next = $Url
+        while ($next) {
+            $r = $this.Invoke('GET', $next, $null)
+            foreach ($item in @($r.value)) { if ($null -ne $item) { $rows.Add($item) } }
+            $next = $null
+            foreach ($k in '@odata.nextLink', 'nextLink') { if ($r.PSObject.Properties[$k] -and $r.$k) { $next = [string] $r.$k } }
+        }
+        return @($rows.ToArray())
     }
     $fake | Add-Member -MemberType ScriptMethod -Name Invoke -Value {
         param([string] $Method, [string] $Url, [string] $BodyJson)
