@@ -16,7 +16,7 @@ jobs:
         run: python3 ci/test_neutral_names.py && python3 ci/test_repo_gate.py
       - name: Repo gate (state, tfvars, practice ids)
         run: python3 ci/repo_gate.py --tree
-      - name: One REST transport (J9): twins, then no CLI REST path outside tests/ (count asserted)
+      - name: One REST transport (J9) - twins, then no CLI REST path outside tests/ (count asserted)
         run: python3 ci/test_one_transport.py && python3 ci/one_transport.py --tree
       - name: Names in tree and commit messages
         env:
