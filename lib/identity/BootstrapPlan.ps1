@@ -2,7 +2,7 @@
 # single-tenant app registration with ONE certificate credential and NO password credential, its service principal,
 # the application-permission grants from data/identity-permissions.json, and the resource-group role assignments.
 # This file builds and executes the plan against a client object; it makes no call itself. The live client is
-# lib/identity/AzRestClient.ps1 (az rest under the operator's own sign-in); tests use tests/pester/fakes/IdentityGraph.ps1.
+# lib/identity/BootstrapClient.ps1 (the one REST transport under the operator's own sign-in); tests use tests/pester/fakes/IdentityGraph.ps1.
 # Fleet identity design v2 section 1: the plan takes a permission PROFILE from data (default 'product', unchanged);
 # 'fleet-test' adds a subscription-scope custom role (section 2). There is no second bootstrap path.
 Set-StrictMode -Version Latest

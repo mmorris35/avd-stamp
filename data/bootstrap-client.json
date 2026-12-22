@@ -1,0 +1,23 @@
+{
+  "comment": "The live client for the identity bootstrap plan and the fleet identity tools (lib/identity/BootstrapClient.ps1, fleet identity design v2 section 6; J9 one transport). Every request goes through lib/clients/Http.ps1 Send-LiveRequest with the operator's own delegated token (az account get-access-token per resource, in memory). endpoints: the only URL prefixes the client will call, each mapped to the token resource it needs; anything else is refused before a request is built. methods: the only HTTP methods. retry: a role assignment made seconds after its service principal was created can fail with PrincipalNotFound while the directory replicates; only the error codes listed here are retried, the stated number of times, sleeping the stated seconds (throttling, Retry-After and the paging caps are data/live-clients.json http).",
+  "learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token",
+  "endpoints": {
+    "https://graph.microsoft.com/v1.0/": "graph",
+    "https://management.azure.com/": "arm"
+  },
+  "methods": [
+    "GET",
+    "PUT",
+    "POST",
+    "PATCH",
+    "DELETE"
+  ],
+  "retry": {
+    "error_codes": [
+      "PrincipalNotFound"
+    ],
+    "attempts": 6,
+    "wait_seconds": 10,
+    "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/troubleshooting#symptom---assigning-a-role-to-a-new-principal-sometimes-fails"
+  }
+}

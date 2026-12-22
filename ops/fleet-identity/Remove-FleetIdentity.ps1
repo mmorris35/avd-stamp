@@ -16,7 +16,7 @@ $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'lib' 'FleetIdentity.ps1')
 
 try {
-    $null = Remove-FleetIdentity -Client (New-AzRestClient) -ValuesPath $Values
+    $null = Remove-FleetIdentity -Client (New-BootstrapClient) -ValuesPath $Values
     exit 0
 } catch [StampRefusal] {
     Write-Error -Message "REFUSED: $($_.Exception.Reason): $($_.Exception.Message)" -ErrorAction Continue

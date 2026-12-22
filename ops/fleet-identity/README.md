@@ -6,7 +6,7 @@ The fleet-test workload identity: one single-tenant app registration and service
 |---|---|
 | `Invoke-FleetIdentityBootstrap.ps1` | design section 4: pre-checks, resource group, the plan with `-Profile fleet-test`, the named location, the report-only location policy, the section 2 read-back; `-EnableLocationPolicy` switches the policy on (separate run) |
 | `Remove-FleetIdentity.ps1` | design section 5: removes everything above and verifies every count is 0 |
-| `lib/FleetIdentity.ps1` | the logic; every Graph and ARM call goes through the client object (`lib/identity/AzRestClient.ps1` live, `tests/pester/fakes/FleetIdentityAzure.ps1` in tests) |
+| `lib/FleetIdentity.ps1` | the logic; every Graph and ARM call goes through the client object (`lib/identity/BootstrapClient.ps1` live, on the repository's one REST transport `lib/clients/Http.ps1`; `tests/pester/fakes/FleetIdentityAzure.ps1` in tests) |
 | `fleet-az` | the root-owned sudo wrapper for the key host (design section 3, with C1). NOT installed by this repository |
 | `values.example.json` | the shape of the operator's private values file |
 
@@ -22,7 +22,7 @@ The tenant id, subscription id, group, names and egress address are the operator
 
 ## Run (operator, Linux or macOS)
 
-The scripts never sign in and never handle a token: every call is one `az rest` process under the operator's own Azure CLI sign-in. The live client refuses to run on Windows (cmd.exe re-parses URLs passed to `az.cmd`).
+The scripts never sign in and never handle a token: every Graph and ARM call goes through the repository's one REST transport (`lib/clients/Http.ps1`) with the operator's delegated token, read once per resource from the operator's own Azure CLI sign-in (`az account get-access-token`) by `lib/clients/Tokens.ps1` and held in memory. The CLI itself is called for that token read and for `az account show` only, and only on Linux or macOS (cmd.exe re-parses arguments passed to `az.cmd`).
 
 ```bash
 az login --use-device-code --tenant <tenant id>   # the page must show the app "Microsoft Azure CLI" and no other (S2)

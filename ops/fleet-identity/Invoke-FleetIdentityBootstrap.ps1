@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
   Creates the fleet-test workload identity (fleet identity design v2 section 4) under the operator's EXISTING Azure CLI
-  sign-in (device code). This script never signs in and never handles a token: every call is `az rest`.
+  sign-in (device code). This script never signs in and never handles a token: every call goes through the repository's
+  one REST transport (lib/identity/BootstrapClient.ps1 on lib/clients) with the operator's delegated token held in memory there.
 .DESCRIPTION
   Invoke-FleetIdentityBootstrap.ps1 -Values <private values file> -Certificate <public .cer>
   Invoke-FleetIdentityBootstrap.ps1 -Values <private values file> -EnableLocationPolicy
@@ -22,7 +23,7 @@ $InformationPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'lib' 'FleetIdentity.ps1')
 
 try {
-    $client = New-AzRestClient
+    $client = New-BootstrapClient
     if ($EnableLocationPolicy) {
         $null = Invoke-FleetIdentityBootstrap -Client $client -ValuesPath $Values -EnableLocationPolicy
     } else {

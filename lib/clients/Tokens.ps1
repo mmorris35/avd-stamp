@@ -5,12 +5,13 @@
 # signer the profile allows (signers/Signer.ps1: Select-Signer, Get-SignerInfo, New-Assertion), the same functions the
 # 127.0.0.1 assertion endpoint serves to the Terraform providers; then client_credentials with scope <resource>/.default
 # (data/live-clients.json token; Learn v2-oauth2-client-creds-grant-flow, second case).
-# Operator (OperatorGraph, break-glass only): design section 1 names az login as the operator's sign-in, and 18.4 NB3/NB5
-# put break-glass creation under it. The token is `az account get-access-token --resource-type ms-graph` (Learn: az account),
-# read once, held in memory. The stamp never starts a sign-in: a CLI without one is the named refusal operator-not-signed-in.
+# Operator (OperatorGraph for break-glass; the identity bootstrap client for Graph and ARM): design section 1 names az login
+# as the operator's sign-in, and 18.4 NB3/NB5 put break-glass creation under it. The token is `az account get-access-token
+# --resource-type <type>` (Learn: az account; data operator.token_arguments per resource), read once per resource, held in
+# memory. The stamp never starts a sign-in: a CLI without one is the named refusal operator-not-signed-in.
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..' '..' 'signers' 'Signer.ps1')
-. (Join-Path $PSScriptRoot '..' 'identity' 'AzRestClient.ps1')
+. (Join-Path $PSScriptRoot 'AzCli.ps1')
 
 function Get-LiveRequiredValue {
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Key)
@@ -107,10 +108,13 @@ function New-StampTokenProvider {
 }
 
 function Request-OperatorAccessToken {
-    # `az account get-access-token --resource-type ms-graph` as an argument list (no shell), under the operator's own az login.
-    param([Parameter(Mandatory)][scriptblock] $AzInvoker)
+    # `az account get-access-token --resource-type <type>` as an argument list (no shell), under the operator's own az login;
+    # the list for each resource is data operator.token_arguments.
+    param([Parameter(Mandatory)][scriptblock] $AzInvoker, [Parameter(Mandatory)][string] $Resource)
     $rules = (Get-LiveClientRules).operator
-    $r = & $AzInvoker @([string[]] $rules.token_arguments)
+    $arguments = Get-LiveField $rules.token_arguments $Resource
+    if ($null -eq $arguments) { throw (New-Refusal 'token-resource' "refused: no operator token arguments for '$Resource' in data/live-clients.json operator.token_arguments") }
+    $r = & $AzInvoker @([string[]] $arguments)
     if ([int] $r.exit -ne 0) {
         throw (New-Refusal 'operator-not-signed-in' "refused: az account get-access-token exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). The operator signs in with az login first (design section 1); the stamp never starts a sign-in")
     }
@@ -122,17 +126,20 @@ function Request-OperatorAccessToken {
 }
 
 function New-OperatorTokenProvider {
-    # Get('graph') -> the operator's delegated Graph token from az, cached in memory for the run. Graph only.
-    param([scriptblock] $AzInvoker)
+    # Get($Resource) -> the operator's delegated token for that resource from az, cached in memory per resource for the run.
+    # -Resources is the list the provider may serve: data operator.stamp_resources (Graph only) for the stamp's OperatorGraph
+    # client, operator.bootstrap_resources (Graph and ARM) for the identity bootstrap client. Anything else is token-resource.
+    param([scriptblock] $AzInvoker, [string[]] $Resources)
     if (-not $AzInvoker) { $AzInvoker = { param([string[]] $Arguments) Invoke-AzCliProcess -Arguments $Arguments } }
-    $provider = [pscustomobject]@{ kind = 'operator'; AzInvoker = $AzInvoker; Cache = @{} }
+    if ($null -eq $Resources -or $Resources.Count -eq 0) { $Resources = @((Get-LiveClientRules).operator.stamp_resources) }
+    $provider = [pscustomobject]@{ kind = 'operator'; AzInvoker = $AzInvoker; Resources = @($Resources); Cache = @{} }
     $provider | Add-Member -MemberType ScriptMethod -Name Get -Value {
         param([string] $Resource)
-        if ($Resource -ne 'graph') { throw (New-Refusal 'token-resource' "refused: the operator's sign-in is used for Graph only, not '$Resource'") }
+        if ($Resource -cnotin $this.Resources) { throw (New-Refusal 'token-resource' "refused: the operator's sign-in is used for $($this.Resources -join ' and ') only, not '$Resource'") }
         $skew = [int] (Get-LiveClientRules).token.refresh_skew_seconds
-        if ($this.Cache.ContainsKey('graph') -and ([long] $this.Cache['graph'].expires_at - $skew) -gt (Get-TokenEpochNow)) { return $this.Cache['graph'].token }
-        $this.Cache['graph'] = Request-OperatorAccessToken -AzInvoker $this.AzInvoker
-        return $this.Cache['graph'].token
+        if ($this.Cache.ContainsKey($Resource) -and ([long] $this.Cache[$Resource].expires_at - $skew) -gt (Get-TokenEpochNow)) { return $this.Cache[$Resource].token }
+        $this.Cache[$Resource] = Request-OperatorAccessToken -AzInvoker $this.AzInvoker -Resource $Resource
+        return $this.Cache[$Resource].token
     }
     return $provider
 }
