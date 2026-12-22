@@ -89,6 +89,31 @@ function Get-MintedAssertion {
     return [string] $Source.Mint()
 }
 
+function Get-TokenErrorText {
+    # What the token endpoint said: error and error_description on one line, bounded. It names a code (AADSTS...), the app id, a
+    # certificate thumbprint and the trace ids; anything shaped like a token is cut out in case it is ever echoed.
+    param([Parameter(Mandatory)] $Response)
+    try { $j = ([string] $Response.body) | ConvertFrom-Json -Depth 8 } catch { return "HTTP $($Response.status), no readable error" }
+    $text = ("$(Get-LiveField $j 'error'): $(Get-LiveField $j 'error_description')" -replace '\s+', ' ' -replace 'eyJ[A-Za-z0-9_.-]+', '<cut>').Trim()
+    return $text.Substring(0, [math]::Min($text.Length, 900))
+}
+
+function Get-AssertionSelfCheck {
+    # After a refused sign-in, the causes this machine can rule out by itself: the assertion against the signer's own certificate
+    # (Test-ClientAssertion: the key belongs to the certificate, the claims are right) and this machine's clock against the
+    # endpoint's Date header. Returns lines; it never throws and never prints the assertion. Callers wrap in @().
+    param([Parameter(Mandatory)][string] $Assertion, [AllowNull()] $AssertionSource, [Parameter(Mandatory)] $Response, [Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $TenantId)
+    $info = if ($AssertionSource -isnot [scriptblock]) { Get-LiveField $AssertionSource 'Info' } else { $null }
+    if ($null -ne $info) {
+        $check = Test-ClientAssertion -Jwt $Assertion -Certificate $info.Certificate -ClientId $ClientId -Audience (Get-AssertionAudience -TenantId $TenantId)
+        "signed with certificate $($info.Thumbprint); algorithm $(Get-LiveField $check.Header 'alg'); verifies on this machine: $($check.Valid)$(if (-not $check.Valid) { " ($(@($check.Reasons) -join '; '))" })"
+    }
+    $server = [datetimeoffset]::MinValue
+    if ([datetimeoffset]::TryParse([string] (Get-LiveResponseHeader -Response $Response -Name 'Date'), [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref] $server)) {
+        "this machine's clock is $([int] [math]::Round(([datetimeoffset]::UtcNow - $server).TotalSeconds)) s ahead of Microsoft's (minus is behind; a gap of minutes gets a sign-in refused)"
+    }
+}
+
 function Request-StampAccessToken {
     # One client_credentials request with a certificate assertion. Returns @{ token; expires_at (epoch) }.
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Scope, [Parameter(Mandatory)] $AssertionSource, [Parameter(Mandatory)][scriptblock] $Transport)
@@ -105,7 +130,6 @@ function Request-StampAccessToken {
         "client_assertion=$([uri]::EscapeDataString($assertion))",
         "grant_type=$([uri]::EscapeDataString([string] $rules.grant_type))"
     ) -join '&'
-    $assertion = $null
     $url = ([string] $rules.endpoint_template).Replace('{tenant_id}', $tenant)
     $request = [ordered]@{ method = 'POST'; url = $url; headers = @{}; body = $form; content_type = 'application/x-www-form-urlencoded'; what = "token request for $Scope" }
     try { $response = & $Transport $request }
@@ -113,10 +137,12 @@ function Request-StampAccessToken {
     finally { $request = $null; $form = $null }
     $status = [int] $response.status
     if ($status -lt 200 -or $status -ge 300) {
-        $code = 'HTTP ' + $status
-        try { $j = ([string] $response.body) | ConvertFrom-Json -Depth 8; $e = [string] (Get-LiveField $j 'error'); if ($e) { $code = $e } } catch { $null = $_ }
-        throw (New-Refusal 'token-request-failed' "refused: the token request for $Scope answered $status ($code); the stamp identity could not sign in")
+        $said = Get-TokenErrorText -Response $response
+        Write-StampLog "token request for $Scope`: $status. Microsoft says: $said"
+        foreach ($line in @(Get-AssertionSelfCheck -Assertion $assertion -AssertionSource $AssertionSource -Response $response -ClientId $clientId -TenantId $tenant)) { Write-StampLog "sign-in check: $line" }
+        throw (New-Refusal 'token-request-failed' "refused: the token request for $Scope answered $status; the stamp identity could not sign in. Microsoft says: $said")
     }
+    $assertion = $null
     $j = ConvertFrom-LiveJson -Response $response -What "token request for $Scope"
     $token = [string] (Get-LiveField $j 'access_token')
     $expiresIn = Get-LiveField $j 'expires_in'

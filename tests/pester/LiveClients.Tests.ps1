@@ -366,7 +366,25 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         Get-RefusalReason { $c.graph.ListSubscribedSkus() } | Should -Be 'token-request-failed'
         $msg = Get-ThrownMessage { $c.graph.ListSubscribedSkus() }
         $msg | Should -Match 'invalid_client'
+        $msg | Should -Match 'AADSTS700027' -Because 'invalid_client alone does not say what is wrong'
         $msg | Should -Not -Match ([regex]::Escape($Assertion))
+    }
+    It 'the token endpoint''s text is one bounded line, and anything shaped like a token is cut out of it' {
+        $t = Get-TokenErrorText -Response @{ status = 401; body = (@{ error = 'invalid_client'; error_description = "AADSTS1: a`r`nTrace ID: x $Assertion " + ('y' * 2000) } | ConvertTo-Json) }
+        $t | Should -Match '^invalid_client: AADSTS1: a Trace ID: x <cut> y+$'
+        $t.Length | Should -Be 900
+        Get-TokenErrorText -Response @{ status = 502; body = '<html>' } | Should -Be 'HTTP 502, no readable error'
+    }
+    It 'after a refusal the self-check says whether the assertion verifies against the signer''s certificate and how far the clock is off' {
+        $signer = Get-Signer software; $info = Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $C }
+        $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $C -Audience (Get-AssertionAudience -TenantId $T)
+        $r = @{ status = 401; headers = @{ Date = [datetimeoffset]::UtcNow.AddMinutes(-20).ToString('r') }; body = '' }
+        $lines = @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = $info }) -Response $r -ClientId $C -TenantId $T)
+        $lines[0] | Should -Match "$($info.Thumbprint).*PS256.*verifies on this machine: True"
+        $lines[1] | Should -Match 'clock is (1199|120[0-3]) s ahead'
+        $other = Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $C }
+        @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = $other }) -Response $r -ClientId $C -TenantId $T)[0] | Should -Match 'verifies on this machine: False'
+        ($lines -join ' ') | Should -Not -Match 'eyJ'
     }
     It 'the operator client signs in through the operator''s own az login: az account get-access-token for Graph, the scp claim as GetScopes, never a login' {
         $set = New-LiveSet -Routes @(@{ match = "GET $G/me?`$select=id"; reply = (Get-Ok (Get-Fixture 'me.json')) })
