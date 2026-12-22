@@ -58,6 +58,9 @@ BeforeAll {
         $v = @{}
         foreach ($k in $w.valuesObject.Keys) { $v[$k] = $w.valuesObject[$k] }
         $v['client_id'] = $script:C; $v['signer'] = 'software'
+        # The binary the client resolves (data cli.binary_values_key): an existing file is enough, the scripted runner never
+        # starts it. CI runners have no terraform on PATH; without this the client refuses terraform-missing before the seam.
+        $v['terraform_path'] = (Get-Process -Id $PID).Path
         $v['emergency_group_id'] = '55555555-5555-5555-5555-555555555555'
         $v['vm_device_ids'] = @('66666666-6666-6666-6666-666666666666')
         $v['location'] = 'eastus'
@@ -209,11 +212,15 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match "'vm_device_ids'"
         $tf.Calls.Count | Should -Be 0
     }
-    It 'a values terraform_path that names no file refuses by name (terraform-missing) with no process started' {
+    It 'a values terraform_path that names no file refuses by name (terraform-missing) with no process started; the resolved binary is what the start info runs' {
         $tf = New-ScriptedTerraform
         $set = New-TfSet -Values (New-TfValues -Changes @{ terraform_path = (Join-Path ([System.IO.Path]::GetTempPath()) 'no-such-terraform') }) -Terraform $tf
         Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-missing'
         $tf.Calls.Count | Should -Be 0
+        $tf2 = New-ScriptedTerraform
+        $set2 = New-TfSet -Terraform $tf2
+        $null = $set2.clients.terraform.Plan($set2.values, @{})
+        foreach ($c in @($tf2.Calls)) { $c.file | Should -Be $set2.values.terraform_path }
     }
     It 'the per-run directory (plan file and token file) exists during the run and is gone after it, pass or fail' {
         $tf = New-ScriptedTerraform
