@@ -88,6 +88,49 @@ Describe 'undo twins (end-to-end)' {
     }
 }
 
+Describe 'an apply that fails part way can be undone or finished (end-to-end)' {
+    BeforeEach {
+        $script:w = New-TestWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.apply_fails_after = 'ca' }
+        $script:failed = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
+        $script:record = Join-Path $w.state 'current.json'
+    }
+    It 'the first apply fails after its first stage: refused by name, the policies exist, and the record says applying' {
+        $failed.exit | Should -Be 2
+        $failed.output | Should -Match 'apply stopped part way.*stamp undo'
+        (Get-LatestReadback $w).refusal | Should -Be 'terraform-failed'
+        @((Read-FakeState).stamp_objects).Count | Should -BeGreaterThan 0
+        (Get-Content -LiteralPath $record -Raw | ConvertFrom-Json).state | Should -Be 'applying'
+    }
+    It 'undo then passes while every terraform apply still fails, and verify-clean finds nothing left' {
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
+        $u.exit | Should -Be 0 -Because $u.output
+        Test-Path -LiteralPath $record | Should -BeFalse
+        $v = Invoke-Stamp -Verb verify-clean -Values $w.values
+        $v.exit | Should -Be 0 -Because $v.output
+        (Get-LatestReadback $w).counts.objects_left | Should -Be 0
+    }
+    It 'or, the cause fixed, plan and apply finish it: the stamp''s own objects are not a name conflict, and the record says applied' {
+        Edit-FakeState { param($s) $s.apply_fails_after = '' }
+        $p = Invoke-Stamp -Verb plan -Values $w.values; $p.exit | Should -Be 0 -Because $p.output
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped; $a.exit | Should -Be 0 -Because $a.output
+        (Get-Content -LiteralPath $record -Raw | ConvertFrom-Json).state | Should -Be 'applied'
+    }
+    It 'twin: enforce refuses by name while the apply is unfinished' {
+        (Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped).exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'apply-incomplete'
+    }
+    It 'twin: a failed re-apply after enforce keeps the enforced flag in the record' {
+        $script:w = Initialize-EnforcedWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.apply_fails_after = 'ca' }
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 2
+        $r = Get-Content -LiteralPath (Join-Path $w.state 'current.json') -Raw | ConvertFrom-Json
+        $r.state | Should -Be 'applying'; $r.enforced | Should -BeTrue
+    }
+}
+
 Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
     It 'twin: the phrase is asked when neither CA MFA outside the stamp nor Security Defaults would remain, and nothing is destroyed without it' {
         $w = New-TestWorld

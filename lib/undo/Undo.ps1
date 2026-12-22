@@ -38,8 +38,11 @@ function Invoke-Undo {
     # updated so a crash after this step leaves a record that matches the tenant.
     $policies = @(Get-StampCaPolicies -Graph $graph)
     $toRevert = @($policies | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
-    $reverted = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), (Get-CaEnforcedTerraformVariables -Enforced $false))
-    $Readback.counts.resources_changed = [int] $reverted.resources_changed
+    # With nothing to revert the stage is not run: it would first create whatever a failed apply never made, and fail again there.
+    if ($toRevert.Count -gt 0) {
+        $reverted = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), (Get-CaEnforcedTerraformVariables -Enforced $false))
+        $Readback.counts.resources_changed = [int] $reverted.resources_changed
+    }
     $after = @(Get-StampCaPolicies -Graph $graph)
     $still = @($after | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     if ($still.Count -gt 0) { throw (New-Refusal 'ca-report-only-readback' "refused: $($still.Count) stamped polic$(if ($still.Count -eq 1) { 'y does' } else { 'ies do' }) not read back report-only; Security Defaults is not restored and nothing is destroyed") }
