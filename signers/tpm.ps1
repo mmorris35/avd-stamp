@@ -15,59 +15,10 @@
 # (data/gates.json fail_closed) refuses every profile but the relaxed one meanwhile.
 #
 # PROVIDER SEAM: -Provider is an object with IsAvailable(), Create(parameters), Open(storePath, thumbprint) and Remove(cert).
-# The default is the live Windows provider below; the offline tests pass a seam that records the creation parameters and
-# returns an in-memory key. A seam is accepted only while the Pester harness runs (Test-StampTestHarness, signers/Signer.ps1).
+# The default is the live Windows provider (New-PlatformKeyProvider in signers/Signer.ps1, with New-TpmKeyParameters: this
+# file runs through & and keeps no functions of its own); the offline tests pass a seam that records the creation parameters
+# and returns an in-memory key. A seam is accepted only while the Pester harness runs (Test-StampTestHarness, signers/Signer.ps1).
 Set-StrictMode -Version Latest
-
-function New-PlatformKeyProvider {
-    param([Parameter(Mandatory)] $Settings)
-    $p = [pscustomobject]@{ Kind = 'platform'; ProviderName = [string] $Settings.provider }
-    $p | Add-Member -MemberType ScriptMethod -Name IsAvailable -Value {
-        # Windows, and the Platform Crypto Provider opens: CngKey.Exists asks the provider for a key by name and throws
-        # (NTE_NOT_SUPPORTED, NTE_PROV_TYPE_NOT_DEF) where the provider does not exist, which is a host without a TPM path.
-        if (-not $IsWindows) { return $false }
-        try { $null = [System.Security.Cryptography.CngKey]::Exists('avd-stamp-provider-probe', [System.Security.Cryptography.CngProvider]::new($this.ProviderName)); return $true }
-        catch { return $false }
-    }
-    $p | Add-Member -MemberType ScriptMethod -Name Create -Value {
-        param([hashtable] $Parameters)
-        $cert = New-SelfSignedCertificate @Parameters
-        return (Get-ChildItem -Path ([string] $Parameters.CertStoreLocation) | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Select-Object -First 1)
-    }
-    $p | Add-Member -MemberType ScriptMethod -Name Open -Value {
-        param([string] $StorePath, [string] $Thumbprint)
-        return (Get-ChildItem -Path $StorePath | Where-Object { $_.Thumbprint -eq $Thumbprint } | Select-Object -First 1)
-    }
-    $p | Add-Member -MemberType ScriptMethod -Name Remove -Value {
-        param($Certificate)
-        # The certificate and its private key leave the store together (-DeleteKey): S2's cleanup and the Windows test's.
-        Get-ChildItem -Path "Cert:\$([string] $this.StoreLocation)\$([string] $this.StoreName)" | Where-Object { $_.Thumbprint -eq $Certificate.Thumbprint } | Remove-Item -DeleteKey -Force
-    }
-    $p | Add-Member -MemberType NoteProperty -Name StoreLocation -Value ([string] $Settings.store_location)
-    $p | Add-Member -MemberType NoteProperty -Name StoreName -Value ([string] $Settings.store_name)
-    return $p
-}
-
-function New-TpmKeyParameters {
-    # The creation parameters, every one from data (asserted by the offline tests: export policy, provider, algorithm, length,
-    # protection). Returned as the hashtable New-SelfSignedCertificate receives, so the seam records exactly what the live call gets.
-    param([Parameter(Mandatory)] $Settings, [Parameter(Mandatory)][string] $Subject, [Parameter(Mandatory)][string] $StorePath, [Parameter(Mandatory)][int] $LifetimeDays, [Parameter(Mandatory)][datetime] $Now)
-    $ui = $Settings.ui_protection
-    $protection = if ([string] $ui.decision -ceq 'ui-protected') { [string] $ui.key_protection_when_decided } else { [string] $ui.key_protection_argument }
-    return @{
-        Subject           = $Subject
-        CertStoreLocation = $StorePath
-        KeyAlgorithm      = [string] $Settings.key_algorithm
-        KeyLength         = [int] $Settings.key_length
-        HashAlgorithm     = [string] $Settings.hash_algorithm
-        KeyExportPolicy   = [string] $Settings.key_export_policy
-        Provider          = [string] $Settings.provider
-        KeyUsage          = [string] $Settings.key_usage
-        KeyProtection     = $protection
-        NotBefore         = $Now.AddMinutes(-5)
-        NotAfter          = $Now.AddDays($LifetimeDays)
-    }
-}
 
 [pscustomobject]@{
     Name          = 'tpm'

@@ -159,14 +159,14 @@ function Read-IdentityFence {
     #>
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $ServicePrincipalId)
     $rules = Get-FenceRules
-    $ranges = Get-FenceAllowedRanges -V $V
+    $ranges = @(Get-FenceAllowedRanges -V $V)
     $skus = @($Client.List("$script:BootstrapGraph/subscribedSkus") | Where-Object { $null -ne $_ })
     $licensed = Test-WorkloadIdentityLicence -Skus $skus
     $locations = @($Client.List("$script:BootstrapGraph$($rules.graph.named_locations.path)") | Where-Object { $null -ne $_ })
     $policies = @($Client.List("$script:BootstrapGraph$($rules.graph.policies.path)") | Where-Object { $null -ne $_ })
     $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges $ranges
     Assert-FenceNoDrift -State $state
-    Write-StampLog "fence: workload-identity CA licence $(if ($licensed) { 'present' } else { 'ABSENT' }) ($($skus.Count) SKU(s) read; data/fleet-identity.json workload_identity_licence); fence reads '$($state.status)'; $($ranges.Count) allowed range(s) in the values file"
+    Write-StampLog "fence: workload-identity CA licence $(if ($licensed) { 'present' } else { 'ABSENT' }) ($($skus.Count) SKU(s) read; data/fleet-identity.json workload_identity_licence); fence reads '$($state.status)'; $(@($ranges).Count) allowed range(s) in the values file"
     return [ordered]@{ licensed = $licensed; ranges = $ranges; state = $state; skus = $skus.Count }
 }
 
@@ -192,9 +192,9 @@ function Complete-IdentityFence {
     else {
         $location = $state.location
         if ($null -eq $location) {
-            $location = $Client.Invoke('POST', "$script:BootstrapGraph$($rules.graph.named_locations.path)", ((New-FenceLocationBody -Ranges $Snapshot.ranges) | ConvertTo-Json -Depth 6 -Compress))
+            $location = $Client.Invoke('POST', "$script:BootstrapGraph$($rules.graph.named_locations.path)", ((New-FenceLocationBody -Ranges @($Snapshot.ranges)) | ConvertTo-Json -Depth 6 -Compress))
             $writes++
-            Write-StampLog "fence: named location created ($($Snapshot.ranges.Count) range(s))"
+            Write-StampLog "fence: named location created ($(@($Snapshot.ranges).Count) range(s))"
         }
         $locationId = [string] (Get-ReadbackField -Object $location -Name 'id')
         if (-not $locationId) { throw (New-Refusal 'fence-location-shape' 'refused: the named location has no id') }
@@ -206,7 +206,7 @@ function Complete-IdentityFence {
         # Read back and judge again with the same function.
         $locations = @($Client.List("$script:BootstrapGraph$($rules.graph.named_locations.path)") | Where-Object { $null -ne $_ })
         $policies = @($Client.List("$script:BootstrapGraph$($rules.graph.policies.path)") | Where-Object { $null -ne $_ })
-        $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges $Snapshot.ranges
+        $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges @($Snapshot.ranges)
         Assert-FenceNoDrift -State $state
         if ($state.status -notin @('on', 'report-only')) { throw (New-Refusal 'fence-readback' "refused: the fence read back '$($state.status)' after bootstrap") }
         $Readback.objects = @($Readback.objects) + @(

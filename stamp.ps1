@@ -76,8 +76,8 @@ function Get-LatestPlanRecord {
 
 function Invoke-StampVerb {
     param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $EnableIdentityFence)
-    # [J2-2] the operator's state directory must resolve outside the repo tree (J11: prior_records_dir is gone; the singleton
-    # prior records live in the state storage account, lib/Singletons.ps1).
+    # [J2-2] the operator's state directory must resolve outside the repo tree (J11: the old local prior-records key is gone; the
+    # singleton prior records live in the state storage account, lib/Singletons.ps1).
     $stateDir = Resolve-PriorRecordsDir -Dir $V.state_dir
     $account = [string] $V.state_storage_account
     $current = Get-CurrentStampRecord -StateDir $stateDir

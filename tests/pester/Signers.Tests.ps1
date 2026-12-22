@@ -146,7 +146,7 @@ Describe 'J11 check 1: the TPM signer against a provider seam (unit, twins)' {
         $out | Should -Not -Match 'SELECTED'
     }
     It 'the TPM signer is listed on data/live-seam.json known_unbuilt until S2 passes, and the file carries the data marker that keeps the entry honest' {
-        $seam = Get-StampData 'live-seam'
+        $seam = Get-Content -LiteralPath (Join-Path (Get-RepoRoot) 'data' 'live-seam.json') -Raw | ConvertFrom-Json -AsHashtable -Depth 8
         @($seam.known_unbuilt | Where-Object { $_.path -eq 'signers/tpm.ps1' }).Count | Should -Be 1
         $raw = Get-Content -LiteralPath (Join-Path (Get-RepoRoot) 'signers' 'tpm.ps1') -Raw
         @($seam.markers | Where-Object { $raw -match [regex]::Escape($_) }).Count | Should -BeGreaterThan 0

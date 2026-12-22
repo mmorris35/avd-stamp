@@ -9,7 +9,7 @@ function Get-StampValues {
     $allowedProfiles = @($profiles.profiles.Keys)
     $allowedModes = @($profiles.modes)
 
-    # J11: prior_records_dir is gone (the singleton records live in the state storage account; no reader was left).
+    # J11: the old local prior-records key is gone (the singleton records live in the state storage account; no reader was left).
     foreach ($key in 'profile', 'mode', 'state_dir', 'state_storage_account') {
         if (-not $values.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string] $values[$key])) {
             throw (New-Refusal 'values-missing-key' "values file $Path has no '$key' (design section 15.3: the profile is required)")

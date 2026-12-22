@@ -14,7 +14,7 @@
                  certificate verifies it (lib/identity/Assertion.ps1 Test-ClientAssertion); the algorithm used is printed
     6. ui:       the UI-protection decision from data is printed (deferred: no PIN prompt per signing; design 14 B3(a))
     7. delete:   the key and certificate are removed from the store and no longer found
-  READ-ONLY to any tenant: no network call of any kind (no Graph, no token request, no az). The documentation client id and a
+  READ-ONLY to any tenant: no network call of any kind (no Graph, no token request, no CLI). The documentation client id and a
   documentation tenant id are used for the assertion's claims. Nothing is printed but PASS/FAIL lines, the provider, the
   algorithm, the thumbprint and the export policy; never a key or a signature.
   Once this passes, the owner removes signers/tpm.ps1 from data/live-seam.json known_unbuilt in a follow-up (the TPM signer is
