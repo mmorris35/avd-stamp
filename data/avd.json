@@ -30,6 +30,7 @@
   },
   "vm_sizes": {
     "source": "Trusted Launch capable general-purpose sizes (https://learn.microsoft.com/azure/virtual-machines/trusted-launch#virtual-machines-sizes); the rehearsal price is cited in rehearsal/avd-only/README.md",
+    "encryption_at_host_support": "NOT CHECKED per size. Learn (https://learn.microsoft.com/azure/virtual-machines/disks-enable-host-based-encryption-portal) says only 'Some older VM sizes aren't supported' and that the list is read from the Resource SKUs API (capability EncryptionAtHostSupported), which needs a subscription. No size is dropped on a guess. The operator's check is step 2b of docs/first-connect.md and step 1 of docs/secure-desktop.md; a size that answers False is removed from this list by pull request.",
     "allowed": [
       "Standard_D2as_v5",
       "Standard_D4as_v5",

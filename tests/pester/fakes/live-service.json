@@ -50,10 +50,6 @@
       "status": 404,
       "error": "404 Request_ResourceNotFound: Resource does not exist or one of its queried reference-property objects are not present",
       "source": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0 (body: '@odata.id': 'https://graph.microsoft.com/v1.0/directoryObjects/{id}') and https://learn.microsoft.com/en-us/graph/api/resources/device?view=graph-rest-1.0 (id: 'The unique identifier for the device. Inherited from directoryObject.'; deviceId: 'Unique identifier set by Azure Device Registration Service at the time of registration.'). The error text is Graph's usual answer for a reference that names no object; it was not seen live for this call."
-    },
-    "msgraph_patch_omits_removed_keys": {
-      "fact": "The msgraph provider's update is a PATCH of the keys that are in the new body and differ. A key removed from the body is never sent, and a body that only lost keys sends nothing at all, so the live object keeps the old value.",
-      "source": "https://github.com/microsoft/terraform-provider-msgraph/blob/v0.6.0/internal/utils/json.go (DiffObject: '// include keys present in new') and internal/services/msgraph_resource.go (Update: 'No changes detected in body, skipping update')"
     }
   }
 }

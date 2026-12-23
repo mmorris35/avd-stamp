@@ -191,7 +191,7 @@ Describe 'D3: an address apply changed that the plan did not list is named, and 
 Describe 'A1: every fact the fakes refuse on has a source, and no limit comes from data' {
     It 'each fact in live-service.json names a Learn page, or the live error text and its date' {
         $facts = (Get-FakeLiveService).facts
-        @($facts.Keys | Sort-Object) | Should -Be @('encryption_at_host_feature_required', 'session_host_assign_before_registration', 'session_host_assigned_to_another', 'strength_and_policies_one_stage', 'strength_combinations_no_patch', 'strength_delete_referenced', 'strength_description_max', 'vm_join_duplicate_hostname')
+        @($facts.Keys | Sort-Object) | Should -Be @('encryption_at_host_feature_required', 'group_member_is_directory_object', 'session_host_assign_before_registration', 'session_host_assigned_to_another', 'strength_and_policies_one_stage', 'strength_combinations_no_patch', 'strength_delete_referenced', 'strength_description_max', 'vm_join_duplicate_hostname')
         foreach ($k in $facts.Keys) { [string] $facts[$k].source | Should -Match '^https://learn\.microsoft\.com/|^live (error text|run), 2026-12-23' -Because $k }
     }
     It 'the fakes read no limit from data: they never name data''s own description limit' {

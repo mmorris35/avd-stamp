@@ -949,7 +949,7 @@ function Add-FakeStampDeviceObjects {
     # Returns $null, or the service's error text when the VM's Entra join is refused (A6).
     # -ReplaceCompliance: the policy held under another instance key is deleted and a new one made (a new id, no assignment).
     # A setting the profile leaves out is not on the new policy at all. A policy that is NOT replaced keeps every value it
-    # has: the provider's PATCH never sends a removed key (tests/pester/fakes/live-service.json msgraph_patch_omits_removed_keys).
+    # has: the provider's PATCH never sends a removed key (data/intune.json compliance.left_out provider_source).
     param([Parameter(Mandatory)] $State, [switch] $ReplaceCompliance)
     $names = Get-FakeStampNames
     $d = Get-StampData 'intune'

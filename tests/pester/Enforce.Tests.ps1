@@ -6,11 +6,14 @@ BeforeAll {
     $script:ApplyTyped = @($Typed.apply)
     $script:EnforceTyped = @([string] $script:Phrases.enforce)
     function Initialize-StampedWorld {
-        # plan + apply on a fresh gate-passing world: policies report-only, Intune unassigned, operator sign-ins seeded by the fake apply.
+        # plan + apply on a fresh gate-passing world: policies report-only, operator sign-ins seeded by the fake apply. Since the
+        # workstation step, apply ends with the Intune policies assigned to the device group; CallsAfterApply marks where
+        # enforce's own writes begin in the fake's call log.
         $w = New-TestWorld
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $script:ApplyTyped
         $a.exit | Should -Be 0 -Because $a.output
+        $script:CallsAfterApply = @((Read-FakeState).calls).Count
         return $w
     }
     function Set-SignInResult {
@@ -38,7 +41,7 @@ Describe 'enforce: the passing path and its order (end-to-end)' {
         @($calls | Where-Object { $_ -like 'PATCH identity/conditionalAccess/policies/*' }).Count | Should -Be 0
         @($calls | Where-Object { $_ -like 'tfvar TF_VAR_ca_enforced=true' }).Count | Should -Be 2
         @($calls | Where-Object { $_ -like 'terraform ca: apply * -target=module.ca' }).Count | Should -Be 2   # stamp apply and enforce
-        $firstAssign = @(0..($calls.Count - 1) | Where-Object { $calls[$_] -like 'POST deviceManagement/*/assign*' })[0]
+        $firstAssign = @($script:CallsAfterApply..($calls.Count - 1) | Where-Object { $calls[$_] -like 'POST deviceManagement/*/assign*' })[0]   # enforce's own first assignment
         $sdOff = @(0..($calls.Count - 1) | Where-Object { $calls[$_] -like 'PATCH /policies/identitySecurityDefaultsEnforcementPolicy isEnabled=False*' })[0]
         $firstPatchCa | Should -BeLessThan $firstAssign
         $firstAssign | Should -BeLessThan $sdOff
@@ -72,11 +75,12 @@ Describe 'enforce: the passing path and its order (end-to-end)' {
 Describe 'enforce twins: deny by default (review B2) and the gates (end-to-end)' {
     BeforeEach { $script:w = Initialize-StampedWorld }
     AfterEach {
-        # Every refusal leaves the tenant untouched: Security Defaults on, every stamped policy report-only, nothing assigned.
+        # Every refusal leaves the tenant untouched: Security Defaults on, every stamped policy report-only, and the refused
+        # enforce assigned nothing (the assignments apply's workstation step made are from before it).
         $s = Read-FakeState
         $s.singletons[$SdUrl].isEnabled | Should -BeTrue
         @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -eq 'enabled' }).Count | Should -Be 0
-        @($s.compliance_policies | Where-Object { @($_.assignments).Count -gt 0 }).Count | Should -Be 0
+        @(@($s.calls) | Select-Object -Skip $script:CallsAfterApply | Where-Object { $_ -like 'POST deviceManagement/*/assign*' }).Count | Should -Be 0
     }
     It 'twin: reportOnlyFailure for one policy refuses naming the policy, the value and the count' {
         $id = (Get-StampPolicyIds)[0]
