@@ -70,13 +70,14 @@ function New-FakeBrowser {
     # A -Browser script block for the provider: records the URL, then answers from a runspace in the given mode.
     param([Parameter(Mandatory)][string] $Mode, [Parameter(Mandatory)][hashtable] $Shared, [int] $MaxBody = 65536)
     $script = $script:FakeBrowserScript.ToString()
+    $mode = $Mode; $shared = $Shared; $maxBody = $MaxBody   # locals the closure carries (the analyzer cannot see into it)
     return {
         param([string] $Url)
-        $Shared.opened = $true
-        $Shared.url = $Url
+        $shared.opened = $true
+        $shared.url = $Url
         $ps = [powershell]::Create()
-        $null = $ps.AddScript($script).AddParameters(@{ Url = $Url; Mode = $Mode; Shared = $Shared; MaxBody = $MaxBody })
-        $Shared.ps = $ps
+        $null = $ps.AddScript($script).AddParameters(@{ Url = $Url; Mode = $mode; Shared = $shared; MaxBody = $maxBody })
+        $shared.ps = $ps
         $null = $ps.BeginInvoke()
     }.GetNewClosure()
 }
@@ -114,32 +115,35 @@ function New-FakeSignInTransport {
     $rules = Get-StampData 'operator-signin'
     $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new() }
     $jwt = ${function:New-FakeSignInJwt}   # a closure resolves no function of this file by name; the builder travels as a variable
+    # Locals the closure carries (the analyzer cannot see a parameter used inside a closure).
+    $tenant = $TenantId; $oid = $Oid; $shared = $Shared; $denied = @($Denied); $extra = @($Extra); $editAccess = $EditAccess; $editId = $EditId
+    $omitId = [bool] $OmitIdToken; $accessNotJwt = [bool] $AccessNotJwt; $tokenStatus = $TokenStatus; $policies = @($Policies)
     $transport = {
         param($Request)
         $headers = @{}; foreach ($k in @($Request.headers.Keys)) { $headers[[string] $k] = [string] $Request.headers[$k] }
         $rec.Calls.Add([pscustomobject]@{ method = $Request.method; url = $Request.url; body = $Request.body; headers = $headers })
         if ($Request.method -eq 'POST' -and $Request.url -like 'https://login.microsoftonline.com/*/oauth2/v2.0/token') {
-            $Shared.token_calls++
+            $shared.token_calls++
             $form = @{}
             foreach ($pair in (([string] $Request.body) -split '&')) { $i = $pair.IndexOf('='); $form[[System.Net.WebUtility]::UrlDecode($pair.Substring(0, $i))] = [System.Net.WebUtility]::UrlDecode($pair.Substring($i + 1)) }
-            $Shared.verifier = $form['code_verifier']
-            if ($TokenStatus -ne 200) { return [ordered]@{ status = $TokenStatus; headers = @{}; body = '{"error":"invalid_grant","error_description":"AADSTS70000: fake refusal"}' } }
+            $shared.verifier = $form['code_verifier']
+            if ($tokenStatus -ne 200) { return [ordered]@{ status = $tokenStatus; headers = @{}; body = '{"error":"invalid_grant","error_description":"AADSTS70000: fake refusal"}' } }
             $asked = @(([string] $form['scope']) -split ' ' | Where-Object { $_ })
-            $profile = $asked -ccontains 'profile'
-            $short = @($asked | Where-Object { $_.StartsWith([string] $rules.scope_prefix) } | ForEach-Object { $_.Substring(([string] $rules.scope_prefix).Length) } | Where-Object { $_ -cnotin $Denied }) + @($Extra) + @($asked | Where-Object { $_ -in @('openid', 'profile', 'email') })
+            $hasProfile = $asked -ccontains 'profile'
+            $short = @($asked | Where-Object { $_.StartsWith([string] $rules.scope_prefix) } | ForEach-Object { $_.Substring(([string] $rules.scope_prefix).Length) } | Where-Object { $_ -cnotin $denied }) + $extra + @($asked | Where-Object { $_ -in @('openid', 'profile', 'email') })
             $access = @{ aud = 'https://graph.microsoft.com'; appid = [string] $form['client_id']; scp = ($short -join ' '); ver = '1.0'; exp = 4102444800 }
-            $id = @{ aud = [string] $form['client_id']; nonce = [string] $Shared.nonce; ver = '2.0'; iss = "https://login.microsoftonline.com/$TenantId/v2.0" }
-            if ($profile) { $access['tid'] = $TenantId; $access['oid'] = $Oid; $id['tid'] = $TenantId; $id['oid'] = $Oid }
-            if ($EditAccess) { & $EditAccess $access }
-            if ($EditId) { & $EditId $id }
-            $Shared.access_token = if ($AccessNotJwt) { 'opaque-access-token-' + [guid]::NewGuid().ToString('N') } else { & $jwt -Claims $access }
-            $Shared.id_token = & $jwt -Claims $id
-            $body = [ordered]@{ token_type = 'Bearer'; expires_in = 3599; scope = ($asked -join ' '); access_token = $Shared.access_token }
-            if (-not $OmitIdToken) { $body['id_token'] = $Shared.id_token }
+            $id = @{ aud = [string] $form['client_id']; nonce = [string] $shared.nonce; ver = '2.0'; iss = "https://login.microsoftonline.com/$tenant/v2.0" }
+            if ($hasProfile) { $access['tid'] = $tenant; $access['oid'] = $oid; $id['tid'] = $tenant; $id['oid'] = $oid }
+            if ($editAccess) { & $editAccess $access }
+            if ($editId) { & $editId $id }
+            $shared.access_token = if ($accessNotJwt) { 'opaque-access-token-' + [guid]::NewGuid().ToString('N') } else { & $jwt -Claims $access }
+            $shared.id_token = & $jwt -Claims $id
+            $body = [ordered]@{ token_type = 'Bearer'; expires_in = 3599; scope = ($asked -join ' '); access_token = $shared.access_token }
+            if (-not $omitId) { $body['id_token'] = $shared.id_token }
             return [ordered]@{ status = 200; headers = @{}; body = ($body | ConvertTo-Json -Compress) }
         }
         if ($Request.method -eq 'GET' -and $Request.url -like 'https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies*') {
-            return [ordered]@{ status = 200; headers = @{}; body = ([ordered]@{ value = @($Policies) } | ConvertTo-Json -Compress -Depth 8) }
+            return [ordered]@{ status = 200; headers = @{}; body = ([ordered]@{ value = $policies } | ConvertTo-Json -Compress -Depth 8) }
         }
         throw "fake sign-in transport: no route for $($Request.method) $($Request.url)"
     }.GetNewClosure()
@@ -157,7 +161,7 @@ function New-S3Seams {
     $t = New-FakeSignInTransport -TenantId $tenant -Oid $oid -Shared $shared -Policies @(@{ id = 'p1'; displayName = 'one' }, @{ id = 'p2'; displayName = 'two' }, @{ id = 'p3'; displayName = 'three' })
     return @{
         Transport = $t.Transport
-        AzInvoker = { param([string[]] $Arguments) [pscustomobject]@{ exit = 0; stdout = $azJson; stderr = '' } }.GetNewClosure()
+        AzInvoker = { param([string[]] $Arguments) $shared.az_arguments = @($Arguments); [pscustomobject]@{ exit = 0; stdout = $azJson; stderr = '' } }.GetNewClosure()
         Browser   = New-FakeBrowser -Mode 'valid' -Shared $shared
         Shared    = $shared
     }

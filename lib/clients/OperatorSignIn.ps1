@@ -277,7 +277,7 @@ function Request-OperatorSignInToken {
 function Get-AzSignInIdentity {
     # Who the Azure CLI is signed in as, from its own Graph token (read in memory, not kept): oid and tid. A token without scp is
     # not a user's (a service principal has no matching person): refused by name BEFORE any browser opens.
-    param([Parameter(Mandatory)] $AzProvider, [Parameter(Mandatory)] $Rules)
+    param([Parameter(Mandatory)] $AzProvider)
     $token = $AzProvider.Get('graph')
     try {
         try { $decoded = ConvertFrom-Jwt -Jwt ([string] $token) } catch { throw (New-Refusal 'operator-token-shape' 'refused: the Azure CLI token is not a JWT; the signed-in account cannot be read') }
@@ -349,7 +349,7 @@ function Invoke-OperatorGraphSignIn {
     $rules = $Provider.Rules
     $tenant = Get-LiveRequiredValue -Values $Provider.Values -Key 'tenant_id'
     if ($null -eq $Provider.Scopes -or @($Provider.Scopes).Count -eq 0) { throw (New-Refusal 'signin-scopes-undeclared' "refused: the verb did not declare the delegated scopes this run needs before its first Graph call (lib/clients/OperatorSignIn.ps1 Get-OperatorSignInScopes); no sign-in is started") }
-    $identity = Get-AzSignInIdentity -AzProvider $Provider.AzProvider -Rules $rules
+    $identity = Get-AzSignInIdentity -AzProvider $Provider.AzProvider
     $listener = Start-SignInListener -Rules $rules
     $signIn = $null
     try {

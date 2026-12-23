@@ -60,6 +60,7 @@ BeforeAll {
         # One token endpoint: client_credentials answers the stamp token; authorization_code (J12, the operator's own sign-in)
         # answers an access token whose scp is what was asked for, and an id token carrying the nonce the fake browser saw.
         param([Parameter(Mandatory)][hashtable] $Shared)
+        $shared = $Shared   # the local the closure carries
         $rules = Get-StampData 'operator-signin'
         $jwt = ${function:New-FakeSignInJwt}
         $ok = ${function:Get-Ok}
@@ -67,13 +68,14 @@ BeforeAll {
         $tenant = $script:T
         return @{ match = "POST https://login.microsoftonline.com/$script:T/oauth2/v2.0/token"; reply = {
                 param($n, $req)
+                $null = $n   # the hit count plays no part here
                 if ([string] $req.body -notmatch 'grant_type=authorization_code') { return $stamp }
                 $form = @{}; foreach ($pair in (([string] $req.body) -split '&')) { $i = $pair.IndexOf('='); $form[[System.Net.WebUtility]::UrlDecode($pair.Substring(0, $i))] = [System.Net.WebUtility]::UrlDecode($pair.Substring($i + 1)) }
                 $asked = @(([string] $form['scope']) -split ' ' | Where-Object { $_ })
                 $short = @($asked | ForEach-Object { if ($_.StartsWith([string] $rules.scope_prefix)) { $_.Substring(([string] $rules.scope_prefix).Length) } else { $_ } })
-                $Shared.access_token = & $jwt -Claims @{ aud = 'https://graph.microsoft.com'; tid = $tenant; oid = '77777777-7777-7777-7777-777777777777'; appid = [string] $form['client_id']; scp = ($short -join ' '); ver = '1.0' }
-                $Shared.id_token = & $jwt -Claims @{ aud = [string] $form['client_id']; nonce = [string] $Shared.nonce; tid = $tenant; oid = '77777777-7777-7777-7777-777777777777' }
-                return (& $ok ([ordered]@{ token_type = 'Bearer'; expires_in = 3599; scope = ($asked -join ' '); access_token = $Shared.access_token; id_token = $Shared.id_token } | ConvertTo-Json -Compress))
+                $shared.access_token = & $jwt -Claims @{ aud = 'https://graph.microsoft.com'; tid = $tenant; oid = '77777777-7777-7777-7777-777777777777'; appid = [string] $form['client_id']; scp = ($short -join ' '); ver = '1.0' }
+                $shared.id_token = & $jwt -Claims @{ aud = [string] $form['client_id']; nonce = [string] $shared.nonce; tid = $tenant; oid = '77777777-7777-7777-7777-777777777777' }
+                return (& $ok ([ordered]@{ token_type = 'Bearer'; expires_in = 3599; scope = ($asked -join ' '); access_token = $shared.access_token; id_token = $shared.id_token } | ConvertTo-Json -Compress))
             }.GetNewClosure() }
     }
     function New-ScriptedAz {
