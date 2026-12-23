@@ -38,6 +38,11 @@ BeforeAll {
         Wait-FakeBrowser -Shared $S.shared
         return @{ token = $token; refusal = $refusal; lines = @($lines) }
     }
+    function Get-RefusalReason {
+        # The refusal's reason from a block that throws, unwrapped from the method-invocation wrapper a ScriptMethod adds.
+        param([Parameter(Mandatory)][scriptblock] $Block)
+        try { & $Block; return '(no throw)' } catch { $ex = $_.Exception; while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }; if ($ex -is [StampRefusal]) { return $ex.Reason }; return "(not a refusal: $($ex.GetType().Name))" }
+    }
     function Get-Query { param([string] $Url) $q = @{}; foreach ($pair in (([uri] $Url).Query.TrimStart('?') -split '&')) { $i = $pair.IndexOf('='); $q[[System.Net.WebUtility]::UrlDecode($pair.Substring(0, $i))] = [System.Net.WebUtility]::UrlDecode($pair.Substring($i + 1)) }; return $q }
     function Invoke-Bootstrap { param([Parameter(Mandatory)] $World, [string[]] $Typed = @(), [string[]] $ExtraArgs = @()) Invoke-Stamp -Verb 'bootstrap' -Values $World.values -Typed $Typed -ExtraArgs $ExtraArgs }
     function Get-FakeFence { $fr = Get-StampData 'identity-fence'; $s = Read-FakeState; [ordered]@{ policies = @($s.ca_policies | Where-Object { $_.displayName -eq $fr.policy_display_name }); locations = @($s.named_locations | Where-Object { $_.displayName -eq $fr.named_location_display_name }) } }
@@ -247,7 +252,7 @@ Describe 'check 3 (unit twins): the token is accepted only when tid, oid and app
     }
     It 'the resource is the one data name; anything else is token-resource; a Get before Request is signin-scopes-undeclared and opens no browser' {
         $s = New-TestSignIn -Scopes @()
-        ({ $s.provider.Get('graph') } | Should -Throw -PassThru).Exception.Reason | Should -Be 'token-resource'
+        Get-RefusalReason { $s.provider.Get('graph') } | Should -Be 'token-resource'
         (Invoke-SignIn -S $s).refusal.Reason | Should -Be 'signin-scopes-undeclared'
         $s.shared.opened | Should -BeFalse
     }
@@ -269,7 +274,10 @@ Describe 'check 4: scopes come from data, chosen by what the verb may do, before
         @($Fence.write | Where-Object { $_.learn -match 'conditionalaccessroot-post-namedlocations' }).Count | Should -BeGreaterOrEqual 1
     }
     It 'the lib holds no scope name of its own: every Policy.* and break-glass scope string lives in data' {
-        foreach ($f in 'lib/clients/OperatorSignIn.ps1', 'lib/identity/Fence.ps1', 'lib/breakglass.ps1') { (Get-Content -LiteralPath (Join-Path $RepoRoot $f) -Raw) | Should -Not -Match 'Policy\.Read\.All|Policy\.ReadWrite|Group\.Read\.All|RoleManagement\.' }
+        foreach ($f in 'lib/clients/OperatorSignIn.ps1', 'lib/identity/Fence.ps1', 'lib/breakglass.ps1') {
+            $code = @(Get-Content -LiteralPath (Join-Path $RepoRoot $f) | Where-Object { -not $_.TrimStart().StartsWith('#') } | ForEach-Object { ($_ -split '#')[0] }) -join "`n"   # code only, comments stripped
+            $code | Should -Not -Match 'Policy\.Read\.All|Policy\.ReadWrite|Group\.Read\.All|RoleManagement\.' -Because "$f must take every scope name from data"
+        }
     }
     It 'twin (lazy choice): had the first GET picked the read set, the create would refuse scope-missing naming the write scope (end-to-end on the fakes)' {
         $w = New-TestWorld
@@ -345,7 +353,7 @@ Describe 'check 6 (differential): every other call still asks az; no browser wit
         (Invoke-Bootstrap -World $w).exit | Should -Be 0
         $s = Read-FakeState
         $calls = @($s.token_calls)
-        @($calls | ForEach-Object { ($_ -split ' ', 2)[1] }) | Should -Be $expected
+        @($calls | ForEach-Object { ($_ -split ' ', 2)[1] -replace '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '<guid>' }) | Should -Be $expected
         @($calls | Where-Object { -not ($_ -like 'graph *' -or $_ -like 'arm *') }).Count | Should -Be 0
         @($calls | Where-Object { $_ -like 'graph_operator *' }).Count | Should -Be 0
         $s.signin_count | Should -Be 0

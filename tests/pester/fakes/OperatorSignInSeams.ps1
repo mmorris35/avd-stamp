@@ -82,6 +82,7 @@ function New-FakeBrowser {
 
 function Wait-FakeBrowser {
     param([Parameter(Mandatory)][hashtable] $Shared, [int] $Seconds = 5)
+    if (-not $Shared.opened) { return }
     $until = [datetime]::UtcNow.AddSeconds($Seconds)
     while (-not $Shared.done -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
     if ($null -ne $Shared.ps) { try { $Shared.ps.Dispose() } catch { $null = $_ } }
@@ -111,6 +112,7 @@ function New-FakeSignInTransport {
     param([Parameter(Mandatory)][string] $TenantId, [Parameter(Mandatory)][string] $Oid, [Parameter(Mandatory)][hashtable] $Shared, [string[]] $Denied = @(), [string[]] $Extra = @(), [scriptblock] $EditAccess, [scriptblock] $EditId, [switch] $OmitIdToken, [switch] $AccessNotJwt, [int] $TokenStatus = 200, [object[]] $Policies = @())
     $rules = Get-StampData 'operator-signin'
     $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new() }
+    $jwt = ${function:New-FakeSignInJwt}   # a closure resolves no function of this file by name; the builder travels as a variable
     $transport = {
         param($Request)
         $headers = @{}; foreach ($k in @($Request.headers.Keys)) { $headers[[string] $k] = [string] $Request.headers[$k] }
@@ -129,8 +131,8 @@ function New-FakeSignInTransport {
             if ($profile) { $access['tid'] = $TenantId; $access['oid'] = $Oid; $id['tid'] = $TenantId; $id['oid'] = $Oid }
             if ($EditAccess) { & $EditAccess $access }
             if ($EditId) { & $EditId $id }
-            $Shared.access_token = if ($AccessNotJwt) { 'opaque-access-token-' + [guid]::NewGuid().ToString('N') } else { New-FakeSignInJwt -Claims $access }
-            $Shared.id_token = New-FakeSignInJwt -Claims $id
+            $Shared.access_token = if ($AccessNotJwt) { 'opaque-access-token-' + [guid]::NewGuid().ToString('N') } else { & $jwt -Claims $access }
+            $Shared.id_token = & $jwt -Claims $id
             $body = [ordered]@{ token_type = 'Bearer'; expires_in = 3599; scope = ($asked -join ' '); access_token = $Shared.access_token }
             if (-not $OmitIdToken) { $body['id_token'] = $Shared.id_token }
             return [ordered]@{ status = 200; headers = @{}; body = ($body | ConvertTo-Json -Compress) }
