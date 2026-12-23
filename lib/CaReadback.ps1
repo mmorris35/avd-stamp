@@ -13,7 +13,7 @@ function Get-ExpectedStrengthCombinations {
 
 function Invoke-CaReadback {
     # -ExpectedState (J7): after enforce the stamped policies are expected enabled; the default is report-only.
-    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [string] $PolicyPrefix = 'stamp', [bool] $AllowDeviceBasedPush = $false, [string] $ExpectedState = '')
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [bool] $AllowDeviceBasedPush = $false, [string] $ExpectedState = '')
     $bg = Get-StampData 'breakglass'
     $templates = Get-StampData 'ca-templates'
     $reportOnly = [string] $templates.state.report_only
@@ -23,7 +23,7 @@ function Invoke-CaReadback {
     $emergencyId = if ($groups.Count -eq 1) { [string] $groups[0].id } else { $null }
     if (-not $emergencyId) { Write-StampLog "read-back: emergency group '$($bg.group_display_name)' not found ($($groups.Count) match(es)); every policy will show MISSING" }
 
-    $policies = @($Graph.ListConditionalAccessPolicies() | Where-Object { ([string] $_.displayName).StartsWith("$PolicyPrefix`: ", [System.StringComparison]::Ordinal) })
+    $policies = @($Graph.ListConditionalAccessPolicies() | Where-Object { Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName })
     foreach ($p in $policies) {
         $isReportOnly = ([string] $p.state) -eq $reportOnly
         $isExpected = ([string] $p.state) -eq $expected

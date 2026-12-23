@@ -76,13 +76,13 @@
       "ListConfigurationPolicies": { "method": "GET", "path": "/deviceManagement/configurationPolicies", "api_version": "beta", "sub_collections": { "assignments": "/deviceManagement/configurationPolicies/{id}/assignments", "settings": "/deviceManagement/configurationPolicies/{id}/settings" }, "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-list?view=graph-rest-beta", "sub_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicyassignment-list?view=graph-rest-beta ; https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationsetting-list?view=graph-rest-beta" },
       "AssignCompliancePolicy": { "method": "POST", "path": "/deviceManagement/deviceCompliancePolicies/{id}/assign", "api_version": "beta", "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicy-assign?view=graph-rest-beta" },
       "AssignConfigurationPolicy": { "method": "POST", "path": "/deviceManagement/configurationPolicies/{id}/assign", "api_version": "beta", "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-assign?view=graph-rest-beta" },
-      "ListStampObjects": { "method": "GET (four listings)", "path": "the four List* calls above, filtered to the stamp's name prefix (data/gates.json name_conflicts.policy_prefix)", "api_version": "v1.0 and beta", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0 (and the authenticationStrength, deviceCompliancePolicies and configurationPolicies list pages above)", "maps_to": "rows {id, type} with type conditionalAccessPolicy | authenticationStrengthPolicy | deviceCompliancePolicy | configurationPolicy" }
+      "ListStampObjects": { "method": "GET (four listings)", "path": "the four List* calls above, filtered to the exact names the data files define (data/gates.json name_conflicts.ownership)", "api_version": "v1.0 and beta", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0 (and the authenticationStrength, deviceCompliancePolicies and configurationPolicies list pages above)", "maps_to": "rows {id, type} with type conditionalAccessPolicy | authenticationStrengthPolicy | deviceCompliancePolicy | configurationPolicy" }
     },
     "stamp_object_types": {
-      "ListConditionalAccessPolicies": { "type": "conditionalAccessPolicy", "name_field": "displayName" },
-      "ListAuthenticationStrengthPolicies": { "type": "authenticationStrengthPolicy", "name_field": "displayName" },
-      "ListCompliancePolicies": { "type": "deviceCompliancePolicy", "name_field": "displayName" },
-      "ListConfigurationPolicies": { "type": "configurationPolicy", "name_field": "name" }
+      "ListConditionalAccessPolicies": { "type": "conditionalAccessPolicy", "name_kind": "conditional-access-policy", "name_field": "displayName" },
+      "ListAuthenticationStrengthPolicies": { "type": "authenticationStrengthPolicy", "name_kind": "authentication-strength", "name_field": "displayName" },
+      "ListCompliancePolicies": { "type": "deviceCompliancePolicy", "name_kind": "intune-compliance", "name_field": "displayName" },
+      "ListConfigurationPolicies": { "type": "configurationPolicy", "name_kind": "intune-catalog", "name_field": "name" }
     },
     "operator_calls": {
       "GetDefaultDomain": { "method": "GET", "path": "/organization", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0", "maps_to": "verifiedDomains[isDefault].name" },

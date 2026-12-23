@@ -121,7 +121,6 @@ function Invoke-StampVerb {
             } else { Write-StampLog "plan summary (run $($plan.run_id)): the plan record carries no Conditional Access summary; run stamp plan again to see one" }
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
-            Assert-NoReservedNames -Graph $Clients.graph
             Confirm-TypedPhrase -Name 'apply' | Out-Null
             Test-FreshnessRecord -RecordPath ([string] $V['freshness_record']) | Out-Null
             if ($plan.profile -ne $V.profile -or $plan.mode -ne $V.mode) {

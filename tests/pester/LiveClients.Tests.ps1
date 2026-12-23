@@ -521,7 +521,7 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         $get = @($set.transport.Calls | Where-Object { $_.url -like "$G/auditLogs/*" })[0]
         $get.headers['Prefer'] | Should -Be 'include-unknown-enum-members'
     }
-    It 'ListStampObjects is the four listings filtered to the stamp''s names (the prefix, and the strength''s own name), typed as the fakes type them' {
+    It 'ListStampObjects is the four listings filtered to the exact names the data files define (one that only starts "stamp: " is not listed), typed as the fakes type them' {
         @((Get-Fixture 'auth-strengths.json' | ConvertFrom-Json).value)[0].displayName | Should -BeExactly (Get-StampData 'auth-strength').display_name -Because 'a fixture named otherwise hid that a leftover strength was never listed'
         $set = New-LiveSet -Routes @(
             @{ match = "GET $G/identity/conditionalAccess/policies"; reply = (Get-Ok (Get-Fixture 'ca-policies.json')) },

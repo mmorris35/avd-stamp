@@ -2,13 +2,13 @@
  "value": [
   {
    "id": "bbbbbbbb-2222-2222-2222-000000000001",
-   "name": "stamp: Screen lock",
+   "name": "stamp: Local administrator disabled",
    "platforms": "windows10",
    "technologies": "mdm"
   },
   {
    "id": "bbbbbbbb-2222-2222-2222-000000000002",
-   "name": "Someone else's catalog policy",
+   "name": "stamp: another tool",
    "platforms": "windows10",
    "technologies": "mdm"
   }

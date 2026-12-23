@@ -72,9 +72,8 @@ function Test-MfaGrant {
 function Get-MfaPoliciesOutsideStamp {
     # Enabled Conditional Access policies that require MFA and are not the stamp's. Callers wrap the result in @().
     param([Parameter(Mandatory)] $Graph)
-    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
     $enabled = [string] (Get-GateRules).enforce.ca_enabled_state
-    return @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and -not ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) -and [string] (Get-ReadbackField -Object $_ -Name 'state') -eq $enabled -and (Test-MfaGrant -Policy $_) })
+    return @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and -not (Test-StampPolicyName -Kind 'conditional-access-policy' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) -and [string] (Get-ReadbackField -Object $_ -Name 'state') -eq $enabled -and (Test-MfaGrant -Policy $_) })
 }
 
 function Get-CycleExtraPhrases {

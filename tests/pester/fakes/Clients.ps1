@@ -286,8 +286,7 @@ function New-FakeClients {
         $gates = Get-StampData 'gates'
         $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
         $desired = if ($null -ne $variables -and $variables.Contains($enforcedVar) -and [string] $variables[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
-        $prefix = "$($gates.name_conflicts.policy_prefix): "
-        $changes = @(foreach ($p in @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith($prefix, [System.StringComparison]::Ordinal) -and [string] $_.state -ne $desired })) {
+        $changes = @(foreach ($p in @($s.ca_policies | Where-Object { (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) -and [string] $_.state -ne $desired })) {
             [ordered]@{ id = [string] $p.id; display_name = [string] $p.displayName; from = [string] $p.state; to = $desired } })
         Save-FakeState $s; @{ resources_planned = 7; ca_state_changes = @($changes) } }
     # Apply models what the providers would do to the tenant: the stamped Conditional Access policies (report-only, emergency
@@ -346,8 +345,7 @@ function New-FakeClients {
             $gates = Get-StampData 'gates'
             $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
             $caState = if ($vars.ContainsKey($enforcedVar) -and $vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
-            $prefix = "$($gates.name_conflicts.policy_prefix): "
-            foreach ($p in @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith($prefix, [System.StringComparison]::Ordinal) })) {
+            foreach ($p in @($s.ca_policies | Where-Object { (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) })) {
                 if ([string] $p.state -ne $caState) { $p.state = $caState; $s.calls += @("terraform ca-policy $($p.id) state=$caState") }
             }
         }
@@ -675,10 +673,10 @@ function Add-FakeStampIdentityObjects {
 function Remove-FakeStampIdentityObjects {
     param([Parameter(Mandatory)] $State)
     $names = Get-FakeStampNames
-    $State.ca_policies = @($State.ca_policies | Where-Object { -not ([string] $_.displayName).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.ca_policies = @($State.ca_policies | Where-Object { -not (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) })
     $State.auth_strengths = @($State.auth_strengths | Where-Object { $_.displayName -ne $names.strength.displayName })
-    $State.compliance_policies = @($State.compliance_policies | Where-Object { -not ([string] $_.displayName).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
-    $State.configuration_policies = @($State.configuration_policies | Where-Object { -not ([string] $_.name).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.compliance_policies = @($State.compliance_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-compliance' -Name $_.displayName) })
+    $State.configuration_policies = @($State.configuration_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-catalog' -Name $_.name) })
     $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('conditionalAccessPolicy', 'authenticationStrengthPolicy', 'deviceCompliancePolicy', 'configurationPolicy') })
 }
 
@@ -723,8 +721,8 @@ function Add-FakeStampDeviceObjects {
 function Remove-FakeStampDeviceObjects {
     param([Parameter(Mandatory)] $State)
     $names = Get-FakeStampNames
-    $State.compliance_policies = @($State.compliance_policies | Where-Object { -not ([string] $_.displayName).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
-    $State.configuration_policies = @($State.configuration_policies | Where-Object { -not ([string] $_.name).StartsWith($names.prefix, [System.StringComparison]::Ordinal) })
+    $State.compliance_policies = @($State.compliance_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-compliance' -Name $_.displayName) })
+    $State.configuration_policies = @($State.configuration_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-catalog' -Name $_.name) })
     $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('deviceCompliancePolicy', 'configurationPolicy') })
 }
 

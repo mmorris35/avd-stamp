@@ -109,26 +109,6 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
         $r.exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'stamp-admin-group-missing'
     }
-    It 'twin: a policy that starts with the reserved prefix but is not the stamp''s refuses by display name, in <kind> (<state>) (first live apply)' -ForEach @(
-        @{ kind = 'conditional-access-policy'; key = 'ca_policies'; field = 'displayName'; state = 'enabled' }
-        @{ kind = 'conditional-access-policy'; key = 'ca_policies'; field = 'displayName'; state = 'enabledForReportingButNotEnforced' }
-        @{ kind = 'intune-compliance'; key = 'compliance_policies'; field = 'displayName'; state = 'enabled' }
-        @{ kind = 'intune-catalog'; key = 'configuration_policies'; field = 'name'; state = 'enabled' }
-    ) {
-        $row = @{ id = 'ffffffff-0000-0000-0000-000000000002'; $field = 'stamp: my own policy'; state = $state; conditions = @{ users = @{ excludeGroups = @() } }; assignments = @() }
-        Edit-FakeState { param($s) $s[$key] = @($s[$key]) + @($row) }
-        $n = @((Read-FakeState).calls | Where-Object { $_ -match '^(terraform|PATCH|POST|PUT|DELETE)' }).Count
-        $r = Invoke-Stamp -Verb plan -Values $w.values
-        $r.exit | Should -Be 2
-        (Get-LatestReadback $w).refusal | Should -Be 'reserved-name'
-        $r.output | Should -Match "$kind 'stamp: my own policy'"
-        $r.output | Should -Match 'Rename it'
-        @((Read-FakeState).calls | Where-Object { $_ -match '^(terraform|PATCH|POST|PUT|DELETE)' }).Count | Should -Be $n
-    }
-    It 'a policy with a similar name that does not start with the prefix is left alone' {
-        Edit-FakeState { param($s) $s.ca_policies = @(@('Stamp: mine', 'stamp - mine', 'avd-stamp mine') | ForEach-Object { @{ id = [guid]::NewGuid().ToString(); displayName = $_; state = 'enabled'; conditions = @{ users = @{ excludeGroups = @() } } } }) }
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-    }
     It 'twin: an existing policy carrying a stamp display name, with nothing stamped, refuses naming it' {
         $name = "stamp: $((Get-StampData 'ca-templates').templates['mfa-all-users'].display_name)"
         Edit-FakeState { param($s) $s.ca_policies = @(@{ id = 'ffffffff-0000-0000-0000-000000000001'; displayName = $name; state = 'enabled'; conditions = @{ users = @{ excludeGroups = @() } } }) }

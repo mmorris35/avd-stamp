@@ -35,6 +35,7 @@
   },
   "name_conflicts": {
     "comment": "Design 3.5: before the first apply, an existing object carrying a name the stamp would create is a named refusal (never imported). Once something is stamped (current record present) the stamp's own objects are expected and the check is skipped, logged.",
+    "ownership": "A policy is the stamp's only when its name is exactly policy_prefix, a colon, a space and a name data/ca-templates.json or data/intune.json defines, or the name in data/auth-strength.json. Anything else that merely starts the same way belongs to someone else and is never counted, changed or refused.",
     "policy_prefix": "stamp"
   },
   "enforce": {
