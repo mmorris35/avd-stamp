@@ -43,7 +43,7 @@
   },
   "compliance": {
     "display_name": "Windows compliance",
-    "description": "Stamped Windows compliance policy: password, BitLocker, Secure Boot, code integrity, firewall, antivirus.",
+    "description": "Stamped Windows compliance policy. Which settings it holds depends on the stamp's profile.",
     "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings",
     "scheduled_action": {
       "comment": "Required on create: 'Compliance policy must have one and only one block scheduled action'; ruleName 'is always set to default value PasswordRequired'.",

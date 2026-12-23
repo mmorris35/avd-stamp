@@ -120,7 +120,9 @@ function Invoke-IntuneReadback {
     # -ProfileName: the settings data leaves out for that profile (compliance.left_out) are not compared with a default; each
     # is read on the LIVE policy instead and must be off (absent, null or a data off value). One still on is MISSING: the
     # provider never sends a removed key, so a policy that was there before could keep requiring it.
-    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [hashtable] $ComplianceOverrides = @{}, [string] $AssignedGroupId = '', [string] $ProfileName = '')
+    # -WrongSettings: a list the caller gives; the name of each setting that is not as data says is added to it, so that the
+    # caller can tell a wrong SETTING from a missing assignment (Assert-IntuneReadback). The names never go into the read-back.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [hashtable] $ComplianceOverrides = @{}, [string] $AssignedGroupId = '', [string] $ProfileName = '', [AllowNull()] $WrongSettings)
     $data = Get-StampData 'intune'
     $targetType = [string] $data.assignment.target_type
     $leftOut = @(Get-ComplianceLeftOut -ProfileName $ProfileName)
@@ -135,6 +137,7 @@ function Invoke-IntuneReadback {
         $assignOk = Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $p -Name 'assignments') -AssignedGroupId $AssignedGroupId -TargetType $targetType
         $stillOn = @(foreach ($k in $leftOut) { if (-not (Test-ComplianceSettingOff -Value (Get-ReadbackField -Object $p -Name $k))) { $k } })
         $ok = ($diffs.Count -eq 0) -and ($stillOn.Count -eq 0) -and $assignOk
+        if ($null -ne $WrongSettings) { foreach ($k in @($diffs) + @($stillOn)) { $WrongSettings.Add([string] $k) } }
         if ($ok) { $Readback.counts.intune_policies_ok++ } else { $Readback.counts.intune_policies_not_ok++ }
         $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'intune-compliance'; state = $(if ($ok) { 'OK' } else { 'MISSING' }) })
         Write-StampLog "read-back compliance $((Get-ReadbackField -Object $p -Name 'id')): $($diffs.Count) setting(s) differ from data$(if ($diffs.Count -gt 0) { " ($($diffs -join ', '))" }); $($leftOut.Count) setting(s) left out for this profile, $($stillOn.Count) of them still on$(if ($stillOn.Count -gt 0) { " ($($stillOn -join ', '))" }); assignment $(if ($assignOk) { 'as expected' } else { 'NOT as expected' }) ($(@((Get-ReadbackField -Object $p -Name 'assignments') | Where-Object { $null -ne $_ }).Count) assignment(s))"
@@ -160,6 +163,7 @@ function Invoke-IntuneReadback {
         }
         $assignOk = Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $p -Name 'assignments') -AssignedGroupId $AssignedGroupId -TargetType $targetType
         $ok = ($diffs.Count -eq 0) -and $assignOk
+        if ($null -ne $WrongSettings) { foreach ($d in @($diffs)) { $WrongSettings.Add("$name`: $d") } }
         if ($ok) { $Readback.counts.intune_policies_ok++ } else { $Readback.counts.intune_policies_not_ok++ }
         $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'intune-catalog'; state = $(if ($ok) { 'OK' } else { 'MISSING' }) })
         Write-StampLog "read-back catalog $((Get-ReadbackField -Object $p -Name 'id')): $($diffs.Count) difference(s) from data$(if ($diffs.Count -gt 0) { " ($($diffs -join '; '))" }); assignment $(if ($assignOk) { 'as expected' } else { 'NOT as expected' })"

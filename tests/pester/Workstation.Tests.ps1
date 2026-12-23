@@ -283,6 +283,50 @@ Describe 'A: the VM in its group, and its policies on it' {
         (Get-LatestReadback $w).refusal | Should -Be 'intune-assign-readback'
         (Get-Record $w).Contains([string] $Rules.record_key) | Should -BeFalse
     }
+    It 'B2: a password setting that is still on has its OWN refusal, names the setting, never says "not assigned", and the bundle is kept' {
+        $w = New-StampedWorld
+        Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p['passwordMinimumLength'] = 0 } }
+        $r = Invoke-Stamp -Verb workstation -Values $w.values
+        $r.exit | Should -Be 2
+        $rb = Get-LatestReadback $w
+        $rb.refusal | Should -Be 'intune-settings-readback'
+        $r.output | Should -Match 'refused: 1 Intune setting\(s\) are not as the stamp''s data says: passwordMinimumLength\.'
+        $r.output | Should -Match 'running stamp workstation again does not help'
+        $r.output | Should -Not -Match 'do not read back assigned'
+        $dir = Join-Path $w.state 'bundles' $rb.run_id
+        Get-Content -LiteralPath (Join-Path $dir 'log.txt') -Raw | Should -Match '\(left out of this bundle: secret-word\)'
+        Test-RunBundle -Dir $dir | Should -Be 0
+    }
+    It 'B2: a settings-catalog value that differs is the settings refusal too, with the policy''s name' {
+        $w = New-StampedWorld
+        Edit-FakeState { param($s) $s.configuration_policies[0].settings = @() }
+        $r = Invoke-Stamp -Verb workstation -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'intune-settings-readback'
+        $r.output | Should -Match 'setting count 0 vs'
+    }
+    It 'B2: enforce says the same, and that Security Defaults stays as it is' {
+        $w = New-StampedWorld
+        Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p['passwordMinimumLength'] = 0 } }
+        $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed @([string] (Get-StampData 'confirmations').phrases.enforce)
+        $e.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'intune-settings-readback'
+        $e.output | Should -Match 'passwordMinimumLength'
+        $e.output | Should -Match 'Security Defaults stays as it is'
+    }
+    It 'S1: the listing does not show the device yet though it is a member: Graph''s "already exist" goes on to the read-back' {
+        $w = New-StampedWorld
+        Edit-FakeState { param($s) $s.member_listing_lag = 2 }
+        $r = Invoke-Stamp -Verb workstation -Values $w.values
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match ([regex]::Escape($Rules.lines.group_already))
+        @(Get-DeviceGroupMembers | Where-Object { $_ -eq $DeviceObjectId }).Count | Should -Be 1
+    }
+    It 'S1 twin: another 400 is still a refusal' {
+        $wrong = [pscustomobject]@{}; $wrong | Add-Member ScriptMethod Invoke { throw (New-Refusal 'http-400' 'refused: answered 400 Request_BadRequest: something else') }
+        $graph = [pscustomobject]@{}; $graph | Add-Member ScriptMethod ListGroupMembers { @() }
+        { Add-WorkstationDeviceToGroup -Clients @{ graph = $graph; bootstrap = $wrong; clock = (New-FakeClients).clock } -GroupId $GroupId -DeviceObjectId $DeviceObjectId } | Should -Throw '*something else*'
+    }
     It 'A4 twin (enforce using its own copy): the assignment is ONE function, and enforce calls it' {
         $enforce = Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'gates' 'Enforce.ps1') -Raw
         $enforce | Should -Not -Match 'AssignCompliancePolicy|AssignConfigurationPolicy'

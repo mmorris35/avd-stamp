@@ -42,6 +42,8 @@ function New-FakeState {
         apply_fails_after   = ''
         # assign_ignored: an Intune assign answers 200 and changes nothing.
         assign_ignored      = $false
+        # member_listing_lag: the next n listings of a group's members do not show them yet, though they are members.
+        member_listing_lag  = 0
         add_ip_rule_throws  = $false
         stamp_objects       = @()
         # tf_state: the addresses the fake Terraform state holds. Plan, Apply and Destroy answer with addresses and actions
@@ -205,7 +207,9 @@ function New-FakeClients {
     $graph | Add-Member ScriptMethod ListGroupMembers { param($groupId)
         $s = Read-FakeState; $g = @($s.groups | Where-Object { $_.id -eq $groupId })
         if ($g.Count -ne 1) { throw "fake: group $groupId not found" }
-        @(@($g[0].members) | ForEach-Object { @{ id = $_ } }) }
+        $members = @($g[0].members)
+        if ([int] $s.member_listing_lag -gt 0) { $s.member_listing_lag = [int] $s.member_listing_lag - 1; Save-FakeState $s; $members = @($members | Where-Object { $_ -notin @($s.devices | ForEach-Object { $_.id }) }) }
+        @($members | ForEach-Object { @{ id = $_ } }) }
     # GET /subscribedSkus : the value array.
     $graph | Add-Member ScriptMethod ListSubscribedSkus { @((Read-FakeState).subscribed_skus) }
     # GET /auditLogs/signIns?$filter=userId eq '<id>' and createdDateTime ge <from> and createdDateTime le <to>, with request headers.
@@ -688,6 +692,7 @@ function Invoke-FakeBootstrapRequest {
             if (@($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { [string] $_.deviceId -eq $member -and [string] $_.id -ne $member }).Count -gt 0) {
                 throw (New-Refusal 'not-found' "refused: bootstrap POST $path answered $([string] (Get-FakeLiveService).facts.group_member_is_directory_object.error) (fake)")
             }
+            if (@($g[0].members) -contains $member) { throw (New-Refusal 'http-400' "refused: bootstrap POST $path answered 400 Request_BadRequest: One or more added object references already exist for the following modified properties: 'members'. (fake)") }
             foreach ($row in $s.groups) { if ($row.id -eq $gid) { $row.members = @($row.members) + @($member) } }
             & $write "POST groups/$gid/members/`$ref $member"
             return $null

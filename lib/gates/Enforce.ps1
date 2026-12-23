@@ -216,8 +216,9 @@ function Invoke-Enforce {
     # then read the assignments back.
     $deviceGroup = Get-RequiredValue -V $V -Key 'device_group_id'
     $assigned = Set-StampIntuneAssignments -Graph $graph -GroupId $deviceGroup
-    Invoke-IntuneReadback -Graph $graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $deviceGroup -ProfileName ([string] $V.profile)
-    if ([int] $Readback.counts.intune_policies_not_ok -gt 0) { throw (New-Refusal 'intune-assign-readback' "refused: $($Readback.counts.intune_policies_not_ok) Intune polic$(if ($Readback.counts.intune_policies_not_ok -eq 1) { 'y does' } else { 'ies do' }) not read back assigned to the device group; Security Defaults stays as it is") }
+    $wrong = [System.Collections.Generic.List[string]]::new()
+    Invoke-IntuneReadback -Graph $graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $deviceGroup -ProfileName ([string] $V.profile) -WrongSettings $wrong
+    Assert-IntuneReadback -Readback $Readback -WrongSettings $wrong -Tail '. Security Defaults stays as it is'
     $Readback.counts.intune_policies_assigned = [int] $assigned.total
     Write-StampLog "enforce: $($assigned.total) Intune object(s) assigned to device group $deviceGroup and read back"
 

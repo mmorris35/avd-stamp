@@ -12,6 +12,8 @@
   "group_member": {
     "comment": "The device is added with its DIRECTORY object id (the device's id), never its deviceId: the member reference is a directory object. Under the operator's sign-in, through the bootstrap client, the same call bootstrap uses to put the operator into the stamp-admin group. The members are read back through the stamp identity, to readback.attempts reads readback.wait_seconds apart (the directory answers a new member a little late). Any other member of the group is counted and logged, and never removed.",
     "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0 (POST /groups/{id}/members/$ref, body {\"@odata.id\": \"https://graph.microsoft.com/v1.0/directoryObjects/{id}\"}; 204 No Content; 'directoryObject, user, or group object to be added')",
+    "already_member_text": "One or more added object references already exist",
+    "already_member_source": "Graph's 400 answer when the member is already there ('One or more added object references already exist for the following modified properties: members'); from memory, not yet seen in a run of the stamp",
     "add_url": "https://graph.microsoft.com/v1.0/groups/{group_id}/members/$ref",
     "directory_object_url": "https://graph.microsoft.com/v1.0/directoryObjects/{id}",
     "readback": { "attempts": 6, "wait_seconds": 10 }
@@ -31,6 +33,7 @@
     "device_missing": "refused: no Microsoft Entra device named {name} appeared in {minutes} minutes. The desktop is there; its policies are not on it yet. Start the desktop if it is stopped, wait, then run stamp workstation",
     "device_ambiguous": "refused: {count} Microsoft Entra devices are named {name}; the desktop's own device cannot be told from the other(s), and it is never guessed. Delete the leftover device(s) in the Entra admin center (Devices > All devices), then run stamp workstation",
     "group_readback": "refused: the desktop's device does not read back as a member of the device group after {attempts} read(s). Run stamp workstation again",
+    "settings_readback": "refused: {count} Intune setting(s) are not as the stamp's data says: {settings}. The policies are there, but their content is wrong, so running stamp workstation again does not help. Run stamp plan and stamp apply. If this comes back, report this whole message",
     "assign_readback": "refused: {count} Intune polic(ies) do not read back assigned to the device group. Run stamp workstation again",
     "not_applied": "refused: the last apply did not finish (current record state '{state}'); run stamp plan and stamp apply to finish it first",
     "nothing_stamped": "refused: nothing is stamped (no current record); run stamp plan and stamp apply first"

@@ -175,8 +175,14 @@ function Add-WorkstationDeviceToGroup {
     else {
         $url = ([string] $rules.group_member.add_url).Replace('{group_id}', $GroupId.ToLowerInvariant())
         $body = [ordered]@{ '@odata.id' = ([string] $rules.group_member.directory_object_url).Replace('{id}', $DeviceObjectId.ToLowerInvariant()) } | ConvertTo-Json -Compress
-        $null = $Clients.bootstrap.Invoke('POST', $url, $body)
-        $written = 1
+        try { $null = $Clients.bootstrap.Invoke('POST', $url, $body); $written = 1 }
+        catch {
+            # The listing can lag behind a member that is already there: Graph then answers 400 with the data text. That ONE answer
+            # is "already a member": the read-back below decides. Anything else is the refusal it was.
+            $ex = $_.Exception
+            while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+            if (-not ($ex -is [StampRefusal]) -or [string] $ex.Reason -cne 'http-400' -or -not $ex.Message.Contains([string] $rules.group_member.already_member_text)) { throw }
+        }
         $attempts = [int] $rules.group_member.readback.attempts
         for ($i = 1; $i -le $attempts; $i++) {
             $members = @(& $read)
@@ -184,7 +190,7 @@ function Add-WorkstationDeviceToGroup {
             if ($i -lt $attempts) { $Clients.clock.Sleep([int] $rules.group_member.readback.wait_seconds) }
         }
         if (@($members | Where-Object { $_ -ieq $DeviceObjectId }).Count -eq 0) { throw (New-Refusal 'workstation-group-readback' ([string] $rules.refusals.group_readback).Replace('{attempts}', [string] $attempts)) }
-        Write-StampLog ([string] $rules.lines.group_added)
+        Write-StampLog $(if ($written -eq 1) { [string] $rules.lines.group_added } else { [string] $rules.lines.group_already })
     }
     $others = @($members | Where-Object { $_ -ine $DeviceObjectId }).Count
     if ($others -gt 0) { Write-StampLog ([string] $rules.lines.group_others).Replace('{count}', [string] $others) }
@@ -226,6 +232,17 @@ function Get-ComplianceOverrides {
     return @{}
 }
 
+function Assert-IntuneReadback {
+    # After Invoke-IntuneReadback, for stamp workstation and stamp enforce. Two different faults, two refusals: a SETTING that is
+    # not as data says (assigning again never helps, so it says what does, and names the settings), or a policy that does not
+    # read back assigned. A wrong setting is said first. -Tail: what the caller adds (enforce: Security Defaults stays as it is).
+    param([Parameter(Mandatory)] $Readback, [Parameter(Mandatory)][AllowEmptyCollection()] $WrongSettings, [string] $Tail = '')
+    if ([int] $Readback.counts.intune_policies_not_ok -eq 0) { return }
+    $text = (Get-WorkstationRules).refusals
+    if (@($WrongSettings).Count -gt 0) { throw (New-Refusal 'intune-settings-readback' ((([string] $text.settings_readback).Replace('{count}', [string] @($WrongSettings).Count).Replace('{settings}', (@($WrongSettings) -join ', '))) + $Tail)) }
+    throw (New-Refusal 'intune-assign-readback' (([string] $text.assign_readback).Replace('{count}', [string] $Readback.counts.intune_policies_not_ok) + $Tail))
+}
+
 function Invoke-StampWorkstation {
     <#
       .SYNOPSIS
@@ -240,8 +257,9 @@ function Invoke-StampWorkstation {
     $device = Wait-WorkstationDevice -Graph $Clients.graph -Clock $Clients.clock
     $null = Add-WorkstationDeviceToGroup -Clients $Clients -GroupId $groupId -DeviceObjectId ([string] (Get-ReadbackField -Object $device -Name 'id'))
     $set = Set-StampIntuneAssignments -Graph $Clients.graph -GroupId $groupId -SkipAssigned
-    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $groupId -ProfileName ([string] $V.profile)
-    if ([int] $Readback.counts.intune_policies_not_ok -gt 0) { throw (New-Refusal 'intune-assign-readback' ([string] $rules.refusals.assign_readback).Replace('{count}', [string] $Readback.counts.intune_policies_not_ok)) }
+    $wrong = [System.Collections.Generic.List[string]]::new()
+    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $groupId -ProfileName ([string] $V.profile) -WrongSettings $wrong
+    Assert-IntuneReadback -Readback $Readback -WrongSettings $wrong
     $Readback.counts.intune_policies_assigned = [int] $set.total
     $line = if ([int] $set.written -eq 0) { [string] $rules.lines.policies_already } else { [string] $rules.lines.policies_assigned }
     Write-StampLog $line.Replace('{count}', [string] $set.total)
