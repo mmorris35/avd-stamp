@@ -785,6 +785,7 @@ function Get-FakeTerraformAddresses {
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
         vm         = 'module.avd.azurerm_windows_virtual_machine.session_host'
         join       = 'module.avd.azurerm_virtual_machine_extension.entra_join[0]'
+        password   = 'module.avd.random_password.admin'   # its NAME holds a word the bundle scan forbids
         roles      = [ordered]@{
             application_group = 'module.avd.azurerm_role_assignment.desktop_user_application_group[0]'
             virtual_machine   = 'module.avd.azurerm_role_assignment.desktop_user_vm_login[0]'
@@ -842,7 +843,7 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
+    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
     $rows = @(foreach ($address in $want) { if ($address -notin $have) { [ordered]@{ stage = $Label; address = [string] $address; action = 'create' } } })
     # A compliance policy held under another instance key (other settings left out) is deleted; the new one is the create above.
     if ($Stage -eq 'all') { foreach ($old in @(Get-FakeOtherComplianceAddresses -State $State)) { $rows += [ordered]@{ stage = $Label; address = [string] $old; action = 'delete' } } }

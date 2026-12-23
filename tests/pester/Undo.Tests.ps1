@@ -309,7 +309,10 @@ Describe 'the run bundle (check 8)' {
         Test-RunBundle -Dir $dir | Should -Be 5   # the JWT line matches the eyJ pattern twice (header and payload segments)
         $e = { Start-StampLogCapture; Write-StampLog 'the password is here'; Write-RunBundle -StateDir $w.state -RunId 'ffffffffffff' } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'bundle-secret'
-        Test-Path (Join-Path $w.state 'bundles' 'ffffffffffff') | Should -BeFalse
+        # The bundle is kept now, without the matching line (it was deleted before: a stopped run lost its log).
+        $kept = Join-Path $w.state 'bundles' 'ffffffffffff'
+        Get-Content (Join-Path $kept 'log.txt') -Raw | Should -Be "(left out of this bundle: secret-word)`n"
+        Test-RunBundle -Dir $kept | Should -Be 0
     }
     It 'a break-glass -Create run''s bundle holds the one-time password nowhere (the display is the console, not the log)' {
         $saved = $env:STAMP_FAKE_CONSOLE
