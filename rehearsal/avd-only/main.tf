@@ -9,6 +9,7 @@ module "avd" {
   create_resource_group = !var.use_existing_group
   location              = var.location
   vm_size               = var.vm_size
+  vm_name               = local.avd.rehearsal.vm_name
 
   entra_join = false
 

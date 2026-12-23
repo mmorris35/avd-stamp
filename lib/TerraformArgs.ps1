@@ -64,3 +64,43 @@ function Get-CaStateChangeLines {
     }
     return @($lines)
 }
+
+# D2 and D3: what a stage changes, by Terraform address and action, never by attribute value.
+
+function Get-TerraformChangeLines {
+    # One line per resource a stage changes: the stage, the address and the action (create, update, delete, replace). The rows
+    # are @{ stage; address; action } as Plan, Apply and Destroy return them (fake and live alike). Wording is
+    # data/terraform.json summary.change_line. A row carries no attribute value, so no line can. Callers wrap in @().
+    param([AllowNull()] $Changes)
+    $template = [string] (Get-StampData 'terraform').summary.change_line
+    return @(foreach ($c in @($Changes | Where-Object { $null -ne $_ })) {
+            $template.Replace('{stage}', [string] (Get-ReadbackField -Object $c -Name 'stage')).Replace('{address}', [string] (Get-ReadbackField -Object $c -Name 'address')).Replace('{action}', [string] (Get-ReadbackField -Object $c -Name 'action'))
+        })
+}
+
+function Get-ChangesNotInPlan {
+    # D3: the addresses an apply changed that the recorded plan did not list, each once (an address in two stages counts once),
+    # as the rows of their first appearance. Callers wrap in @().
+    param([AllowNull()] $Applied, [AllowNull()] $Planned)
+    $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($c in @($Planned | Where-Object { $null -ne $_ })) { $null = $known.Add([string] (Get-ReadbackField -Object $c -Name 'address')) }
+    return @(foreach ($c in @($Applied | Where-Object { $null -ne $_ })) { if ($known.Add([string] (Get-ReadbackField -Object $c -Name 'address'))) { $c } })
+}
+
+function Set-FailedStageName {
+    # Marks an error with the stage it stopped in (Exception.Data), so the caller can say which stage stopped without reading
+    # the error text. Used by the Terraform clients' staged calls, live and fake.
+    param([Parameter(Mandatory)][System.Exception] $Exception, [Parameter(Mandatory)][string] $Stage)
+    $Exception.Data['stamp_stage'] = $Stage
+}
+
+function Get-FailedStageName {
+    # The stage an error was marked with, from the error itself or any inner error (a client method wraps what it throws).
+    param([AllowNull()][System.Exception] $Exception)
+    $ex = $Exception
+    while ($null -ne $ex) {
+        if ($ex.Data.Contains('stamp_stage')) { return [string] $ex.Data['stamp_stage'] }
+        $ex = $ex.InnerException
+    }
+    return '(not named)'
+}

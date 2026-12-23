@@ -12,6 +12,8 @@
 #   the operator's values file (resource_group_name, profile)   the operator
 #   typed phrases                the operator at the keyboard
 #   Graph, ARM and the state storage account through the stamp identity
+#   verify-clean's leftover-device line (C3): data/avd.json session_host.vm_name, data/gates.json vm_name_device, and Graph
+#                                 GET /devices by displayName (read only; lib/gates/Gates.ps1 Get-VmNameDevices)
 Set-StrictMode -Version Latest
 
 function Invoke-Undo {
@@ -81,7 +83,10 @@ function Invoke-Undo {
 
     # Step 4: terraform destroy in the data stages (identity first, everything else with AVD last).
     $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }); reason = [string] $st.reason } })
-    $destroyed = $Clients.terraform.Destroy($stages)
+    # B: a destroy stage that fails says what to do, in one line worded in data: which stage stopped, that no later stage ran,
+    # and that the way on is stamp undo again (the record is still there), not cycle.ps1, which would apply first.
+    try { $destroyed = $Clients.terraform.Destroy($stages) }
+    catch { Write-StampLog ([string] $gates.undo.destroy_stage_failed_line).Replace('{stage}', (Get-FailedStageName -Exception $_.Exception)); throw }
     $Readback.counts.resources_changed += [int] $destroyed.resources_changed
     Remove-Item -LiteralPath (Join-Path $StateDir 'current.json') -Force
     Write-StampLog "undo: destroy ran in $($stages.Count) stage(s): $(@($stages | ForEach-Object { $_.name }) -join ', ')"
@@ -144,6 +149,16 @@ function Invoke-VerifyClean {
     $Readback.objects += , ([ordered]@{ id = $stateAccount; type = 'state-storage-account'; state = 'kept' })
     $Readback.counts.state_kept = 2
     Write-StampLog "verify-clean: kept on purpose (never touched): stamp-admin and device groups, $groupsKept object(s); state resource group and storage account, 2 object(s); the stamp's resource group '$rg' itself (bootstrap made it; the identity's roles sit on it)"
+    # C3: a device still carrying the session host's name is named, with what to do before the next stamp. It is kept (the
+    # stamp never deletes a device), not counted in objects_left, and does not change the exit code.
+    $leftover = Get-VmNameDevices -Graph $Clients.graph
+    if ($leftover.checked) {
+        foreach ($d in @($leftover.devices)) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $d -Name 'id'); type = 'leftover-device'; state = 'kept' }) }
+        $Readback.counts.leftover_devices = @($leftover.devices).Count
+        $deviceRules = (Get-GateRules).vm_name_device
+        $line = if (@($leftover.devices).Count -gt 0) { [string] $deviceRules.verify_clean_line } else { [string] $deviceRules.verify_clean_none_line }
+        Write-StampLog $line.Replace('{name}', [string] $leftover.name).Replace('{count}', [string] @($leftover.devices).Count).Replace('{ids}', (@($leftover.devices | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'id') }) -join ', '))
+    }
     $Readback.counts.objects_left = $left.Count + $resources.Count
     $Readback.counts.azure_resources = $resources.Count
     if ($Readback.counts.objects_left -gt 0) { throw (New-Refusal 'objects-left' "refused: $($left.Count) stamp Graph object(s) and $($resources.Count) tagged Azure resource(s) still exist after $polls poll(s) over $([int] $cap.TotalMinutes) minute(s)") }

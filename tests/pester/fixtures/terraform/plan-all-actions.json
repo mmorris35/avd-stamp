@@ -1,0 +1,147 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.15.1",
+  "resource_changes": [
+    {
+      "address": "module.authstrength.msgraph_resource.strength",
+      "module_address": "module.authstrength",
+      "mode": "managed",
+      "type": "msgraph_resource",
+      "name": "strength",
+      "provider_name": "registry.terraform.io/example/example",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "body": {
+            "displayName": "stamp multifactor strength",
+            "description": "PLANTED-SECRET-9d1f47c2-do-not-log"
+          }
+        },
+        "after_unknown": {},
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.tenant_singletons.msgraph_update_resource.security_defaults[0]",
+      "module_address": "module.tenant_singletons",
+      "mode": "managed",
+      "type": "msgraph_update_resource",
+      "name": "security_defaults",
+      "provider_name": "registry.terraform.io/example/example",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "before": {
+          "body": {
+            "isEnabled": true
+          },
+          "note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after": {
+          "body": {
+            "isEnabled": false
+          },
+          "note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after_unknown": {},
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.intune.msgraph_resource.compliance",
+      "module_address": "module.intune",
+      "mode": "managed",
+      "type": "msgraph_resource",
+      "name": "compliance",
+      "provider_name": "registry.terraform.io/example/example",
+      "change": {
+        "actions": [
+          "delete"
+        ],
+        "before": {
+          "body": {
+            "displayName": "PLANTED-SECRET-9d1f47c2-do-not-log"
+          }
+        },
+        "after": null,
+        "after_unknown": {},
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.avd.azurerm_windows_virtual_machine.session_host",
+      "module_address": "module.avd",
+      "mode": "managed",
+      "type": "azurerm_windows_virtual_machine",
+      "name": "session_host",
+      "provider_name": "registry.terraform.io/example/example",
+      "change": {
+        "actions": [
+          "delete",
+          "create"
+        ],
+        "before": {
+          "admin_note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after": {
+          "admin_note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after_unknown": {},
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.avd.azurerm_virtual_desktop_host_pool.this",
+      "module_address": "module.avd",
+      "mode": "managed",
+      "type": "azurerm_virtual_desktop_host_pool",
+      "name": "this",
+      "provider_name": "registry.terraform.io/example/example",
+      "change": {
+        "actions": [
+          "no-op"
+        ],
+        "before": {
+          "name": "stamp-hp",
+          "note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after": {
+          "name": "stamp-hp",
+          "note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after_unknown": {},
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "module.tenant_singletons.data.msgraph_resource.ca_mfa_policy",
+      "module_address": "module.tenant_singletons",
+      "mode": "data",
+      "type": "msgraph_resource",
+      "name": "ca_mfa_policy",
+      "provider_name": "registry.terraform.io/microsoft/msgraph",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "url": "/identity/conditionalAccess/policies/x",
+          "note": "PLANTED-SECRET-9d1f47c2-do-not-log"
+        },
+        "after_unknown": {
+          "output": true
+        }
+      }
+    }
+  ]
+}

@@ -277,8 +277,14 @@ Describe 'review B1: a plain apply after enforce keeps Conditional Access enable
     It 'twin (review C1, a): the record says enforced but the MFA policy was set back to report-only by hand: apply refuses by name before any terraform run and changes nothing' {
         $mfaName = "stamp: $((Get-StampData 'ca-templates').templates['mfa-all-users'].display_name)"
         Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabledForReportingButNotEnforced' } } }
+        # D1: the plan now carries the variables apply passes, so the module's own C1 rule stops the PLAN here (before this change
+        # the plan passed and only the apply refused). The plan fails naming C1 and writes no new plan record.
+        $plansBefore = @(Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json').Count
         $p = Invoke-Stamp -Verb plan -Values $w.values
-        $p.exit | Should -Be 0 -Because $p.output
+        $p.exit | Should -Be 1 -Because $p.output
+        $p.output | Should -Match 'the stamp says enforced \(ca_enforced\) and holds isEnabled off'
+        @(Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json').Count | Should -Be $plansBefore
+        # The apply, on the plan made before the hand change, still refuses by name before any terraform run.
         $n = @((Read-FakeState).calls).Count
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $a.exit | Should -Be 2
@@ -372,7 +378,7 @@ Describe 'J9: vm_device_ids is optional until enforce, then must equal the devic
         (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-mismatch'
         $r.output | Should -Match '99999999-9999-9999-9999-999999999999'
         $r.output | Should -Match '55555555-5555-5555-5555-555555555555'
-        $r.output | Should -Match 'vm-stamp-01'
+        $r.output | Should -Match ([regex]::Escape((Get-FakeVmName)))   # the fake VM carries the data name now (data/avd.json session_host.vm_name), not vm-stamp-01
         (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
     }
     It 'twin: a second id next to the right one is a mismatch too (the sets must be equal)' {

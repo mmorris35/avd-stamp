@@ -48,6 +48,7 @@ override_data {
 variables {
   resource_group_name = "rg-stamp-test"
   location            = "eastus"
+  vm_name             = "stamp-sh-0" # the module has no default any more: the root passes data/avd.json session_host.vm_name
 }
 
 run "avd_plans_with_defaults" {

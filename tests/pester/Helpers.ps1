@@ -72,6 +72,17 @@ function Edit-FakeState {
     Save-FakeState $s
 }
 
+function Remove-FakeLeftoverDevice {
+    # The operator's step between an undo and the next stamp (C2): the deleted VM's Entra device, which the fake Destroy leaves
+    # as the service does, is deleted by hand. Returns how many were removed.
+    $name = [string] (Get-StampData 'avd').session_host.vm_name
+    $s = Read-FakeState
+    $gone = @($s.devices | Where-Object { $_.displayName -eq $name }).Count
+    $s.devices = @($s.devices | Where-Object { $_.displayName -ne $name })
+    Save-FakeState $s
+    return $gone
+}
+
 function Invoke-Stamp {
     # Runs stamp.ps1 as its own process (the way the operator does), with optional typed lines on stdin.
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Verb, [string] $Values, [string[]] $Typed = @(), [string] $WorkingDirectory = $script:RepoRoot, [string[]] $ExtraArgs = @())

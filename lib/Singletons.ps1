@@ -143,6 +143,33 @@ function Get-SingletonTerraformVariables {
     return $vars
 }
 
+function Get-SingletonHeldReadOnly {
+    # plan (D1): the same @{ current; prior; record } apply works from, from reads only. current is Graph's value; prior is the
+    # verified record's value, or, with no record, the current value (what apply would record). Nothing is written and no
+    # phrase is asked: this function has no storage write and no Confirm call, and plan calls no other singleton function.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)] $Def)
+    $current = Get-SingletonCurrentValue -Graph $Graph -Def $Def
+    $record = Read-SingletonRecord -Storage $Storage -Account $Account -Container ([string] (Get-StampData 'singletons').record.container) -Def $Def
+    return [ordered]@{ current = $current; prior = $(if ($null -eq $record) { $current } else { $record.prior_value }); record = $record }
+}
+
+function Get-StampTerraformVariables {
+    # The ONE builder of the per-run TF_VAR_ set, for stamp plan and stamp apply alike (D1): the recorded Conditional Access
+    # flag and, per singleton, the held and current values. -Held maps a singleton key (data/singletons.json) to
+    # @{ current; prior }: apply passes what Assert-SingletonRecorded returned, plan what Get-SingletonHeldReadOnly read. A plan
+    # built from fewer variables than its apply left the Security Defaults write out of the plan (third live run, 2026-12-23).
+    # allow_change is never set here: it is enforce's alone.
+    param([Parameter(Mandatory)][bool] $Enforced, [Parameter(Mandatory)] $Held)
+    $vars = [ordered]@{}
+    foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $Enforced).GetEnumerator()) { $vars[$kv.Key] = $kv.Value }
+    $singletons = (Get-StampData 'singletons').singletons
+    foreach ($key in @($singletons.Keys)) {
+        if (-not $Held.Contains($key)) { throw (New-Refusal 'singleton-not-read' "refused: no held value was read for singleton '$key'; Terraform is not run without it") }
+        foreach ($kv in (Get-SingletonTerraformVariables -Def $singletons[$key] -Held $Held[$key] -Enforced $Enforced).GetEnumerator()) { $vars[$kv.Key] = $kv.Value }
+    }
+    return $vars
+}
+
 function Restore-Singleton {
     # undo, BEFORE destroy: the recorded value is written back and read back; a missing record, a bad sha or a read-back
     # that differs refuses by name and nothing is destroyed. A value that already equals the record is not written: Graph

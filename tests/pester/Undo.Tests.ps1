@@ -85,7 +85,8 @@ Describe 'undo after enforce: the reverse order (check 4, end-to-end)' {
         $rb.counts.breakglass_kept | Should -Be 3
         $rb.counts.objects_left | Should -Be 0
         @($rb.objects | Where-Object { $_.state -eq 'kept' -and $_.type -like 'breakglass-*' }).Count | Should -Be 3
-        @($rb.objects | Where-Object { $_.state -eq 'kept' }).Count | Should -Be 8 -Because 'the stamp-admin and device groups, the state resource group and account, and the stamp''s own (empty) resource group are kept too'
+        @($rb.objects | Where-Object { $_.state -eq 'kept' }).Count | Should -Be 9 -Because 'the stamp-admin and device groups, the state resource group and account, and the stamp''s own (empty) resource group are kept too; and (C3) the deleted VM''s Entra device, named as a leftover'
+        @($rb.objects | Where-Object { $_.state -eq 'kept' -and $_.type -ne 'leftover-device' }).Count | Should -Be 8
     }
 }
 

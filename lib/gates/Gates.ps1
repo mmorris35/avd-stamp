@@ -11,6 +11,12 @@
 #                                 the tenant, read through the stamp identity's application permissions
 #                                 (data/identity-permissions.json: Organization.Read.All, Group.Read.All, Policy.Read.All,
 #                                 DeviceManagementConfiguration.ReadWrite.All)
+#   the leftover-device gate (C2): data/avd.json session_host.vm_name and data/gates.json vm_name_device (reviewed pull
+#                                 request only); data/bootstrap.json permission_profile and data/identity-permissions.json
+#                                 (reviewed pull request only) decide whether the identity may read devices at all;
+#                                 ARM: the tagged resources of the stamp's resource group; Graph: GET /devices by
+#                                 displayName (Device.Read.All, already in the product profile). Read only: the stamp
+#                                 holds no permission to delete a device and gets none here.
 Set-StrictMode -Version Latest
 
 function Get-GateRules { return (Get-StampData 'gates') }
@@ -144,9 +150,51 @@ function Assert-StateOutsideStamp {
     return $state
 }
 
+function Get-VmNameDevices {
+    # The Entra devices carrying the session host's name (data/avd.json session_host.vm_name), for the plan gate and
+    # verify-clean. Returns @{ checked; name; devices }. checked is $false, with the data "not checked" line logged, when the
+    # identity's permission profile (data/bootstrap.json permission_profile) does not hold the permission the read needs
+    # (data/gates.json vm_name_device.permission): the fleet-test profile. A read that FAILS is an error and propagates; it
+    # is never read as "none". Only an exact name counts (as Graph's eq compares it, without regard to case): another
+    # machine's longer name is not this VM's.
+    param([Parameter(Mandatory)] $Graph, [string] $PermissionProfile = ([string] (Get-StampData 'bootstrap').permission_profile))
+    $rules = (Get-GateRules).vm_name_device
+    $name = [string] (Get-StampData 'avd').session_host.vm_name
+    $permission = [string] $rules.permission
+    if (@((Get-IdentityProfile -Name $PermissionProfile).Graph | Where-Object { [string] $_.name -ceq $permission }).Count -eq 0) {
+        Write-StampLog ([string] $rules.not_checked_line).Replace('{name}', $name).Replace('{profile}', $PermissionProfile).Replace('{permission}', $permission)
+        return [ordered]@{ checked = $false; name = $name; devices = @() }
+    }
+    $devices = @($Graph.FindDevicesByDisplayName($name) | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'displayName') -ieq $name })
+    return [ordered]@{ checked = $true; name = $name; devices = $devices }
+}
+
+function Assert-VmNameDeviceFree {
+    # C2 (Learn, data/gates.json vm_name_device.learn): a VM can't join Microsoft Entra while a device has its name, and
+    # deleting a VM leaves its device behind. So before a plan that would make the VM: if NO VM with the data name carries the
+    # stamp tag in the resource group and Graph holds a device with that displayName, refuse by name, saying what to check
+    # and where to delete it. If the VM exists the device is its own: logged, not refused. The stamp never deletes a device.
+    # Returns $true when the check ran, $false when it was skipped (not checked).
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][hashtable] $V, [string] $PermissionProfile = ([string] (Get-StampData 'bootstrap').permission_profile))
+    $gates = Get-GateRules
+    $rules = $gates.vm_name_device
+    $read = Get-VmNameDevices -Graph $Graph -PermissionProfile $PermissionProfile
+    if (-not $read.checked) { return $false }
+    $name = [string] $read.name
+    $rg = Get-RequiredValue -V $V -Key 'resource_group_name'
+    $type = [string] $gates.enforce.vm_device.resource_type
+    $vms = @($Arm.ListStampResources($rg, [string] $gates.verify_clean.tag_key) | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'type') -ieq $type -and (([string] (Get-ReadbackField -Object $_ -Name 'id')) -split '/')[-1] -ieq $name })
+    $count = @($read.devices).Count
+    $fill = { param([string] $text) $text.Replace('{name}', $name).Replace('{count}', [string] $count).Replace('{resource_group}', $rg) }
+    if ($vms.Count -gt 0) { Write-StampLog (& $fill ([string] $rules.vm_present_line)); return $true }
+    if ($count -gt 0) { throw (New-Refusal 'vm-name-device-exists' (& $fill ([string] $rules.refusal))) }
+    Write-StampLog (& $fill ([string] $rules.none_line))
+    return $true
+}
+
 function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
-    # operator, name conflicts. Each refuses by name.
+    # operator, name conflicts, the leftover device (C2). Each refuses by name.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
     Assert-StateOutsideStamp -V $V | Out-Null
@@ -154,5 +202,6 @@ function Invoke-PlanGates {
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null
     Assert-OperatorInStampAdminGroup -Graph $Clients.graph -V $V
     Assert-NoNameConflicts -Graph $Clients.graph -Current $Current
-    $Readback.counts.gates_passed = 6
+    $deviceChecked = Assert-VmNameDeviceFree -Graph $Clients.graph -Arm $Clients.arm -V $V
+    $Readback.counts.gates_passed = 6 + [int] [bool] $deviceChecked
 }

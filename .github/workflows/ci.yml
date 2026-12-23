@@ -64,6 +64,8 @@ jobs:
           done
       - name: Offline tests (mock providers)
         run: terraform test
+      - name: Strength order (A4) - the real msgraph provider plans no change when the service's order differs; a copy without ignore_changes must plan one
+        run: python3 ci/strength_order.py
       - name: Rehearsal root (J5) offline tests (mock providers, no CLI sign-in)
         run: |
           terraform -chdir=rehearsal/avd-only init -backend=false -lockfile=readonly >/dev/null

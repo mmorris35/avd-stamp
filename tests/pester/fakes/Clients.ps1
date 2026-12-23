@@ -44,6 +44,14 @@ function New-FakeState {
         assign_ignored      = $false
         add_ip_rule_throws  = $false
         stamp_objects       = @()
+        # tf_state: the addresses the fake Terraform state holds. Plan, Apply and Destroy answer with addresses and actions
+        # computed against it, as `terraform show -json` gives the live client (D4), never a constant count.
+        tf_state            = @()
+        # strength_description_override: TEST ONLY. The description the fake Apply sends for the strength instead of data's
+        # (the 121-character twin); the limit it is refused against is tests/pester/fakes/live-service.json, never data/.
+        strength_description_override = $null
+        # find_devices_throws: GET /devices fails (the "a failed device read is an error" twin).
+        find_devices_throws = $false
         # storage[<account>].blobs: '<container>/<name>' -> content; the prior records live here (data/singletons.json record).
         storage             = [ordered]@{ $Account = [ordered]@{ public_network_access = 'Disabled'; rules = @(); blobs = [ordered]@{} } }
         calls               = @()
@@ -156,7 +164,9 @@ function New-FakeClients {
     # GET /groups/{id} : the group, or $null (404).
     $graph | Add-Member ScriptMethod GetGroup { param($id) $g = @((Read-FakeState).groups | Where-Object { $_.id -eq $id }); if ($g.Count -eq 1) { $g[0] } else { $null } }
     # GET /devices?$filter=displayName eq '<name>' : the rows (id, deviceId, displayName).
-    $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name) $s = Read-FakeState; @($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { $_.displayName -eq $name }) }
+    $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name) $s = Read-FakeState
+        if ($s.Contains('find_devices_throws') -and $s.find_devices_throws) { throw 'fake: GET devices failed (403 Authorization_RequestDenied)' }
+        @($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { $_.displayName -eq $name }) }
     # GET /groups/{id}/members : directoryObject rows (id); a missing group is an error (404), never an empty list.
     $graph | Add-Member ScriptMethod ListGroupMembers { param($groupId)
         $s = Read-FakeState; $g = @($s.groups | Where-Object { $_.id -eq $groupId })
@@ -278,17 +288,24 @@ function New-FakeClients {
 
     $terraform = [pscustomobject]@{ kind = 'fake'; name = 'Terraform' }
     # Plan returns what `terraform show -json` gives the live client (lib/clients/Terraform.ps1 Get-TerraformPlanSummary): the
-    # resource count and ca_state_changes, one row {id, display_name, from, to} per stamped Conditional Access policy whose
-    # state differs from the state TF_VAR_ca_enforced asks for (J7 owner N1: named before the typed apply confirmation).
+    # resource count, changes (one row {stage; address; action} per resource the whole root would change against the fake
+    # Terraform state, D4) and ca_state_changes, one row {id, display_name, from, to} per stamped Conditional Access policy
+    # whose state differs from the state TF_VAR_ca_enforced asks for (J7 owner N1: named before the typed apply confirmation).
+    # The singleton preconditions of modules/tenant-singletons fail a plan as they fail an apply.
     $terraform | Add-Member ScriptMethod Plan { param($values, $variables)
         $s = Read-FakeState; $s.calls += @("plan:$($values.mode)")
-        if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("plan tfvar $k=$($variables[$k])") } }
+        $vars = @{}
+        if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("plan tfvar $k=$($variables[$k])"); $vars[[string] $k] = [string] $variables[$k] } }
         $gates = Get-StampData 'gates'
         $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
-        $desired = if ($null -ne $variables -and $variables.Contains($enforcedVar) -and [string] $variables[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
+        $desired = if ($vars.ContainsKey($enforcedVar) -and $vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
         $changes = @(foreach ($p in @($s.ca_policies | Where-Object { (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) -and [string] $_.state -ne $desired })) {
             [ordered]@{ id = [string] $p.id; display_name = [string] $p.displayName; from = [string] $p.state; to = $desired } })
-        Save-FakeState $s; @{ resources_planned = 7; ca_state_changes = @($changes) } }
+        Save-FakeState $s
+        $null = Test-FakeSingletonPreconditions -State $s -Vars $vars -Stages @('all')
+        $rows = @(Get-FakeTerraformStageChanges -State $s -Vars $vars -Stage 'all' -Label 'plan')
+        foreach ($line in @(Get-TerraformChangeLines -Changes $rows)) { Write-StampLog $line }   # as the live client logs each stage
+        @{ resources_planned = $rows.Count; ca_state_changes = @($changes); changes = @($rows) } }
     # Apply models what the providers would do to the tenant: the stamped Conditional Access policies (report-only, emergency
     # group excluded), the strength, the Intune objects (unassigned) and the tagged Azure resources appear in the fake Graph and
     # ARM listings (idempotent by name), and operator sign-ins land for each policy. The TF_VAR_ singleton values are applied as
@@ -297,6 +314,9 @@ function New-FakeClients {
     # Review B1: every stamped policy's state follows TF_VAR_ca_enforced as modules/ca would (enabled when true, else
     # report-only), on any stage that plans module.ca: the ca and all stages, AND the singletons stage, whose -target pulls
     # module.ca in as a dependency. The N1 data read happens at plan time, so it sees the live state BEFORE this run's writes.
+    # It answers with the addresses each stage changed (D4), and refuses what the live service refused (A:
+    # tests/pester/fakes/live-service.json): a strength description over the service's limit (nothing made), and the VM's
+    # Entra join while a device already carries the VM's name (the VM is then there without a join).
     $terraform | Add-Member ScriptMethod Apply { param($planId, $stages, $variables)
         $s = Read-FakeState
         $delay = [int] $s.apply_delay_seconds
@@ -312,34 +332,26 @@ function New-FakeClients {
         $failsAfter = [string] $s.apply_fails_after
         if ($failsAfter) { $stageNames = @($stageNames | Where-Object { $_ -eq $failsAfter }) }
         $touchesIdentity = ($stageNames -contains 'ca') -or ($stageNames -contains 'all')
-        $touchesAll = $stageNames -contains 'all'
         $touchesSingletons = ($stageNames -contains 'singletons') -or ($stageNames -contains 'all')
-        if ($touchesIdentity) { Add-FakeStampIdentityObjects -State $s }
-        if ($touchesAll) { Add-FakeStampDeviceObjects -State $s }
-        $sdChange = $null
-        if ($touchesSingletons -and $vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and $vars.ContainsKey('TF_VAR_security_defaults_current')) {
-            $want = [string] $vars['TF_VAR_security_defaults_is_enabled']; $cur = [string] $vars['TF_VAR_security_defaults_current']
-            $allow = $vars.ContainsKey('TF_VAR_allow_change') -and ([string] $vars['TF_VAR_allow_change']) -eq 'true'
-            if ($want -ne $cur) {
-                if (-not $allow) { throw "fake terraform: precondition failed: singleton securityDefaults: a stamp plan never changes isEnabled (current $cur, requested $want)" }
-                $mfaName = "stamp: $((Get-StampData 'ca-templates').templates[(Get-StampData 'gates').enforce.ca_mfa_template].display_name)"
-                $mfa = @($s.ca_policies | Where-Object { $_.displayName -eq $mfaName })
-                $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
-                if ($want -eq 'false' -and $mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: allow_change would turn isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (N1)" }
-                $sdChange = ($want -eq 'true')
-            }
+        # A2 (live 2026-12-23): Graph answers 400 to a strength whose description is longer than its limit. The strength is the
+        # first object of the stage and the policies depend on it, so nothing is made.
+        if (($touchesIdentity -or $touchesSingletons) -and @($s.auth_strengths | Where-Object { $_.displayName -eq (Get-FakeStampNames).strength.displayName }).Count -eq 0) {
+            $fact = (Get-FakeLiveService).facts.strength_description_max
+            $description = if ($s.Contains('strength_description_override') -and $null -ne $s.strength_description_override) { [string] $s.strength_description_override } else { [string] (Get-StampData 'auth-strength').description }
+            if ($description.Length -gt [int] $fact.limit) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply exited 1: $([string] $fact.error) (fake; the description has $($description.Length) characters)") }
         }
-        if ($touchesSingletons -and $vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and [string] $vars['TF_VAR_security_defaults_is_enabled'] -eq 'false') {
-            # Review C1 (modules/tenant-singletons precondition): ca_enforced AND Security Defaults held off needs the MFA policy
-            # enabled, read at plan time (before this run's writes). Not keyed on Security Defaults off alone.
-            $c1Gates = Get-StampData 'gates'
-            $c1Var = "TF_VAR_$($c1Gates.enforce.ca_enforced_variable)"
-            if ($vars.ContainsKey($c1Var) -and [string] $vars[$c1Var] -eq 'true') {
-                $mfaName = "stamp: $((Get-StampData 'ca-templates').templates[$c1Gates.enforce.ca_mfa_template].display_name)"
-                $mfa = @($s.ca_policies | Where-Object { $_.displayName -eq $mfaName })
-                $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
-                if ($mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: the stamp says enforced (ca_enforced) and holds isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (C1)" }
-            }
+        $sdChange = Test-FakeSingletonPreconditions -State $s -Vars $vars -Stages $stageNames
+        $rows = @()
+        $joinRefused = $null
+        foreach ($name in $stageNames) {
+            $stageRows = @(Get-FakeTerraformStageChanges -State $s -Vars $vars -Stage $name -Label $name)
+            if ($name -in @('ca', 'singletons', 'all')) { Add-FakeStampIdentityObjects -State $s }
+            if ($name -eq 'all') { $joinRefused = Add-FakeStampDeviceObjects -State $s }
+            if ($null -ne $joinRefused) { $stageRows = @($stageRows | Where-Object { $_.address -ne (Get-FakeTerraformAddresses).join }) }
+            $s.tf_state = @(@($s.tf_state) + @($stageRows | Where-Object { $_.action -eq 'create' } | ForEach-Object { $_.address }) | Where-Object { $_ -notin @($stageRows | Where-Object { $_.action -eq 'delete' } | ForEach-Object { $_.address }) } | Select-Object -Unique)
+            foreach ($line in @(Get-TerraformChangeLines -Changes $stageRows)) { Write-StampLog $line }
+            $rows += $stageRows
+            if ($null -ne $joinRefused) { break }
         }
         if ($touchesIdentity -or $touchesSingletons) {
             $gates = Get-StampData 'gates'
@@ -349,24 +361,53 @@ function New-FakeClients {
                 if ([string] $p.state -ne $caState) { $p.state = $caState; $s.calls += @("terraform ca-policy $($p.id) state=$caState") }
             }
         }
-        if ($null -ne $sdChange) {
+        if ($null -ne $sdChange -and $null -eq $joinRefused) {
             $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $sdChange
             $s.calls += @("PATCH /policies/identitySecurityDefaultsEnforcementPolicy isEnabled=$sdChange (terraform)")
         }
         if ($s.egress_after_body) { $s.egress = $s.egress_after_body }
+        if ($null -ne $joinRefused) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply (all) exited 1: $joinRefused (fake)") }
         if ($failsAfter) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply exited 1 after stage '$failsAfter' (fake)") }
-        Save-FakeState $s; @{ resources_changed = 7 } }
-    # Destroy in stages (identity objects first, Azure resources last). The destroyed Graph listing stays stale for listing_lag_polls calls.
+        Save-FakeState $s; @{ resources_changed = $rows.Count; changes = @($rows) } }
+    # Destroy in stages (identity objects first, Azure resources last), answering with the addresses each stage deleted (D4).
+    # Within the identity stage the policies go first and the strength after them, as Terraform orders them (module.ca depends
+    # on module.authstrength); the strength delete is refused while any Conditional Access policy still references it (A5,
+    # Learn), and then no later stage runs. The VM's Entra device is NOT removed (A6): deleting a VM leaves its device object.
+    # The destroyed Graph listing stays stale for listing_lag_polls calls.
     $terraform | Add-Member ScriptMethod Destroy { param($stages)
         $s = Read-FakeState
         $names = @()
         foreach ($st in @($stages | Where-Object { $null -ne $_ })) { $s.calls += @("terraform destroy $($st.name): $(@($st.arguments) -join ' ')"); $names += [string] $st.name }
         if ($names.Count -eq 0) { $names = @('all') }
         $before = @($s.stamp_objects)
-        if ($names -contains 'identity' -or $names -contains 'all') { Remove-FakeStampIdentityObjects -State $s }
-        if ($names -contains 'all') { Remove-FakeStampDeviceObjects -State $s; $s.azure_resources = @() }
+        $a = Get-FakeTerraformAddresses
+        $identity = @($a.singleton, $a.compliance) + @($a.catalog.Values) + @($a.policies.Values) + @($a.strength)
+        $rows = @()
+        foreach ($name in $names) {
+            $scope = if ($name -eq 'identity') { $identity } else { @($s.tf_state) }
+            $gone = @($s.tf_state | Where-Object { $_ -in $scope })
+            if ($name -in @('identity', 'all')) {
+                Remove-FakeStampIdentityObjects -State $s -KeepStrength
+                $strength = @($s.auth_strengths | Where-Object { $_.displayName -eq (Get-FakeStampNames).strength.displayName })
+                $users = @(foreach ($sp in $strength) { $s.ca_policies | Where-Object { $g = Get-ReadbackField -Object $_ -Name 'grantControls'; $st = if ($null -ne $g) { Get-ReadbackField -Object $g -Name 'authenticationStrength' } else { $null }; $null -ne $st -and [string] (Get-ReadbackField -Object $st -Name 'id') -eq [string] $sp.id } })
+                if ($users.Count -gt 0) {
+                    $gone = @($gone | Where-Object { $_ -ne $a.strength })
+                    $s.tf_state = @($s.tf_state | Where-Object { $_ -notin $gone })
+                    Save-FakeState $s
+                    $refused = New-Refusal 'terraform-failed' "refused: terraform apply ($name) exited 1: $([string] (Get-FakeLiveService).facts.strength_delete_referenced.error) (fake; $($users.Count) polic$(if ($users.Count -eq 1) { 'y' } else { 'ies' }) outside the stamp)"
+                    Set-FailedStageName -Exception $refused -Stage $name   # as the live client marks the stage it stopped in (B)
+                    throw $refused
+                }
+                Remove-FakeStampIdentityObjects -State $s
+            }
+            if ($name -eq 'all') { Remove-FakeStampDeviceObjects -State $s; $s.azure_resources = @() }
+            $s.tf_state = @($s.tf_state | Where-Object { $_ -notin $gone })
+            $stageRows = @($gone | ForEach-Object { [ordered]@{ stage = $name; address = [string] $_; action = 'delete' } })
+            foreach ($line in @(Get-TerraformChangeLines -Changes $stageRows)) { Write-StampLog $line }
+            $rows += $stageRows
+        }
         if ([int] $s.listing_lag_polls -gt 0 -and $before.Count -gt 0) { $s.stale_objects = $before; $s.stale_polls_left = [int] $s.listing_lag_polls }
-        $s.calls += @('destroy'); Save-FakeState $s; @{ resources_changed = 7 } }
+        $s.calls += @('destroy'); Save-FakeState $s; @{ resources_changed = $rows.Count; changes = @($rows) } }
 
     # ARM (az) side: the signed-in account and the resource-group listing.
     $arm = [pscustomobject]@{ kind = 'fake'; name = 'Arm' }
@@ -618,6 +659,97 @@ function Invoke-FakeBootstrapRequest {
 
 function Get-FakeClockBase { return [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc) }
 
+function Get-FakeLiveService {
+    # What the live service does, with a source per fact (tests/pester/fakes/live-service.json). The fakes take every limit
+    # from here and NEVER from data/*.json: a wrong value in data must not move the fake's limit with it.
+    return (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'live-service.json') -Raw | ConvertFrom-Json -AsHashtable -Depth 16)
+}
+
+function Get-FakeVmName { return [string] (Get-StampData 'avd').session_host.vm_name }   # the one source of the VM's name (C1)
+
+function Get-FakeTerraformAddresses {
+    # The Terraform addresses of what the stamp makes, as the root module names them (modules/authstrength, ca, intune,
+    # tenant-singletons, avd). The AVD module is stood for by its host pool, its VM and the VM's Entra join extension.
+    $names = Get-FakeStampNames
+    $policies = [ordered]@{}; foreach ($k in $names.policies.Keys) { $policies[$k] = "module.ca.azuread_conditional_access_policy.this[`"$k`"]" }
+    $catalog = [ordered]@{}; foreach ($k in $names.catalog.Keys) { $catalog[$k] = "module.intune.msgraph_resource.catalog[`"$k`"]" }
+    return [ordered]@{
+        strength   = 'module.authstrength.msgraph_resource.strength'
+        policies   = $policies
+        compliance = 'module.intune.msgraph_resource.compliance'
+        catalog    = $catalog
+        singleton  = 'module.tenant_singletons.msgraph_update_resource.security_defaults[0]'
+        host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
+        vm         = 'module.avd.azurerm_windows_virtual_machine.session_host'
+        join       = 'module.avd.azurerm_virtual_machine_extension.entra_join[0]'
+    }
+}
+
+function Test-FakeSingletonPreconditions {
+    # modules/tenant-singletons, as a plan evaluates it (before this run's writes): equal values hold; a change needs
+    # allow_change AND (N1) the CA MFA policy enabled; (C1) holding Security Defaults off while TF_VAR_ca_enforced is true needs
+    # the CA MFA policy enabled too. Throws as Terraform fails; returns the value Security Defaults changes to, or $null.
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][hashtable] $Vars, [AllowEmptyCollection()][string[]] $Stages)
+    $touchesSingletons = ($Stages -contains 'singletons') -or ($Stages -contains 'all')
+    $sdChange = $null
+    if ($touchesSingletons -and $Vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and $Vars.ContainsKey('TF_VAR_security_defaults_current')) {
+        $want = [string] $Vars['TF_VAR_security_defaults_is_enabled']; $cur = [string] $Vars['TF_VAR_security_defaults_current']
+        $allow = $Vars.ContainsKey('TF_VAR_allow_change') -and ([string] $Vars['TF_VAR_allow_change']) -eq 'true'
+        if ($want -ne $cur) {
+            if (-not $allow) { throw "fake terraform: precondition failed: singleton securityDefaults: a stamp plan never changes isEnabled (current $cur, requested $want)" }
+            $mfaName = "stamp: $((Get-StampData 'ca-templates').templates[(Get-StampData 'gates').enforce.ca_mfa_template].display_name)"
+            $mfa = @($State.ca_policies | Where-Object { $_.displayName -eq $mfaName })
+            $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
+            if ($want -eq 'false' -and $mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: allow_change would turn isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (N1)" }
+            $sdChange = ($want -eq 'true')
+        }
+    }
+    if ($touchesSingletons -and $Vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and [string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'false') {
+        # Review C1 (modules/tenant-singletons precondition): ca_enforced AND Security Defaults held off needs the MFA policy
+        # enabled, read at plan time (before this run's writes). Not keyed on Security Defaults off alone.
+        $c1Gates = Get-StampData 'gates'
+        $c1Var = "TF_VAR_$($c1Gates.enforce.ca_enforced_variable)"
+        if ($Vars.ContainsKey($c1Var) -and [string] $Vars[$c1Var] -eq 'true') {
+            $mfaName = "stamp: $((Get-StampData 'ca-templates').templates[$c1Gates.enforce.ca_mfa_template].display_name)"
+            $mfa = @($State.ca_policies | Where-Object { $_.displayName -eq $mfaName })
+            $mfaState = if ($mfa.Count -eq 1) { [string] $mfa[0].state } else { 'absent' }
+            if ($mfaState -ne 'enabled') { throw "fake terraform: precondition failed: singleton securityDefaults: the stamp says enforced (ca_enforced) and holds isEnabled off but the Conditional Access MFA policy reads state '$mfaState', not 'enabled' (C1)" }
+        }
+    }
+    return $sdChange
+}
+
+function Get-FakeTerraformStageChanges {
+    # What one stage changes, as rows {stage; address; action}, against the fake Terraform state: a create for every address
+    # the stage wants and the state lacks, an update for a stamped policy whose state differs from TF_VAR_ca_enforced and for a
+    # held singleton whose value changes, a delete for a held singleton the module no longer writes. The singleton is written
+    # as modules/tenant-singletons decides (sd_write): both variables given, and not "reads on, held on". Callers wrap in @().
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][hashtable] $Vars, [Parameter(Mandatory)][string] $Stage, [Parameter(Mandatory)][string] $Label)
+    $a = Get-FakeTerraformAddresses
+    if (-not $State.Contains('tf_state') -or $null -eq $State.tf_state) { $State['tf_state'] = @() }
+    $have = @($State.tf_state)
+    $want = @($a.strength) + @($a.policies.Values)
+    $sdGiven = $Vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and $Vars.ContainsKey('TF_VAR_security_defaults_current')
+    $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
+    $inScope = $Stage -in @('singletons', 'all')
+    if ($inScope -and $sdWrite) { $want += @($a.singleton) }
+    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.host_pool, $a.vm, $a.join) }
+    $rows = @(foreach ($address in $want) { if ($address -notin $have) { [ordered]@{ stage = $Label; address = [string] $address; action = 'create' } } })
+    $gates = Get-StampData 'gates'
+    $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
+    $caState = if ($Vars.ContainsKey($enforcedVar) -and $Vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
+    $names = Get-FakeStampNames
+    foreach ($k in $names.policies.Keys) {
+        $live = @($State.ca_policies | Where-Object { $_.displayName -eq $names.policies[$k].displayName })
+        if ($a.policies[$k] -in $have -and $live.Count -eq 1 -and [string] $live[0].state -ne $caState) { $rows += [ordered]@{ stage = $Label; address = [string] $a.policies[$k]; action = 'update' } }
+    }
+    if ($inScope -and $a.singleton -in $have) {
+        if (-not $sdWrite) { $rows += [ordered]@{ stage = $Label; address = [string] $a.singleton; action = 'delete' } }
+        elseif ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -ne [string] $Vars['TF_VAR_security_defaults_current']) { $rows += [ordered]@{ stage = $Label; address = [string] $a.singleton; action = 'update' } }
+    }
+    return @($rows)
+}
+
 function Get-FakeStampNames {
     # The display names the stamp creates, from data (the same names modules/ca, modules/authstrength and modules/intune render).
     $ca = Get-StampData 'ca-templates'; $strength = Get-StampData 'auth-strength'; $intune = Get-StampData 'intune'
@@ -641,6 +773,14 @@ function Get-FakeStampNames {
     }
 }
 
+function Get-FakeServiceOrder {
+    # A3 (live 2026-12-23): Graph returns allowedCombinations in its own order, not the order they were sent in. The fake
+    # answers in reverse; a single combination can't be reordered, so nothing is claimed for it.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Combinations)
+    $out = @($Combinations); [array]::Reverse($out)
+    return @($out)
+}
+
 function Add-FakeStampIdentityObjects {
     # What modules/ca and modules/authstrength create: every policy report-only with the emergency group excluded; the strength from data.
     param([Parameter(Mandatory)] $State)
@@ -657,7 +797,7 @@ function Add-FakeStampIdentityObjects {
         $created += $p
     }
     if (@($State.auth_strengths | Where-Object { $_.displayName -eq $names.strength.displayName }).Count -eq 0) {
-        $State.auth_strengths = @($State.auth_strengths) + @([ordered]@{ id = $names.strength.id; displayName = $names.strength.displayName; allowedCombinations = @($strength.combinations) })
+        $State.auth_strengths = @($State.auth_strengths) + @([ordered]@{ id = $names.strength.id; displayName = $names.strength.displayName; allowedCombinations = @(Get-FakeServiceOrder -Combinations @($strength.combinations)) })
         $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $names.strength.id; type = 'authenticationStrengthPolicy' })
     }
     # The operator's sign-ins after a report-only apply: signin_rows_per_policy rows per new policy, inside the window, with the default result.
@@ -671,17 +811,24 @@ function Add-FakeStampIdentityObjects {
 }
 
 function Remove-FakeStampIdentityObjects {
-    param([Parameter(Mandatory)] $State)
+    # -KeepStrength: the first half of the identity stage, the policies and the Intune objects; the strength is deleted after
+    # them, and only when no policy references it any more (A5).
+    param([Parameter(Mandatory)] $State, [switch] $KeepStrength)
     $names = Get-FakeStampNames
     $State.ca_policies = @($State.ca_policies | Where-Object { -not (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) })
-    $State.auth_strengths = @($State.auth_strengths | Where-Object { $_.displayName -ne $names.strength.displayName })
     $State.compliance_policies = @($State.compliance_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-compliance' -Name $_.displayName) })
     $State.configuration_policies = @($State.configuration_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-catalog' -Name $_.name) })
-    $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('conditionalAccessPolicy', 'authenticationStrengthPolicy', 'deviceCompliancePolicy', 'configurationPolicy') })
+    $gone = @('conditionalAccessPolicy', 'deviceCompliancePolicy', 'configurationPolicy')
+    if (-not $KeepStrength) {
+        $State.auth_strengths = @($State.auth_strengths | Where-Object { $_.displayName -ne $names.strength.displayName })
+        $gone += 'authenticationStrengthPolicy'
+    }
+    $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin $gone })
 }
 
 function Add-FakeStampDeviceObjects {
     # What modules/intune and modules/avd create: the compliance policy and the catalog policies equal to data, UNASSIGNED; tagged Azure resources.
+    # Returns $null, or the service's error text when the VM's Entra join is refused (A6).
     param([Parameter(Mandatory)] $State)
     $names = Get-FakeStampNames
     $d = Get-StampData 'intune'
@@ -704,18 +851,26 @@ function Add-FakeStampDeviceObjects {
         $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $c.id; type = 'configurationPolicy' })
     }
     $tag = [string] (Get-StampData 'gates').verify_clean.tag_key
+    $vmName = Get-FakeVmName
+    $rg = 'rg-stamp-example'
+    $vmId = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/$vmName"
     if (@($State.azure_resources).Count -eq 0) {
-        $rg = 'rg-stamp-example'
         $State.azure_resources = @(
             [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/hostPools/hp-stamp"; type = 'Microsoft.DesktopVirtualization/hostPools'; resourceGroup = $rg; tags = @{ $tag = 'true' } },
-            [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/vm-stamp-01"; type = 'Microsoft.Compute/virtualMachines'; resourceGroup = $rg; tags = @{ $tag = 'true' } }
+            [ordered]@{ id = $vmId; type = 'Microsoft.Compute/virtualMachines'; resourceGroup = $rg; tags = @{ $tag = 'true' } }
         )
     }
     # The VM joins Entra and registers a device named after it (J9): deviceId is the value the device filter compares.
+    # A6 (Learn, howto-vm-sign-in-azure-ad-windows): a VM can't join while a device already has its name. A VM whose join is
+    # in the fake Terraform state made that device itself; any other VM is refused the join, and is there without it.
     if (-not $State.Contains('devices')) { $State['devices'] = @() }
-    if (@($State.devices | Where-Object { $_.displayName -eq 'vm-stamp-01' }).Count -eq 0) {
-        $State.devices = @($State.devices) + @([ordered]@{ id = 'de01de01-0000-4000-8000-000000000001'; deviceId = '55555555-5555-5555-5555-555555555555'; displayName = 'vm-stamp-01'; trustType = 'AzureAd'; operatingSystem = 'Windows' })
+    $joined = (Get-FakeTerraformAddresses).join -in @($State.tf_state)
+    $sameName = @($State.devices | Where-Object { $_.displayName -eq $vmName })
+    if (-not $joined -and $sameName.Count -gt 0) { return [string] (Get-FakeLiveService).facts.vm_join_duplicate_hostname.error }
+    if ($sameName.Count -eq 0) {
+        $State.devices = @($State.devices) + @([ordered]@{ id = 'de01de01-0000-4000-8000-000000000001'; deviceId = '55555555-5555-5555-5555-555555555555'; displayName = $vmName; trustType = 'AzureAd'; operatingSystem = 'Windows' })
     }
+    return $null
 }
 
 function Remove-FakeStampDeviceObjects {

@@ -10,13 +10,20 @@ Describe 'cycle.ps1 -Offline (end-to-end)' {
         $code | Should -Be 0 -Because ($out -join "`n")
         $steps = (Get-Content (Join-Path $bundle 'steps.json') -Raw | ConvertFrom-Json -AsHashtable)
         $steps.failed | Should -Be 0
-        @($steps.steps).Count | Should -Be 14
+        @($steps.steps).Count | Should -Be 15   # 14 before C5: the refused re-plan (the leftover Entra device) is one more step
+        @($steps.steps | Where-Object { $_.step -eq 're-plan (refused)' -and $_.verb -eq 'plan' -and $_.exit -eq 2 }).Count | Should -Be 1
+        # D3 (owner's check): the cycle itself asserts changes_not_in_plan = 0 after each of its three applies (counted in $failed);
+        # here the same number is read from every apply read-back in the bundle.
+        $applies = @(Get-ChildItem (Join-Path $bundle 'runs') -Recurse -Filter 'readback-apply-*.json' | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json -AsHashtable })
+        $applies.Count | Should -Be 3
+        foreach ($a in $applies) { $a.counts.changes_not_in_plan | Should -Be 0 }
+        @($out | Where-Object { $_ -match 'changes_not_in_plan = 0 \(must be 0' }).Count | Should -Be 3
         @($steps.steps | Where-Object { $_.verb -eq 'enforce' -and $_.exit -eq 2 }).Count | Should -Be 1
         @($steps.steps | Where-Object { $_.verb -eq 'enforce' -and $_.exit -eq 0 }).Count | Should -Be 1
         @($steps.steps | Where-Object { $_.verb -eq 'verify-clean' -and $_.exit -eq 0 }).Count | Should -Be 2
         # Review B1: the plain apply after enforce is in the cycle and passed (the cycle's own assertion on the fake tenant is in $failed).
         @($steps.steps | Where-Object { $_.step -eq 're-apply (enforced)' -and $_.exit -eq 0 }).Count | Should -Be 1
-        @(Get-ChildItem (Join-Path $bundle 'runs') -Directory).Count | Should -Be 14
+        @(Get-ChildItem (Join-Path $bundle 'runs') -Directory).Count | Should -Be 15
         Test-RunBundle -Dir $bundle | Should -Be 0
     }
     It 'refuses with neither mode, and with both' {

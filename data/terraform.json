@@ -75,6 +75,13 @@
     "name_field": "display_name",
     "id_field": "id",
     "no_op_action": "no-op",
+    "read_action": "read",
+    "action_names_comment": "D2: the action named for each resource a stage changes, keyed by the row's actions joined with a comma (JSON output format, change.actions: [create], [update], [delete], [delete, create] and [create, delete] for a replace). no-op and read rows are left out, as in the count. Anything else is named by 'other'. Only the address and this name are kept: never before, after or any attribute value.",
+    "action_names": { "create": "create", "update": "update", "delete": "delete", "delete,create": "replace", "create,delete": "replace", "other": "change" },
+    "change_line": "plan ({stage}): {address}: {action}",
+    "no_change_list_line": "the plan record holds no list of changes (it was made before the list existed); run stamp plan again to see one",
+    "not_in_plan_line": "changed but not in the plan: {address} ({action}, stage {stage})",
+    "not_compared_line": "apply changes were not compared with the plan: the plan record holds no list of changes",
     "unknown_state_label": "(unknown until apply)",
     "wording": {
       "enabled": "will re-enable",
