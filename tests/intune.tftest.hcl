@@ -67,6 +67,10 @@ run "intune_plans_compliance_and_catalog_unassigned" {
     condition     = msgraph_resource.catalog["screen-lock-inactivity"].body.settings[0].settingInstance.simpleSettingValue.value == 900
     error_message = "the screen-lock policy sets InteractiveLogon_MachineInactivityLimit to data's 900 seconds"
   }
+  assert {
+    condition     = msgraph_resource.catalog["screen-lock-inactivity"].body.settings[0].settingInstance.settingDefinitionId == "device_vendor_msft_policy_config_localpoliciessecurityoptions_interactivelogon_machineinactivitylimit_v2"
+    error_message = "the screen-lock policy uses the _v2 definition: the one without the suffix is a deprecated choice setting and can't take a number"
+  }
 
   # Check 4 and 6: nothing is assigned; the one assignment body for enforce targets the device group from the input.
   assert {
