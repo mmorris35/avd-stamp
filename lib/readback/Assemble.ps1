@@ -120,10 +120,12 @@ function Test-RunBundle {
     # Check 8: every file in the bundle is scanned for the data patterns (password, bearer, JWT, PEM, client secret). Returns the hit count.
     param([Parameter(Mandatory)][string] $Dir)
     $patterns = @((Get-GateRules).bundle.forbidden_patterns)
+    $allowed = @((Get-GateRules).bundle.allowed_lines)   # complete lines that only NAME a resource (data allowed_lines_comment)
     $hits = 0
     foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Recurse -File)) {
         $text = Get-Content -LiteralPath $f.FullName -Raw
         if ($null -eq $text) { continue }
+        foreach ($line in $allowed) { $text = [regex]::Replace($text, $line, '') }
         foreach ($p in $patterns) { $hits += ([regex]::Matches($text, $p)).Count }
     }
     return $hits
