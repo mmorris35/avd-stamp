@@ -122,6 +122,20 @@ Describe 'software signer, certificate store (Windows only)' -Skip:(-not $IsWind
             Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -Force
         }
     }
+    It 'a new certificate is valid now on a PC that is not on UTC (CI only: the runner''s time zone is changed for a child process and put back)' -Skip:(-not $env:CI) {
+        # The first live sign-in (2026-12-22, Pacific time): the certificate started 8 hours in the future, and Entra called it expired.
+        $before = (& tzutil /g | Out-String).Trim()
+        try {
+            & tzutil /s 'Pacific Standard Time'
+            $entry = Join-Path (Get-RepoRoot) 'signers' 'Signer.ps1'
+            $script = ". '$entry'; `$i = Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; Create = `$true; LifetimeDays = 1 }; `$c = `$i.Certificate; `$n = [datetime]::UtcNow; 'zone ' + [TimeZoneInfo]::Local.BaseUtcOffset.TotalHours; 'start ' + [math]::Round((`$c.NotBefore.ToUniversalTime() - `$n).TotalMinutes); 'end ' + [math]::Round((`$c.NotAfter.ToUniversalTime() - `$n).TotalMinutes); Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq `$c.Thumbprint | Remove-Item -Force"
+            $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $script 2>&1 | Out-String
+        }
+        finally { & tzutil /s $before }
+        $out | Should -Match 'zone -8' -Because 'otherwise this proves nothing'
+        $out | Should -Match '(?m)^start -[4-6]\r?$' -Because $out
+        $out | Should -Match '(?m)^end (1439|1440)\r?$' -Because $out
+    }
     It 'refuses a thumbprint that is not in the store' {
         { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; Thumbprint = ('0' * 40) } } | Should -Throw '*software-signer-cert-missing*'
     }
