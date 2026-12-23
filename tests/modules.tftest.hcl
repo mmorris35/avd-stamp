@@ -85,6 +85,12 @@ run "avd_plans" {
     resource_group_name = "rg-stamp-test"
     location            = "eastus"
     vm_name             = "stamp-sh-0" # the module has no default any more: the root passes data/avd.json session_host.vm_name
+
+    subscription_id                 = "00000000-0000-0000-0000-000000000000"
+    desktop_user_object_id          = "77777777-7777-7777-7777-777777777777"
+    desktop_user_upn                = "operator@example.onmicrosoft.com"
+    avd_service_principal_object_id = "99999999-9999-9999-9999-999999999999"
+    encryption_at_host_enabled      = false
   }
 
   assert {

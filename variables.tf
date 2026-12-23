@@ -150,3 +150,24 @@ variable "oidc_request_token" {
   ephemeral   = true
   sensitive   = true
 }
+
+variable "desktop_user_object_id" {
+  description = "Object id of the user the desktop belongs to (stamp bootstrap writes the signed-in operator's into the values file when the key is blank)."
+  type        = string
+}
+
+variable "desktop_user_upn" {
+  description = "User principal name of the user the desktop belongs to: the session host's assigned user and the name in the connect link."
+  type        = string
+}
+
+variable "avd_service_principal_object_id" {
+  description = "Object id of the Azure Virtual Desktop service principal in this tenant (stamp bootstrap finds it by the app id in data/avd.json)."
+  type        = string
+}
+
+variable "encryption_at_host_enabled" {
+  description = "Encryption at host on the session host. The wrapper passes it on every plan and apply (TF_VAR_encryption_at_host_enabled): true only when the subscription feature Microsoft.Compute/EncryptionAtHost is registered or the VM already has it. The default is for the runs that do not plan the VM (the enforce stages and destroy)."
+  type        = bool
+  default     = false
+}

@@ -49,6 +49,13 @@ variables {
   resource_group_name = "rg-stamp-test"
   location            = "eastus"
   vm_name             = "stamp-sh-0" # the module has no default any more: the root passes data/avd.json session_host.vm_name
+
+  # Connect access and encryption at host (the root passes them; the module has no default for the last).
+  subscription_id                 = "00000000-0000-0000-0000-000000000000"
+  desktop_user_object_id          = "77777777-7777-7777-7777-777777777777"
+  desktop_user_upn                = "operator@example.onmicrosoft.com"
+  avd_service_principal_object_id = "99999999-9999-9999-9999-999999999999"
+  encryption_at_host_enabled      = true
 }
 
 run "avd_plans_with_defaults" {
@@ -227,4 +234,136 @@ run "avd_refuses_an_image_not_on_the_list" {
   }
 
   expect_failures = [var.image]
+}
+
+# Connect access (A2, A3): the three role assignments by role, principal and scope, and the user's assignment to the
+# session host. Applied with mocks, so every id is known.
+run "avd_connect_access_roles_and_assignment" {
+  command = apply
+
+  module {
+    source = "./modules/avd"
+  }
+
+  assert {
+    condition = (
+      azurerm_role_assignment.desktop_user_application_group[0].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/1d18fff3-a72a-46b5-b4a9-0b38a3cd7e63" &&
+      azurerm_role_assignment.desktop_user_application_group[0].principal_id == "77777777-7777-7777-7777-777777777777" &&
+      azurerm_role_assignment.desktop_user_application_group[0].scope == azurerm_virtual_desktop_application_group.desktop.id
+    )
+    error_message = "Desktop Virtualization User must go to the desktop user on the application group"
+  }
+
+  assert {
+    condition = (
+      azurerm_role_assignment.desktop_user_vm_login[0].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/fb879df8-f326-4884-b1cf-06f3ad86be52" &&
+      azurerm_role_assignment.desktop_user_vm_login[0].principal_id == "77777777-7777-7777-7777-777777777777" &&
+      azurerm_role_assignment.desktop_user_vm_login[0].scope == azurerm_windows_virtual_machine.session_host.id
+    )
+    error_message = "Virtual Machine User Login must go to the desktop user on the VM"
+  }
+
+  assert {
+    condition = (
+      azurerm_role_assignment.avd_power_on[0].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/489581de-a3bd-480d-9518-53dea7416b33" &&
+      azurerm_role_assignment.avd_power_on[0].principal_id == "99999999-9999-9999-9999-999999999999" &&
+      azurerm_role_assignment.avd_power_on[0].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test"
+    )
+    error_message = "Desktop Virtualization Power On Contributor must go to the Azure Virtual Desktop service principal on the resource group"
+  }
+
+  # No role above the resource group (twin: a role at subscription scope).
+  assert {
+    condition = alltrue([
+      for s in [azurerm_role_assignment.desktop_user_application_group[0].scope, azurerm_role_assignment.desktop_user_vm_login[0].scope, azurerm_role_assignment.avd_power_on[0].scope] :
+      startswith(lower(s), "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/rg-stamp-test")
+    ])
+    error_message = "every role assignment must be scoped to the resource group or below it, never the subscription"
+  }
+
+  assert {
+    condition = (
+      azapi_resource_action.assign_desktop_user[0].method == "PATCH" &&
+      azapi_resource_action.assign_desktop_user[0].type == "Microsoft.DesktopVirtualization/hostPools/sessionHosts@2024-04-03" &&
+      azapi_resource_action.assign_desktop_user[0].resource_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-stamp-test/providers/Microsoft.DesktopVirtualization/hostPools/stamp-hp/sessionHosts/stamp-sh-0" &&
+      azapi_resource_action.assign_desktop_user[0].body.properties.assignedUser == "operator@example.onmicrosoft.com"
+    )
+    error_message = "the desktop user must be assigned to the session host by one PATCH of properties.assignedUser"
+  }
+
+  assert {
+    condition     = azapi_resource_action.assign_desktop_user[0].query_parameters == null
+    error_message = "the assignment must send no query parameter: force would take a desktop that is in use"
+  }
+
+  assert {
+    condition     = azurerm_windows_virtual_machine.session_host.encryption_at_host_enabled == true
+    error_message = "encryption at host must be what the input says (true here)"
+  }
+}
+
+run "avd_encryption_at_host_false_is_sent_as_false" {
+  command = plan
+
+  module {
+    source = "./modules/avd"
+  }
+
+  variables {
+    encryption_at_host_enabled = false
+  }
+
+  assert {
+    condition     = azurerm_windows_virtual_machine.session_host.encryption_at_host_enabled == false
+    error_message = "encryption at host must be what the input says (false here)"
+  }
+}
+
+# A4: with connect_access false (the rehearsal) there is no role assignment and no user assignment.
+run "avd_connect_access_false_makes_no_assignment" {
+  command = plan
+
+  module {
+    source = "./modules/avd"
+  }
+
+  variables {
+    connect_access                  = false
+    desktop_user_object_id          = ""
+    desktop_user_upn                = ""
+    avd_service_principal_object_id = ""
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.desktop_user_application_group) + length(azurerm_role_assignment.desktop_user_vm_login) + length(azurerm_role_assignment.avd_power_on) + length(azapi_resource_action.assign_desktop_user) == 0
+    error_message = "connect_access = false must plan no role assignment and no user assignment"
+  }
+}
+
+run "avd_refuses_a_guest_as_the_desktop_user" {
+  command = plan
+
+  module {
+    source = "./modules/avd"
+  }
+
+  variables {
+    desktop_user_upn = "someone_example.org#EXT#@example.onmicrosoft.com"
+  }
+
+  expect_failures = [var.desktop_user_upn]
+}
+
+run "avd_refuses_connect_access_without_a_user" {
+  command = plan
+
+  module {
+    source = "./modules/avd"
+  }
+
+  variables {
+    desktop_user_object_id = ""
+  }
+
+  expect_failures = [var.desktop_user_object_id]
 }

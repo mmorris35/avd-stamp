@@ -27,6 +27,10 @@ variables {
   resource_group_name  = "rg-stamp-test"
   oidc_request_url     = "http://127.0.0.1:0/assertion"
   oidc_request_token   = "test-token.example.invalid"
+
+  desktop_user_object_id          = "77777777-7777-7777-7777-777777777777"
+  desktop_user_upn                = "operator@example.onmicrosoft.com"
+  avd_service_principal_object_id = "99999999-9999-9999-9999-999999999999"
 }
 
 run "twin_empty_emergency_group_must_fail" {

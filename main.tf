@@ -47,7 +47,18 @@ module "avd" {
   create_resource_group = false
   location              = var.location
   vm_name               = jsondecode(file("${path.module}/data/avd.json")).session_host.vm_name
-  tags                  = { (local.gates.verify_clean.tag_key) = var.resource_group_name }
+
+  # What a connection needs: the desktop's user and the Azure Virtual Desktop service principal, found by stamp bootstrap.
+  subscription_id                 = var.subscription_id
+  desktop_user_object_id          = var.desktop_user_object_id
+  desktop_user_upn                = var.desktop_user_upn
+  avd_service_principal_object_id = var.avd_service_principal_object_id
+
+  # Set by the wrapper on every plan and apply (lib/EncryptionAtHost.ps1): true only when the subscription feature is
+  # registered or the VM already has it.
+  encryption_at_host_enabled = var.encryption_at_host_enabled
+
+  tags = { (local.gates.verify_clean.tag_key) = var.resource_group_name }
 }
 
 module "intune" {

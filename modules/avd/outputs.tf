@@ -55,3 +55,13 @@ output "tags" {
   description = "The tags every resource here carries; read-back, enforce and verify-clean list by the stamp's tag key."
   value       = var.tags
 }
+
+output "connect_access" {
+  description = "Whether this module makes the role assignments and the user assignment a connection needs."
+  value       = var.connect_access
+}
+
+output "encryption_at_host_enabled" {
+  description = "Encryption at host as sent for the session host."
+  value       = azurerm_windows_virtual_machine.session_host.encryption_at_host_enabled
+}

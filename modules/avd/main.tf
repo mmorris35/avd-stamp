@@ -19,6 +19,12 @@ locals {
   resource_group_name = var.create_resource_group ? azurerm_resource_group.this[0].name : data.azurerm_resource_group.existing[0].name
   location            = var.location
 
+  # Connect access (role assignments and the desktop's user). The three role ids come from the one list the stamp
+  # identity's role-assignment condition allows (data/identity-permissions.json constrained_roles), by name.
+  constrained_roles = { for r in jsondecode(file("${path.module}/../../data/identity-permissions.json")).constrained_roles : r.name => r.id }
+  # A role definition id as Azure returns it: under the subscription.
+  role_definition_prefix = "/subscriptions/${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions"
+
   # The host pool RDP properties string: the data list joined with ";" and terminated by ";", never literals here.
   custom_rdp_properties = "${join(";", local.avd.rdp_properties.values)};"
 }
@@ -180,6 +186,10 @@ resource "azurerm_windows_virtual_machine" "session_host" {
   secure_boot_enabled = true
   vtpm_enabled        = true
 
+  # Encryption at host: the wrapper decides (true only when the subscription feature is registered, or the VM already
+  # has it); never a literal here.
+  encryption_at_host_enabled = var.encryption_at_host_enabled
+
   # A system-assigned identity is required by the Entra-join extension; it is harmless without it.
   identity {
     type = "SystemAssigned"
@@ -247,4 +257,69 @@ resource "azurerm_virtual_machine_run_command" "register_session_host" {
   }
 
   depends_on = [azurerm_virtual_machine_extension.entra_join]
+}
+
+# Connect access. Three role assignments, none above the resource group (Learn, start-virtual-machine-connect: a scope
+# below the subscription works when it contains the host pool and the session host).
+resource "azurerm_role_assignment" "desktop_user_application_group" {
+  count = var.connect_access ? 1 : 0
+
+  scope              = azurerm_virtual_desktop_application_group.desktop.id
+  role_definition_id = "${local.role_definition_prefix}/${local.constrained_roles[local.avd.connect_access.roles.application_group]}"
+  principal_id       = var.desktop_user_object_id
+  principal_type     = "User"
+}
+
+resource "azurerm_role_assignment" "desktop_user_vm_login" {
+  count = var.connect_access ? 1 : 0
+
+  scope              = azurerm_windows_virtual_machine.session_host.id
+  role_definition_id = "${local.role_definition_prefix}/${local.constrained_roles[local.avd.connect_access.roles.virtual_machine]}"
+  principal_id       = var.desktop_user_object_id
+  principal_type     = "User"
+}
+
+resource "azurerm_role_assignment" "avd_power_on" {
+  count = var.connect_access ? 1 : 0
+
+  scope              = "/subscriptions/${var.subscription_id}/resourceGroups/${local.resource_group_name}"
+  role_definition_id = "${local.role_definition_prefix}/${local.constrained_roles[local.avd.connect_access.roles.resource_group]}"
+  principal_id       = var.avd_service_principal_object_id
+  principal_type     = "ServicePrincipal"
+}
+
+# The desktop's user. A directly assigned personal pool shows "No resources available" until a user is assigned to the
+# session host (Learn, configure-host-pool-personal-desktop-assignment-type). sessionHosts has no PUT, so this is one
+# PATCH (REST session-hosts/update), sent once, after the agent has registered the host: the host appears some time
+# after the run command returns, so a not-found answer is retried until the data timeout. The force parameter is never
+# sent: it would take a desktop that has a session. The action is tied to the VM's unique id, which changes when the VM
+# is rebuilt under the same name (its ARM id does not), so a rebuilt VM gets its user again.
+resource "azapi_resource_action" "assign_desktop_user" {
+  count = var.connect_access ? 1 : 0
+
+  type        = local.avd.connect_access.session_host.arm_type
+  resource_id = "${azurerm_virtual_desktop_host_pool.this.id}/sessionHosts/${azurerm_windows_virtual_machine.session_host.name}"
+  method      = "PATCH"
+  when        = "apply"
+  body = {
+    properties = {
+      assignedUser = var.desktop_user_upn
+    }
+  }
+
+  retry = {
+    error_message_regex  = local.avd.connect_access.session_host.retry_error_message_regex
+    interval_seconds     = local.avd.connect_access.session_host.retry_interval_seconds
+    max_interval_seconds = local.avd.connect_access.session_host.retry_max_interval_seconds
+  }
+
+  timeouts {
+    create = local.avd.connect_access.session_host.timeout
+  }
+
+  depends_on = [azurerm_virtual_machine_run_command.register_session_host]
+
+  lifecycle {
+    replace_triggered_by = [azurerm_windows_virtual_machine.session_host.virtual_machine_id]
+  }
 }

@@ -74,6 +74,53 @@
     "type_handler_version": "1.0",
     "mdm_id": "0000000a-0000-0000-c000-000000000000"
   },
+  "connect_access": {
+    "comment": "What a connection needs (modules/avd, var.connect_access). roles: the role each scope gets, by its name in data/identity-permissions.json constrained_roles (the one list the stamp identity may assign); the ids are read from there. No role is assigned above the resource group. session_host: the one PATCH that assigns the desktop's user (properties.assignedUser, the user principal name). The host is registered by the agent some time after the run command returns, so a not-found answer is retried at the intervals here until the timeout. The force query parameter of the same call is never sent: it would take a desktop from a user with a session.",
+    "roles_source": "https://learn.microsoft.com/azure/virtual-desktop/start-virtual-machine-connect (updated 2026-11-04: the Power On Contributor role at 'the appropriate scope containing the host pool and session host VMs'; the older text that a scope below the subscription does not work is called 'technically incorrect' there) and https://learn.microsoft.com/azure/virtual-desktop/azure-ad-joined-session-hosts (Desktop Virtualization User on the application group, Virtual Machine User Login on the VM)",
+    "roles": {
+      "application_group": "Desktop Virtualization User",
+      "virtual_machine": "Virtual Machine User Login",
+      "resource_group": "Desktop Virtualization Power On Contributor"
+    },
+    "avd_service_principal": {
+      "source": "https://learn.microsoft.com/azure/virtual-desktop/service-principal-assign-roles (the Azure Virtual Desktop service principal, application ID 9cdead84-a844-4324-93f2-b2e6bb768d07; it is created in the tenant when the Microsoft.DesktopVirtualization resource provider is registered)",
+      "app_id": "9cdead84-a844-4324-93f2-b2e6bb768d07",
+      "values_key": "avd_service_principal_object_id",
+      "poll": { "attempts": 30, "wait_seconds": 10 }
+    },
+    "desktop_user": {
+      "source": "https://learn.microsoft.com/graph/api/user-get?view=graph-rest-1.0 (GET /me?$select=id,userPrincipalName: the signed-in operator). A guest's userPrincipalName holds the marker below; a guest is refused by name.",
+      "object_id_values_key": "desktop_user_object_id",
+      "upn_values_key": "desktop_user_upn",
+      "guest_marker": "#EXT#"
+    },
+    "session_host": {
+      "source": "https://learn.microsoft.com/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (PATCH .../hostPools/{hostPoolName}/sessionHosts/{sessionHostName}, body properties.assignedUser) and https://learn.microsoft.com/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type (with direct assignment the user must be assigned to the session host before they can connect)",
+      "arm_type": "Microsoft.DesktopVirtualization/hostPools/sessionHosts@2024-04-03",
+      "retry_error_message_regex": ["ResourceNotFound", "SessionHostNotFound", "(?i)not ?found", "\\b404\\b"],
+      "retry_interval_seconds": 15,
+      "retry_max_interval_seconds": 60,
+      "timeout": "20m"
+    }
+  },
+  "encryption_at_host": {
+    "comment": "Encryption at host, from the first desktop on (modules/avd encryption_at_host_enabled). It needs the subscription feature below to read registered_state. Bootstrap, under the operator's sign-in, reads the feature, registers it when it is missing and waits to the poll cap; a feature still not registered at the cap is said and never stops bootstrap. After it reads registered, bootstrap registers the resource provider again, once, and waits for it. stamp plan decides the value: true when the VM already has it (never false again), else true only when the feature reads registered_state; any other state, or a feature that cannot be read, gives false and prints plan_line_off. The value is kept in the plan record and stamp apply passes that one. It is a registration, not a purchase.",
+    "source": "https://learn.microsoft.com/azure/virtual-machines/linux/disks-enable-host-based-encryption-cli ('You must enable the feature for your subscription before you use the EncryptionAtHost property'; 'Check that the registration state is Registered (takes a few minutes)'; 'Existing VMs must be deallocated and reallocated in order to be encrypted'; 'Some older VM sizes aren't supported': the Resource SKUs capability EncryptionAtHostSupported)",
+    "reregister_source": "https://learn.microsoft.com/azure/azure-resource-manager/management/preview-features ('When you run the register command, it returns a message that suggests running az provider register --namespace <provider-name> after the feature is registered to propagate the changes')",
+    "feature_get_learn": "https://learn.microsoft.com/rest/api/resources/features/get?view=rest-resources-2021-07-01 (GET /subscriptions/{id}/providers/Microsoft.Features/providers/{namespace}/features/{name}; properties.state)",
+    "feature_register_learn": "https://learn.microsoft.com/rest/api/resources/features/register?view=rest-resources-2021-07-01 (POST .../features/{name}/register)",
+    "provider_namespace": "Microsoft.Compute",
+    "feature_name": "EncryptionAtHost",
+    "api_version": "2021-07-01",
+    "registered_state": "Registered",
+    "poll": { "attempts": 30, "wait_seconds": 10 },
+    "terraform_variable": "encryption_at_host_enabled",
+    "plan_record_key": "encryption_at_host",
+    "vm_field": "properties.securityProfile.encryptionAtHost",
+    "bootstrap_line_not_registered": "encryption at host: the subscription feature is not registered yet (state {state}) after {reads} read(s). Nothing is wrong: run bootstrap again later. Until then stamp plan builds the desktop without it",
+    "plan_line_on": "Disk: encryption at host is on for this desktop",
+    "plan_line_off": "Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop."
+  },
   "desktop": {
     "source": "https://learn.microsoft.com/rest/api/desktopvirtualization/desktops/get (the Desktop application group's default desktop, objectId used by ms-avd:connect?resourceid=, design v1k section 12)",
     "arm_type": "Microsoft.DesktopVirtualization/applicationGroups/desktops@2024-04-03",

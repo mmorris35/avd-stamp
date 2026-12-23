@@ -13,6 +13,10 @@ module "avd" {
 
   entra_join = false
 
+  # The rehearsal has no user and joins nothing: no role assignment, no user assignment, and encryption at host stays off.
+  connect_access             = false
+  encryption_at_host_enabled = false
+
   # Every resource carries the rehearsal tag with the group's name, so Stop-Rehearsal can list leftovers by tag.
   tags = {
     (local.avd.rehearsal.tag_key) = var.resource_group_name
