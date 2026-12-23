@@ -282,7 +282,7 @@ Describe 'A6: encryption at host from the first desktop on' {
         @(Get-Calls | Where-Object { $_ -like 'apply:*' }).Count | Should -Be 0
     }
     It 'the service fact the fake holds: true while the feature is not registered is refused, and no VM is made' {
-        $w = New-TestWorld
+        $null = New-TestWorld
         $s = Read-FakeState
         $s.features['Microsoft.Compute/EncryptionAtHost'] = 'Registering'
         $s.tf_values = @{ subscription_id = 'x'; resource_group_name = 'rg'; desktop_user_object_id = 'u'; desktop_user_upn = $Upn; avd_service_principal_object_id = 'p' }

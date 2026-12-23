@@ -239,17 +239,17 @@ function Get-OperatorDesktopUser {
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][hashtable] $V)
     $rules = (Get-StampData 'avd').connect_access.desktop_user
     $idKey = [string] $rules.object_id_values_key; $upnKey = [string] $rules.upn_values_key
-    $blank = { param($k) -not $V.ContainsKey($k) -or [string]::IsNullOrWhiteSpace([string] $V[$k]) }
     $out = [ordered]@{}
-    if (-not ((& $blank $idKey) -or (& $blank $upnKey))) { return $out }
+    $blank = @($idKey, $upnKey | Where-Object { -not $V.ContainsKey($_) -or [string]::IsNullOrWhiteSpace([string] $V[$_]) })
+    if ($blank.Count -eq 0) { return $out }
     $me = $Client.Invoke('GET', "$script:BootstrapGraph/me?`$select=id,userPrincipalName", $null)
     $id = [string] (Get-LiveField $me 'id'); $upn = [string] (Get-LiveField $me 'userPrincipalName')
     if (-not (Test-Guid $id) -or [string]::IsNullOrWhiteSpace($upn)) { throw (New-Refusal 'bootstrap-operator-unreadable' 'refused: GET /me returned no object id or no user name for the signed-in operator') }
     if ($upn.ToUpperInvariant().Contains(([string] $rules.guest_marker).ToUpperInvariant())) {
         throw (New-Refusal 'desktop-user-guest' "refused: the signed-in operator is a guest in this tenant, and a guest cannot be the desktop's user. Put a member user's object id and user name into the values file as $idKey and $upnKey, then run stamp bootstrap again")
     }
-    if (& $blank $idKey) { $out[$idKey] = $id }
-    if (& $blank $upnKey) { $out[$upnKey] = $upn }
+    if ($blank -contains $idKey) { $out[$idKey] = $id }
+    if ($blank -contains $upnKey) { $out[$upnKey] = $upn }
     return $out
 }
 

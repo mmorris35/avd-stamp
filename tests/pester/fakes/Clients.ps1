@@ -463,11 +463,12 @@ function New-FakeClients {
         if ($null -eq $s.vm -or @($s.azure_resources | Where-Object { $_.id -eq $vmId }).Count -eq 0) { return $null }
         [ordered]@{ vm_id = [string] $s.vm.vm_id; power_state = [string] $s.vm.power_state; encryption_at_host = [bool] $s.vm.encryption_at_host } }
     $arm | Add-Member ScriptMethod GetSessionHost { param($hostPoolId, $name)
+        $null = $hostPoolId, $name
         $s = Read-FakeState
         if ($null -eq $s.session_host) { return $null }
         [ordered]@{ status = [string] $s.session_host.status; last_heartbeat = [string] $s.session_host.last_heartbeat; assigned_user = [string] $s.session_host.assigned_user } }
-    $arm | Add-Member ScriptMethod GetDesktopObjectId { param($applicationGroupId) 'd0d0d0d0-0000-4000-8000-00000000000d' }
-    $arm | Add-Member ScriptMethod GetWorkspaceObjectId { param($workspaceId) 'e0e0e0e0-0000-4000-8000-00000000000e' }
+    $arm | Add-Member ScriptMethod GetDesktopObjectId { param($applicationGroupId) $null = $applicationGroupId; 'd0d0d0d0-0000-4000-8000-00000000000d' }
+    $arm | Add-Member ScriptMethod GetWorkspaceObjectId { param($workspaceId) $null = $workspaceId; 'e0e0e0e0-0000-4000-8000-00000000000e' }
 
     # The clock: a fixed base plus clock_seconds, so polls and windows are deterministic. Sleep advances it and records the call.
     $clock = [pscustomobject]@{ kind = 'fake'; name = 'Clock' }
@@ -484,7 +485,7 @@ function New-FakeClients {
     $bootstrap | Add-Member ScriptMethod SignIn { param([string] $TenantId, [string] $SubscriptionId) $s = Read-FakeState; $s.calls += @("az login --tenant $TenantId", "az account set --subscription $SubscriptionId"); Save-FakeState $s }
     # stamp connect: the launcher records what it was asked to open and opens nothing.
     $launcher = [pscustomobject]@{ kind = 'fake'; name = 'Launcher' }
-    $launcher | Add-Member ScriptMethod HasHandler { param([string] $Scheme) [bool] (Read-FakeState).ms_avd_handler }
+    $launcher | Add-Member ScriptMethod HasHandler { param([string] $Scheme) $null = $Scheme; [bool] (Read-FakeState).ms_avd_handler }
     $launcher | Add-Member ScriptMethod Open { param([string] $Address) $s = Read-FakeState; $s.launcher_calls = @($s.launcher_calls) + @($Address); Save-FakeState $s }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
     # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
