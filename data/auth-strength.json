@@ -8,7 +8,9 @@
   },
   "graph_url": "policies/authenticationStrengthPolicies",
   "display_name": "stamp multifactor strength",
-  "description": "Multifactor combinations the stamp accepts: password with Authenticator push or an OATH token, or a passwordless multifactor method. No single-factor mode, no SMS or voice, no federation, no Temporary Access Pass.",
+  "description": "Only multifactor methods the stamp accepts: no single factor, SMS, voice, federation or Temporary Access Pass.",
+  "max_description_length": 120,
+  "max_description_length_source": "Graph refused a longer one on 2026-12-23: 400 badRequest, 'Policy Description length cannot be longer than 120 characters'.",
   "combinations": [
     "password,microsoftAuthenticatorPush",
     "password,softwareOath",
