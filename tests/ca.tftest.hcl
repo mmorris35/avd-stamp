@@ -445,6 +445,21 @@ run "twin_strength_tap_multiuse_is_refused" {
   expect_failures = [msgraph_resource.strength]
 }
 
+# Twin: a description over Graph's limit is refused at plan, not half way through an apply.
+run "twin_strength_description_too_long_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/authstrength"
+  }
+
+  variables {
+    strength_file = "tests/fixtures/ca-twins/strength-description-too-long.json"
+  }
+
+  expect_failures = [msgraph_resource.strength]
+}
+
 # Twin: a templates file outside tests/fixtures/ca-twins/ is refused by the variable itself.
 run "twin_templates_file_outside_fixtures_is_refused" {
   command = plan

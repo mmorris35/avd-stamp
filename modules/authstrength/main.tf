@@ -39,6 +39,11 @@ resource "msgraph_resource" "strength" {
       condition     = length(local.not_allowed) == 0
       error_message = "authentication strength refused: combination(s) not on the multifactor allow list (data/auth-strength.json): ${join(", ", local.not_allowed)}"
     }
+    # Graph refuses a longer description at apply, after other objects are already made; refuse it at plan instead.
+    precondition {
+      condition     = length(local.strength.description) <= local.strength.max_description_length
+      error_message = "authentication strength refused: the description has ${length(local.strength.description)} characters; Graph allows ${local.strength.max_description_length} (data/auth-strength.json)."
+    }
     precondition {
       condition     = length(local.allowed_combinations) > 0
       error_message = "authentication strength refused: no allowed combinations."
