@@ -157,6 +157,25 @@ Describe 'enforce twins: deny by default (review B2) and the gates (end-to-end)'
     }
 }
 
+Describe 'enforce, then undo, beside another tool''s policies that start like the stamp''s and were made after apply' {
+    It 'both pass; theirs keep their state and assignments, and no call names them' {
+        $w = Initialize-StampedWorld
+        Edit-FakeState { param($s)
+            $s.ca_policies = @($s.ca_policies) + @(@{ id = 'ffffffff-0000-0000-0000-000000000003'; displayName = 'stamp: another tool'; state = 'enabledForReportingButNotEnforced'; conditions = @{ users = @{ excludeGroups = @() } } })
+            $s.compliance_policies = @($s.compliance_policies) + @(@{ id = 'ffffffff-0000-0000-0000-000000000004'; displayName = 'stamp: another tool'; assignments = @(@{ target = @{ groupId = 'keep' } }) })
+            $s.configuration_policies = @($s.configuration_policies) + @(@{ id = 'ffffffff-0000-0000-0000-000000000005'; name = 'stamp: another tool'; settings = @(); assignments = @(@{ target = @{ groupId = 'keep' } }) }) }
+        foreach ($step in @{ verb = 'enforce'; typed = $EnforceTyped }, @{ verb = 'undo'; typed = @([string] $Phrases.undo) }) {
+            $r = Invoke-Stamp -Verb $step.verb -Values $w.values -Typed $step.typed
+            $r.exit | Should -Be 0 -Because "$($step.verb)`: $($r.output)"
+            $s = Read-FakeState
+            @($s.ca_policies | Where-Object { $_.displayName -eq 'stamp: another tool' })[0].state | Should -Be 'enabledForReportingButNotEnforced' -Because $step.verb
+            @($s.compliance_policies | Where-Object { $_.displayName -eq 'stamp: another tool' })[0].assignments[0].target.groupId | Should -Be 'keep' -Because $step.verb
+            @($s.configuration_policies | Where-Object { $_.name -eq 'stamp: another tool' })[0].assignments[0].target.groupId | Should -Be 'keep' -Because $step.verb
+        }
+        @((Read-FakeState).calls | Where-Object { $_ -match 'ffffffff-0000-0000-0000-00000000000[345]' }).Count | Should -Be 0
+    }
+}
+
 Describe 'enforce: unreadable sign-in logs need the typed phrase (design 3.2(c))' {
     BeforeEach { $script:w = Initialize-StampedWorld; Edit-FakeState { param($s) $s.sign_ins_throw = $true } }
     It 'twin: without the phrase, enforce refuses and changes nothing' {
