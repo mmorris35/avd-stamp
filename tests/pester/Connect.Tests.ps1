@@ -222,6 +222,14 @@ Describe 'A6: encryption at host from the first desktop on' {
         @(Get-Calls | Where-Object { $_ -eq 'POST register Microsoft.Compute' }).Count | Should -Be 1
         Test-Path -LiteralPath (Join-Path $w.state $Avd.encryption_at_host.pending_marker_file) | Should -BeFalse
     }
+    It 'the feature cannot be read at bootstrap: said, bootstrap ends well, and the connect keys are written' {
+        $w = New-TestWorld
+        Edit-FakeState { param($s) $s.feature_read_throws = $true }
+        $b = Invoke-Stamp -Verb bootstrap -Values $w.values
+        $b.exit | Should -Be 0 -Because $b.output
+        $b.output | Should -Match 'encryption at host: the subscription feature could not be read or registered'
+        [string] (Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json).desktop_user_upn | Should -Not -BeNullOrEmpty
+    }
     It 'the feature cannot be read: the same line, and never true' {
         $w = New-TestWorld
         Edit-FakeState { param($s) $s.feature_read_throws = $true }
@@ -635,6 +643,55 @@ Describe 'the new ARM reads (data/live-clients.json arm.calls)' {
     It 'the power state is the instance view status with the data prefix' {
         Get-ArmPowerState ([pscustomobject]@{ statuses = @([pscustomobject]@{ code = 'ProvisioningState/succeeded' }, [pscustomobject]@{ code = 'PowerState/deallocated' }) }) | Should -Be 'deallocated'
         Get-ArmPowerState ([pscustomobject]@{ statuses = @() }) | Should -BeNullOrEmpty
+    }
+    Context 'the LIVE Arm client over a scripted transport (the lines the fakes never run)' {
+        BeforeAll {
+            $script:ArmId = '/subscriptions/44444444-4444-4444-4444-444444444444/resourceGroups/rg-stamp-example/providers'
+            $script:Desk = '11111111-1111-1111-1111-111111111111'; $script:Space = '22222222-2222-2222-2222-222222222222'
+            $script:Bodies = [ordered]@{
+                '/resources\?'        = @{ value = @(
+                        @{ id = "$ArmId/Microsoft.Compute/virtualMachines/stamp-sh-0"; type = 'Microsoft.Compute/virtualMachines' }
+                        @{ id = "$ArmId/Microsoft.DesktopVirtualization/hostPools/stamp-hp"; type = 'Microsoft.DesktopVirtualization/hostpools' }
+                        @{ id = "$ArmId/Microsoft.DesktopVirtualization/applicationGroups/stamp-dag"; type = 'Microsoft.DesktopVirtualization/applicationgroups' }
+                        @{ id = "$ArmId/Microsoft.DesktopVirtualization/workspaces/stamp-ws"; type = 'Microsoft.DesktopVirtualization/workspaces' }) }
+                '/virtualMachines/'   = @{ properties = @{ vmId = 'vm-unique'; securityProfile = @{ encryptionAtHost = $true }; instanceView = @{ statuses = @(@{ code = 'ProvisioningState/succeeded' }, @{ code = 'PowerState/running' }) } } }
+                '/sessionHosts/'      = @{ properties = @{ status = 'Available'; lastHeartBeat = '2026-01-02T03:04:05Z'; assignedUser = 'operator@example.onmicrosoft.com' } }
+                '/desktops/'          = @{ properties = @{ objectId = $Desk } }
+                '/workspaces/'        = @{ properties = @{ objectId = $Space } }
+            }
+            function New-LiveArmForTest {
+                param([int] $Status = 200)
+                $tokens = [pscustomobject]@{}; $tokens | Add-Member ScriptMethod Get { param($Resource) "token-for-$Resource" }
+                $bodies = $script:Bodies; $answer = $Status
+                $wire = { param($Request)
+                    foreach ($k in $bodies.Keys) { if ($Request.url -match $k) { return [ordered]@{ status = $(if ($k -like '*resources*') { 200 } else { $answer }); headers = @{}; body = ($bodies[$k] | ConvertTo-Json -Depth 8) } } }
+                    throw "no scripted answer for $($Request.url)" }.GetNewClosure()
+                New-LiveArmClient -Transport (New-LiveTransportClient -TokenProvider $tokens -Transport $wire -Sleeper { }) -Values $script:V
+            }
+        }
+        It 'each read returns what the answer holds' {
+            $arm = New-LiveArmForTest
+            $vm = $arm.GetVirtualMachine("$ArmId/Microsoft.Compute/virtualMachines/stamp-sh-0")
+            $vm.power_state | Should -Be 'running'; $vm.encryption_at_host | Should -BeTrue; $vm.vm_id | Should -Be 'vm-unique'
+            $h = $arm.GetSessionHost("$ArmId/Microsoft.DesktopVirtualization/hostPools/stamp-hp", 'stamp-sh-0')
+            $h.status | Should -Be 'Available'; $h.assigned_user | Should -Be 'operator@example.onmicrosoft.com'
+            $arm.GetDesktopObjectId("$ArmId/Microsoft.DesktopVirtualization/applicationGroups/stamp-dag") | Should -Be $Desk
+            $arm.GetWorkspaceObjectId("$ArmId/Microsoft.DesktopVirtualization/workspaces/stamp-ws") | Should -Be $Space
+        }
+        It 'a 404 is not there ($null); a 403 is a refusal, never not there' {
+            (New-LiveArmForTest -Status 404).GetVirtualMachine("$ArmId/Microsoft.Compute/virtualMachines/stamp-sh-0") | Should -BeNullOrEmpty
+            { (New-LiveArmForTest -Status 403).GetVirtualMachine("$ArmId/Microsoft.Compute/virtualMachines/stamp-sh-0") } | Should -Throw '*403*'
+        }
+        It 'the status card over it reads ready, and the plan reads encryption at host from the VM' {
+            $fake = New-FakeClients
+            $clients = @{ arm = (New-LiveArmForTest); graph = $fake.graph; bootstrap = $fake.bootstrap; clock = $fake.clock }
+            $values = @{ resource_group_name = 'rg-stamp-example'; desktop_user_upn = 'operator@example.onmicrosoft.com'; subscription_id = $V.subscription_id }
+            $null = New-TestWorld
+            $card = Get-StatusCard -Clients $clients -V $values -Current @{ state = 'applied'; enforced = $false }
+            @($card.connect_ready.reasons) -join '; ' | Should -BeNullOrEmpty
+            $card.connect_ready.ready | Should -BeTrue
+            (Resolve-EncryptionAtHost -Clients $clients -V $values).source | Should -Be 'vm'
+        }
     }
     It 'the fake and the live client have the same new methods' {
         $live = New-StampClientsLiveForTest

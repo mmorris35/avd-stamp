@@ -40,7 +40,7 @@ function Invoke-ArmGetOrNull {
     param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][hashtable] $Arguments)
     $r = Send-LiveRequest -Client $Arm.Transport -Request (New-ArmClientRequest -Name $Name -Values $Arm.Values -Arguments $Arguments) -Expect @(404)
     if ([int] $r.status -eq 404) { return $null }
-    return (ConvertFrom-LiveJson -Text ([string] $r.body) -What "ARM $Name")
+    return (ConvertFrom-LiveJson -Response $r -What "ARM $Name")
 }
 
 function New-ArmClientRequest {

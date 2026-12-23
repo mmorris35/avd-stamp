@@ -36,7 +36,8 @@ function Complete-EncryptionAtHostFeature {
       When it reads registered and a registration was pending (from this run or an earlier one), the resource provider is
       registered again, once, and waited for (Learn: the register command "suggests running az provider register ... after
       the feature is registered to propagate the changes"); the note is then removed. A feature not registered at the cap,
-      or a provider still registering, is logged and is NOT an error: it never blocks the first connection.
+      a provider still registering, or a read or registration the service refuses, is logged and is NOT an error: it never
+      blocks the first connection.
       Returns @{ writes; state; registered }.
     #>
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Clock, [Parameter(Mandatory)] $Rules, [Parameter(Mandatory)][string] $SubscriptionId, [Parameter(Mandatory)][string] $StateDir)
@@ -44,34 +45,40 @@ function Complete-EncryptionAtHostFeature {
     $want = [string] $r.registered_state
     $marker = Join-Path $StateDir ([string] $r.pending_marker_file)
     $writes = 0
-    $state = Read-EncryptionAtHostFeature -Client $Client -SubscriptionId $SubscriptionId
-    if ($state -cne $want) {
-        if (@($r.in_progress_states) -cnotcontains $state) {
-            $null = $Client.Invoke('POST', (Get-EncryptionAtHostFeatureUrl -SubscriptionId $SubscriptionId -Suffix '/register'), $null)
-            $writes++
-            Write-StampLog "encryption at host: the subscription feature read $state; registration asked for (a registration, not a purchase)"
-        } else { Write-StampLog "encryption at host: the subscription feature reads $state; waiting for it" }
-        Write-JsonFile -Path $marker -Value ([ordered]@{ feature = "$($r.provider_namespace)/$($r.feature_name)"; asked_utc = (Get-Date).ToUniversalTime().ToString('o') })
-        $reads = 0
-        for ($i = 1; $i -le [int] $r.poll.attempts; $i++) {
-            $state = Read-EncryptionAtHostFeature -Client $Client -SubscriptionId $SubscriptionId
-            $reads = $i
-            if ($state -ceq $want) { break }
-            if ($i -lt [int] $r.poll.attempts) { $Clock.Sleep([int] $r.poll.wait_seconds) }
-        }
+    try {
+        $state = Read-EncryptionAtHostFeature -Client $Client -SubscriptionId $SubscriptionId
         if ($state -cne $want) {
-            Write-StampLog ([string] $r.bootstrap_line_not_registered).Replace('{state}', $state).Replace('{reads}', [string] $reads)
-            return [ordered]@{ writes = $writes; state = $state; registered = $false }
+            if (@($r.in_progress_states) -cnotcontains $state) {
+                $null = $Client.Invoke('POST', (Get-EncryptionAtHostFeatureUrl -SubscriptionId $SubscriptionId -Suffix '/register'), $null)
+                $writes++
+                Write-StampLog "encryption at host: the subscription feature read $state; registration asked for (a registration, not a purchase)"
+            } else { Write-StampLog "encryption at host: the subscription feature reads $state; waiting for it" }
+            Write-JsonFile -Path $marker -Value ([ordered]@{ feature = "$($r.provider_namespace)/$($r.feature_name)"; asked_utc = (Get-Date).ToUniversalTime().ToString('o') })
+            $reads = 0
+            for ($i = 1; $i -le [int] $r.poll.attempts; $i++) {
+                $state = Read-EncryptionAtHostFeature -Client $Client -SubscriptionId $SubscriptionId
+                $reads = $i
+                if ($state -ceq $want) { break }
+                if ($i -lt [int] $r.poll.attempts) { $Clock.Sleep([int] $r.poll.wait_seconds) }
+            }
+            if ($state -cne $want) {
+                Write-StampLog ([string] $r.bootstrap_line_not_registered).Replace('{state}', $state).Replace('{reads}', [string] $reads)
+                return [ordered]@{ writes = $writes; state = $state; registered = $false }
+            }
         }
+        if (Test-Path -LiteralPath $marker -PathType Leaf) {
+            # Registered now, and not yet followed by the provider registration: once, so the feature takes effect; then waited for.
+            try {
+                $writes += [int] (Complete-ResourceProviders -Client $Client -Clock $Clock -Rules $Rules -Missing @([string] $r.provider_namespace) -SubscriptionId $SubscriptionId)
+                Remove-Item -LiteralPath $marker -Force
+                Write-StampLog "encryption at host: the subscription feature reads $want; $($r.provider_namespace) registered again so that it takes effect"
+            } catch [StampRefusal] { Write-StampLog "encryption at host: the subscription feature reads $want, but $($r.provider_namespace) did not finish registering again ($($_.Exception.Reason)); run bootstrap again later" }
+        } else { Write-StampLog "encryption at host: the subscription feature reads $want" }
+    } catch {
+        # A read or a registration the service refused: said, never an error. The desktop can be built without the feature.
+        Write-StampLog ([string] $r.bootstrap_line_failed).Replace('{reason}', (Get-ReadFailure -ErrorRecord $_))
+        return [ordered]@{ writes = $writes; state = 'unread'; registered = $false }
     }
-    if (Test-Path -LiteralPath $marker -PathType Leaf) {
-        # Registered now, and not yet followed by the provider registration: once, so the feature takes effect; then waited for.
-        try {
-            $writes += [int] (Complete-ResourceProviders -Client $Client -Clock $Clock -Rules $Rules -Missing @([string] $r.provider_namespace) -SubscriptionId $SubscriptionId)
-            Remove-Item -LiteralPath $marker -Force
-            Write-StampLog "encryption at host: the subscription feature reads $want; $($r.provider_namespace) registered again so that it takes effect"
-        } catch [StampRefusal] { Write-StampLog "encryption at host: the subscription feature reads $want, but $($r.provider_namespace) did not finish registering again ($($_.Exception.Reason)); run bootstrap again later" }
-    } else { Write-StampLog "encryption at host: the subscription feature reads $want" }
     return [ordered]@{ writes = $writes; state = $state; registered = $true }
 }
 

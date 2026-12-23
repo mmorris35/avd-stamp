@@ -121,6 +121,7 @@
     "plan_record_key": "encryption_at_host",
     "vm_field": "properties.securityProfile.encryptionAtHost",
     "bootstrap_line_not_registered": "encryption at host: the subscription feature is not registered yet (state {state}) after {reads} read(s). Nothing is wrong: run bootstrap again later. Until then stamp plan builds the desktop without it",
+    "bootstrap_line_failed": "encryption at host: the subscription feature could not be read or registered ({reason}). Nothing else is affected: run bootstrap again later. Until then stamp plan builds the desktop without it",
     "plan_line_on": "Disk: encryption at host is on for this desktop",
     "plan_line_off": "Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop."
   },
