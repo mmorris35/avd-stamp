@@ -129,7 +129,8 @@ function Get-SingletonTerraformVariables {
 
 function Restore-Singleton {
     # undo, BEFORE destroy: the recorded value is written back and read back; a missing record, a bad sha or a read-back
-    # that differs refuses by name and nothing is destroyed.
+    # that differs refuses by name and nothing is destroyed. A value that already equals the record is not written: Graph
+    # refuses isEnabled=true while any Conditional Access policy exists, and the stamp's own are still there.
     param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)] $Def, [Parameter(Mandatory)] $Readback)
     $data = Get-StampData 'singletons'
     $container = [string] $data.record.container
@@ -138,12 +139,13 @@ function Restore-Singleton {
     if ($null -eq $record) {
         throw (New-Refusal 'prior-record-missing' "refused: no prior record for '$id' in storage account $Account container $container; undo cannot restore a value it never recorded")
     }
-    $Graph.UpdateSingleton([string] $Def.graph_url, @{ ([string] $Def.property) = $record.prior_value })
+    $written = (Get-SingletonCurrentValue -Graph $Graph -Def $Def) -ne $record.prior_value
+    if ($written) { $Graph.UpdateSingleton([string] $Def.graph_url, @{ ([string] $Def.property) = $record.prior_value }) }
     $back = Get-SingletonCurrentValue -Graph $Graph -Def $Def
     if ($back -ne $record.prior_value) {
         throw (New-Refusal 'singleton-restore-mismatch' "refused: singleton $id $($Def.property) reads back '$back' after restoring the recorded '$($record.prior_value)'; destroy does not run")
     }
-    Write-StampLog "singleton $id restored to recorded $($Def.property)=$($record.prior_value) and read back"
+    Write-StampLog "singleton $id $(if ($written) { 'restored to' } else { 'already at the' }) recorded $($Def.property)=$($record.prior_value)$(if ($written) { ' and read back' } else { '; not written' })"
     $Readback.counts.prior_records_verified++
     $Readback.objects += , ([ordered]@{ id = $id; type = 'singleton'; state = 'restored' })
 }

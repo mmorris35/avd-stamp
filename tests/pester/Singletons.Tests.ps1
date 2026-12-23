@@ -120,6 +120,13 @@ Describe 'restore-before-destroy (unit)' {
         @($rb.objects)[0].state | Should -Be 'restored'
         $rb.counts.prior_records_verified | Should -Be 1
     }
+    It 'a value that already equals the record is not written (Graph refuses isEnabled=true while any Conditional Access policy exists)' {
+        Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback (New-Readback -Verb apply -RunId 'abcdef012340' -Clients fake) | Out-Null
+        Restore-Singleton -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb
+        @((Read-FakeState).calls | Where-Object { $_ -like 'PATCH *' }).Count | Should -Be 0
+        @($rb.objects)[0].state | Should -Be 'restored'
+        $rb.counts.prior_records_verified | Should -Be 1
+    }
     It 'twin: undo refuses a singleton with no record, by name' {
         $e = { Restore-Singleton -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'prior-record-missing'

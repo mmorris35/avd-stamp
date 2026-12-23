@@ -41,6 +41,11 @@ locals {
   # The wrapper supplies both values; with neither (a plan outside the wrapper) the singleton is skipped and named.
   sd_present = var.security_defaults_current != null && var.security_defaults_is_enabled != null
   skipped    = local.sd_present ? [] : [local.sd.object_id]
+
+  # Graph refuses to turn Security Defaults on while any Conditional Access policy exists, in any state (Learn, "Set up
+  # multifactor authentication": "in any state (Off, On, or Report only)"), and by this stage the stamp's own exist. So a
+  # value that already reads on is held without a write; every other case still goes through the resource and its rules.
+  sd_write = local.sd_present && !(var.security_defaults_current == true && var.security_defaults_is_enabled == true)
 }
 
 # The live state of the stamp's MFA policy (GET /identity/conditionalAccess/policies/{id}, application Policy.Read.All).
@@ -54,7 +59,7 @@ data "msgraph_resource" "ca_mfa_policy" {
 }
 
 resource "msgraph_update_resource" "security_defaults" {
-  count = local.sd_present ? 1 : 0
+  count = local.sd_write ? 1 : 0
 
   url         = local.sd.graph_url
   api_version = local.sd.api_version
