@@ -21,8 +21,7 @@ Set-StrictMode -Version Latest
 function Get-StampCaPolicies {
     # Callers wrap the result in @().
     param([Parameter(Mandatory)] $Graph)
-    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
-    return @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    return @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'conditional-access-policy' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) })
 }
 
 function Get-PreferHeaders {
@@ -149,7 +148,7 @@ function Assert-ApplyKeepsCaState {
     $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
     $notReportOnly = @(Get-StampCaPolicies -Graph $Graph | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     if ($notReportOnly.Count -gt 0) {
-        throw (New-Refusal 'apply-would-revert-ca' "refused: the stamp record says not enforced, but $($notReportOnly.Count) stamped Conditional Access polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only: $(@($notReportOnly | ForEach-Object { "$((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', '). Applying would return them to report-only (review B1); run stamp readback, then undo, before applying again")
+        throw (New-Refusal 'apply-would-revert-ca' "refused: the stamp record says not enforced, but $($notReportOnly.Count) stamped Conditional Access polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only: $(@($notReportOnly | ForEach-Object { "'$((Get-ReadbackField -Object $_ -Name 'displayName'))' $((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', '). Applying would return them to report-only (review B1); run stamp readback, then undo, before applying again")
     }
 }
 
@@ -216,9 +215,8 @@ function Invoke-Enforce {
     $deviceGroup = Get-RequiredValue -V $V -Key 'device_group_id'
     $intune = Get-StampData 'intune'
     $body = @{ assignments = @(@{ target = @{ '@odata.type' = [string] $intune.assignment.target_type; groupId = $deviceGroup } }) }
-    $prefix = "$($gates.name_conflicts.policy_prefix): "
-    $compliance = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
-    $catalog = @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'name')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $compliance = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-compliance' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) })
+    $catalog = @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-catalog' -Name (Get-ReadbackField -Object $_ -Name 'name')) })
     foreach ($p in $compliance) { $null = $graph.AssignCompliancePolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $body) }
     foreach ($p in $catalog) { $null = $graph.AssignConfigurationPolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $body) }
     $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }

@@ -69,3 +69,23 @@ function Test-Guid {
     $g = [guid]::Empty
     return [bool]($Value -and [guid]::TryParse($Value, [ref] $g))
 }
+
+function Get-StampDisplayNames {
+    # Every display name the stamp would create, from the same data the modules render. Callers wrap the result in @().
+    $prefix = "$((Get-StampData 'gates').name_conflicts.policy_prefix): "
+    $ca = Get-StampData 'ca-templates'; $strength = Get-StampData 'auth-strength'; $intune = Get-StampData 'intune'
+    $names = @()
+    foreach ($k in ($ca.templates.Keys | Sort-Object)) { $names += , ([ordered]@{ kind = 'conditional-access-policy'; name = "$prefix$($ca.templates[$k].display_name)" }) }
+    $names += , ([ordered]@{ kind = 'authentication-strength'; name = [string] $strength.display_name })
+    $names += , ([ordered]@{ kind = 'intune-compliance'; name = "$prefix$($intune.compliance.display_name)" })
+    foreach ($k in ($intune.settings_catalog.policies.Keys | Sort-Object)) { $names += , ([ordered]@{ kind = 'intune-catalog'; name = "$prefix$($intune.settings_catalog.policies[$k].name)" }) }
+    return @($names)
+}
+
+function Test-StampPolicyName {
+    # Whether a policy is the stamp's own: its name is EXACTLY one the data files define (Get-StampDisplayNames: data/ca-templates.json,
+    # auth-strength.json, intune.json, the prefix in gates.json). The one ownership rule for plan, apply, enforce, read-back, undo and
+    # verify-clean. A shared prefix is not enough: another tool's 'stamp: ...' policy stopped the first live apply (2026-12-22).
+    param([Parameter(Mandatory)][string] $Kind, [AllowNull()][AllowEmptyString()][string] $Name)
+    return (@(Get-StampDisplayNames | Where-Object { $_.kind -eq $Kind -and $_.name -ceq $Name }).Count -gt 0)
+}

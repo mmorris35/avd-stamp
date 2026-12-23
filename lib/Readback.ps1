@@ -94,15 +94,15 @@ function Test-IntuneAssignments {
 function Invoke-IntuneReadback {
     # J6 check 7: per stamped Intune policy, the setting values equal data (with the operator's documented overrides) and
     # the assignment target is what the verb expects (none until enforce). Counts and ids only.
-    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [string] $PolicyPrefix = 'stamp', [hashtable] $ComplianceOverrides = @{}, [string] $AssignedGroupId = '')
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Readback, [hashtable] $ComplianceOverrides = @{}, [string] $AssignedGroupId = '')
     $data = Get-StampData 'intune'
     $targetType = [string] $data.assignment.target_type
     $expected = @{}
     foreach ($k in @($data.compliance.settings.Keys)) { $expected[$k] = $data.compliance.settings[$k].default }
     foreach ($k in @($ComplianceOverrides.Keys)) { if ($expected.ContainsKey($k)) { $expected[$k] = $ComplianceOverrides[$k] } }
-    $prefix = "$PolicyPrefix`: "
+    $prefix = "$((Get-StampData 'gates').name_conflicts.policy_prefix): "
 
-    $compliance = @($Graph.ListCompliancePolicies() | Where-Object { ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $compliance = @($Graph.ListCompliancePolicies() | Where-Object { Test-StampPolicyName -Kind 'intune-compliance' -Name (Get-ReadbackField -Object $_ -Name 'displayName') })
     foreach ($p in $compliance) {
         $diffs = @(foreach ($k in ($expected.Keys | Sort-Object)) { if ([string] (Get-ReadbackField -Object $p -Name $k) -ne [string] $expected[$k]) { $k } })
         $assignOk = Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $p -Name 'assignments') -AssignedGroupId $AssignedGroupId -TargetType $targetType
@@ -114,7 +114,7 @@ function Invoke-IntuneReadback {
 
     $catalogExpected = @{}
     foreach ($k in @($data.settings_catalog.policies.Keys)) { $catalogExpected["$prefix$($data.settings_catalog.policies[$k].name)"] = $data.settings_catalog.policies[$k] }
-    $catalog = @($Graph.ListConfigurationPolicies() | Where-Object { ([string] (Get-ReadbackField -Object $_ -Name 'name')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $catalog = @($Graph.ListConfigurationPolicies() | Where-Object { Test-StampPolicyName -Kind 'intune-catalog' -Name (Get-ReadbackField -Object $_ -Name 'name') })
     foreach ($p in $catalog) {
         $name = [string] (Get-ReadbackField -Object $p -Name 'name')
         $diffs = @()

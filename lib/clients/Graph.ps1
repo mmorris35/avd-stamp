@@ -145,15 +145,13 @@ function New-LiveGraphClient {
         $null = Invoke-LiveJson -Client $this.Transport -Request (New-GraphClientRequest -Name 'UpdateSingleton' -Arguments @{ url = $url; body = $body }) }
     $graph | Add-Member ScriptMethod ListStampObjects {
         $rules = (Get-LiveClientRules).graph.stamp_object_types
-        $prefix = "$((Get-StampData 'gates').name_conflicts.policy_prefix): "
-        $strength = [string] (Get-StampData 'auth-strength').display_name   # the one stamp object named without the prefix
         $out = @()
         foreach ($listing in @($rules.Keys | Sort-Object)) {
             $rows = @($this.PSObject.Methods[$listing].Invoke() | Where-Object { $null -ne $_ })
             $field = [string] $rules[$listing].name_field
             foreach ($row in $rows) {
                 $name = [string] (Get-LiveField $row $field)
-                if ($name.StartsWith($prefix, [System.StringComparison]::Ordinal) -or $name -ceq $strength) {
+                if (Test-StampPolicyName -Kind ([string] $rules[$listing].name_kind) -Name $name) {
                     $out += , ([ordered]@{ id = [string] (Get-LiveField $row 'id'); type = [string] $rules[$listing].type })
                 }
             }

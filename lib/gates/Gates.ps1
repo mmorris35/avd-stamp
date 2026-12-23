@@ -116,18 +116,6 @@ function Assert-OperatorInStampAdminGroup {
     Write-StampLog "operator $operator is a member of the stamp-admin group ($($members.Count) member(s))"
 }
 
-function Get-StampDisplayNames {
-    # Every display name the stamp would create, from the same data the modules render. Callers wrap the result in @().
-    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
-    $ca = Get-StampData 'ca-templates'; $strength = Get-StampData 'auth-strength'; $intune = Get-StampData 'intune'
-    $names = @()
-    foreach ($k in ($ca.templates.Keys | Sort-Object)) { $names += , ([ordered]@{ kind = 'conditional-access-policy'; name = "$prefix$($ca.templates[$k].display_name)" }) }
-    $names += , ([ordered]@{ kind = 'authentication-strength'; name = [string] $strength.display_name })
-    $names += , ([ordered]@{ kind = 'intune-compliance'; name = "$prefix$($intune.compliance.display_name)" })
-    foreach ($k in ($intune.settings_catalog.policies.Keys | Sort-Object)) { $names += , ([ordered]@{ kind = 'intune-catalog'; name = "$prefix$($intune.settings_catalog.policies[$k].name)" }) }
-    return @($names)
-}
-
 function Assert-NoNameConflicts {
     # Design 3.5: before the first apply, an existing object carrying a stamp name is a named refusal (never imported).
     param([Parameter(Mandatory)] $Graph, [AllowNull()] $Current)

@@ -63,17 +63,16 @@ function Invoke-Undo {
     }
 
     # Step 3: the Intune assignments removed (the assign action with an empty set), read back unassigned.
-    $prefix = "$($gates.name_conflicts.policy_prefix): "
     $empty = @{ assignments = @() }
-    $compliance = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
-    $catalog = @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'name')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $compliance = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-compliance' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) })
+    $catalog = @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-catalog' -Name (Get-ReadbackField -Object $_ -Name 'name')) })
     $assignedBefore = @(@($compliance) + @($catalog) | Where-Object { @(Get-ReadbackField -Object $_ -Name 'assignments' | Where-Object { $null -ne $_ }).Count -gt 0 })
     foreach ($p in $compliance) { if (@(Get-ReadbackField -Object $p -Name 'assignments' | Where-Object { $null -ne $_ }).Count -gt 0) { $null = $graph.AssignCompliancePolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $empty) } }
     foreach ($p in $catalog) { if (@(Get-ReadbackField -Object $p -Name 'assignments' | Where-Object { $null -ne $_ }).Count -gt 0) { $null = $graph.AssignConfigurationPolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $empty) } }
     # Only "unassigned" is asked before the destroy. Settings that differ from data (a half-made policy, a value Graph writes in
     # another form) are about to be deleted with the policy; refusing on them would leave everything else running.
-    $now = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
-    $now += @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'name')).StartsWith($prefix, [System.StringComparison]::Ordinal) })
+    $now = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-compliance' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) })
+    $now += @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-catalog' -Name (Get-ReadbackField -Object $_ -Name 'name')) })
     $assigned = @($now | Where-Object { -not (Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $_ -Name 'assignments')) })
     foreach ($p in $now) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'intune-policy'; state = $(if ($assigned -contains $p) { 'left' } else { 'OK' }) }) }
     $Readback.counts.intune_policies_assigned = $assigned.Count

@@ -2,7 +2,7 @@
  "value": [
   {
    "id": "cccccccc-0000-0000-0000-000000000001",
-   "displayName": "stamp: MFA for all users",
+   "displayName": "stamp: MFA for all users (custom strength)",
    "state": "enabledForReportingButNotEnforced",
    "conditions": {
     "users": {
@@ -17,7 +17,7 @@
   },
   {
    "id": "cccccccc-0000-0000-0000-000000000009",
-   "displayName": "Legacy policy, not the stamp's",
+   "displayName": "stamp: another tool",
    "state": "enabled",
    "conditions": {
     "users": {
