@@ -22,6 +22,12 @@ variable "compliance_values" {
   }
 }
 
+variable "profile" {
+  description = "The profile being stamped. data/intune.json compliance.left_out.profiles names, per profile, the compliance settings that are left out of the policy. null (the default) leaves nothing out."
+  type        = string
+  default     = null
+}
+
 variable "policy_prefix" {
   description = "Display-name prefix for the policies this stamp owns."
   type        = string

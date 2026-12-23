@@ -5,12 +5,17 @@ output "compliance_policy_name" {
 
 output "compliance_policy_id" {
   description = "Graph id of the compliance policy."
-  value       = msgraph_resource.compliance.id
+  value       = msgraph_resource.compliance[local.compliance_shape].id
 }
 
 output "compliance_values" {
   description = "The compliance setting values as planned (data defaults with the input overrides), for the read-back and the tests."
   value       = local.compliance_values
+}
+
+output "compliance_left_out" {
+  description = "The compliance settings left out of the policy for this profile (data/intune.json compliance.left_out), sorted."
+  value       = local.left_out_keys
 }
 
 output "catalog_policy_ids" {
@@ -31,7 +36,7 @@ output "assignment_state" {
 output "assignment_urls" {
   description = "The URL enforce (J7) posts each assignment body to, keyed by object (compliance, then the catalog names)."
   value = merge(
-    { compliance = "${local.graph.compliance.url}/${msgraph_resource.compliance.id}/${local.assignment.action}" },
+    { compliance = "${local.graph.compliance.url}/${msgraph_resource.compliance[local.compliance_shape].id}/${local.assignment.action}" },
     { for k, r in msgraph_resource.catalog : k => "${local.graph.settings_catalog.url}/${r.id}/${local.assignment.action}" },
   )
 }

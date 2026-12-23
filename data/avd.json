@@ -47,13 +47,158 @@
     ]
   },
   "rdp_properties": {
-    "source": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties (page updated 2026-11-17): enablerdsaadauth:i:1 = Entra single sign-on; drivestoredirect:s: empty = no drives; redirectclipboard:i:0 and redirectprinters:i:0 = off",
+    "source": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties (page updated 2026-11-17; read 2026-12-23): enablerdsaadauth:i:1 = Entra single sign-on. Every property under the page's heading 'Device redirection' is named below, in the page's order.",
+    "comment": "The host pool's property string is values, then every device_redirection entry with send true, as name:type:value, joined with ';' (modules/avd). Nothing is left to a default: Learn leaves smart cards, COM ports, WebAuthn and MTP/PTP devices ON when they are not named. state: off, on-by-choice (a person's own security key works inside the desktop, and sound plays on the PC in front of them) or not-documented (Learn gives no value for none: not sent, never guessed, and the status row says so; unsent_effect is what Learn's default then means). Read-back compares the live string with this list, property by property, in any order; one missing, different or not named here is MISSING.",
     "values": [
-      "enablerdsaadauth:i:1",
-      "drivestoredirect:s:",
-      "redirectclipboard:i:0",
-      "redirectprinters:i:0"
-    ]
+      "enablerdsaadauth:i:1"
+    ],
+    "device_redirection": [
+      {
+        "name": "audiocapturemode",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "microphone",
+        "learn_quote": "`0`: Disable audio capture from a local device.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "audiomode",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "on-by-choice",
+        "what": "sound",
+        "learn_quote": "`0`: Play sounds on the local device.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "camerastoredirect",
+        "type": "s",
+        "send": false,
+        "value": "",
+        "state": "not-documented",
+        "what": "webcams",
+        "learn_quote": "Supported values: `*`: Redirect all cameras. A list of cameras by device instance path. `-`: Exclude a specific camera by prepending the symbolic link string. Default value: None.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
+        "unsent_effect": "not-known",
+        "why_not_sent": "Learn names no value for 'no cameras' on this page or on redirection-configure-camera-webcam-video-capture (read 2026-12-23): that page has the portal choice \"Don't redirect any cameras\" and does not say what it writes. No value is guessed, so the property is not sent and the status row says webcams are not known."
+      },
+      {
+        "name": "devicestoredirect",
+        "type": "s",
+        "send": false,
+        "value": "",
+        "state": "not-documented",
+        "what": "MTP/PTP devices",
+        "learn_quote": "Supported values: `*`: Redirect all supported devices, including ones that are connected later. A list of MTP or PTP peripherals by device instance path. `DynamicDevices`: Redirect all supported devices that are connected later. Default value: `*`",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
+        "unsent_effect": "open",
+        "why_not_sent": "Learn names no value for 'no devices' on this page or on redirection-configure-plug-play-mtp-ptp (read 2026-12-23): that page has the portal choice \"Don't redirect any devices\" and does not say what it writes. No value is guessed, so the property is not sent; the default is `*`, so the status row says MTP/PTP devices are open."
+      },
+      {
+        "name": "drivestoredirect",
+        "type": "s",
+        "send": true,
+        "value": "",
+        "state": "off",
+        "what": "drives",
+        "learn_quote": "*Empty*: Don't redirect any drives.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectclipboard",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "clipboard",
+        "learn_quote": "`0`: Clipboard on local device isn't available in remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectcomports",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "COM ports",
+        "learn_quote": "`0`: Serial or COM ports on the local device aren't available in a remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectlocation",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "location",
+        "learn_quote": "`0`: A remote session uses the location of the remote computer or virtual machine.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectprinters",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "printers",
+        "learn_quote": "`0`: The printers on the local device aren't redirected to a remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectsmartcards",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "smart cards",
+        "learn_quote": "`0`: Smart cards on the local device aren't redirected to a remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectwebauthn",
+        "type": "i",
+        "send": true,
+        "value": "1",
+        "state": "on-by-choice",
+        "what": "security keys",
+        "learn_quote": "`1`: WebAuthn requests from a remote session are sent to the local device for authentication.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "usbdevicestoredirect",
+        "type": "s",
+        "send": true,
+        "value": "",
+        "state": "off",
+        "what": "USB devices",
+        "learn_quote": "*No value specified*: Don't redirect any supported USB peripherals using opaque low-level redirection.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/redirection-configure-usb#usbdevicestoredirect-ds-property (page updated 2026-12-22)"
+      }
+    ],
+    "not_a_redirection": {
+      "comment": "Properties under the same heading that carry nothing across by themselves. No value is sent for them.",
+      "properties": [
+        {
+          "name": "encode redirected video capture",
+          "why": "only tunes video: whether redirected video is encoded. No camera is redirected."
+        },
+        {
+          "name": "redirected video capture encoding quality",
+          "why": "only tunes video: the quality of encoded video."
+        },
+        {
+          "name": "keyboardhook",
+          "why": "where Windows key combinations apply (the PC or the desktop). The keyboard is meant to cross."
+        },
+        {
+          "name": "SmartRawPrinters",
+          "why": "which redirected printers print RAW. Printers are not redirected, and Learn names no value for none (default: None)."
+        }
+      ]
+    }
   },
   "agent": {
     "source": "https://learn.microsoft.com/azure/virtual-desktop/add-session-hosts-host-pool#register-session-hosts-to-a-host-pool (command-line tab; page updated 2026-09-30): the two fwlinks and msiexec /i <agent> /quiet REGISTRATIONTOKEN=<token>, then msiexec /i <bootloader> /quiet",

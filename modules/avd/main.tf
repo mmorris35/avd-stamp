@@ -25,8 +25,9 @@ locals {
   # A role definition id as Azure returns it: under the subscription.
   role_definition_prefix = "/subscriptions/${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions"
 
-  # The host pool RDP properties string: the data list joined with ";" and terminated by ";", never literals here.
-  custom_rdp_properties = "${join(";", local.avd.rdp_properties.values)};"
+  # The host pool RDP properties string: the data list, then every device redirection data says to send (name:type:value),
+  # joined with ";" and terminated by ";", never literals here. An entry with send false is one Learn gives no value for.
+  custom_rdp_properties = "${join(";", concat(local.avd.rdp_properties.values, [for p in local.avd.rdp_properties.device_redirection : "${p.name}:${p.type}:${p.value}" if p.send]))};"
 }
 
 resource "azurerm_resource_group" "this" {

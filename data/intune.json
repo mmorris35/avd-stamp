@@ -54,6 +54,30 @@
       "action_type": "block",
       "grace_period_hours": 0
     },
+    "left_out": {
+      "comment": "Settings a profile leaves OUT of the compliance policy, per setting, with the reason. The body leaves the key out; it does not send false. A profile not named here keeps every setting. A setting that is left out must be OFF on the live policy: the provider never sends a removed key (terraform-provider-msgraph v0.6.0 internal/utils/json.go DiffObject), so the policy's Terraform instance key is made from the left-out set (modules/intune compliance_shape) and a policy that exists with other settings is deleted and created again, shown in the plan. Read-back reads every left-out setting on the live policy: absent, null or one of off_values is off; anything else is MISSING.",
+      "provider_source": "https://github.com/microsoft/terraform-provider-msgraph/blob/v0.6.0/internal/services/msgraph_resource.go (Update: 'patchBody := utils.DiffObject(previousBody, requestBody, diffOption)'; nil gives 'No changes detected in body, skipping update') and internal/utils/json.go (DiffObject: '// include keys present in new')",
+      "off_values": [
+        false,
+        "deviceDefault"
+      ],
+      "off_values_why": "What Graph answers for a setting nobody set: false for a Boolean, null for a number, deviceDefault for passwordRequiredType (https://learn.microsoft.com/en-us/graph/api/resources/intune-deviceconfig-requiredpasswordtype?view=graph-rest-beta: 'deviceDefault 0 Device default value, no intent.'). Only a live read proves it.",
+      "profiles": {
+        "personal-research": {
+          "bitLockerEnabled": {"reason": "Learn says Intune does not support BitLocker settings on virtual machines (https://learn.microsoft.com/en-us/intune/intune-service/fundamentals/windows-10-virtual-machines, 'Using Windows virtual machines', as cited 2026-12-02). The disk is covered by encryption at host, which the stamp reads back from the virtual machine."},
+          "storageRequireEncryption": {"reason": "Learn says Intune does not support BitLocker settings on virtual machines (https://learn.microsoft.com/en-us/intune/intune-service/fundamentals/windows-10-virtual-machines, 'Using Windows virtual machines', as cited 2026-12-02). The disk is covered by encryption at host, which the stamp reads back from the virtual machine."},
+          "passwordRequired": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordBlockSimple": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordRequiredType": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordMinimumCharacterSetCount": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordMinimumLength": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordMinutesOfInactivityBeforeLock": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordExpirationDays": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordPreviousPasswordBlockCount": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."},
+          "passwordRequiredToUnlockFromIdle": {"reason": "Learn says a changed password rule makes people change their password at the next sign-in, also when it already fits (https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password). This desktop signs in with Microsoft Entra ID."}
+        }
+      }
+    },
     "settings": {
       "passwordRequired": { "default": true, "setting": "Require a password to unlock mobile devices", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },
       "passwordBlockSimple": { "default": true, "setting": "Simple passwords: Block", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#password" },

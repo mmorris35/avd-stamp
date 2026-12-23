@@ -19,8 +19,22 @@ locals {
   # Check 2: every compliance value is an input with its default in data. Unknown override keys are refused by name.
   compliance_defaults = { for k, s in local.compliance.settings : k => s.default }
   compliance_unknown  = [for k in keys(var.compliance_values) : k if !contains(keys(local.compliance.settings), k)]
-  compliance_values   = merge(local.compliance_defaults, { for k, v in var.compliance_values : k => v if contains(keys(local.compliance.settings), k) })
-  compliance_bad_enum = [for k, s in local.compliance.settings : k if contains(keys(s), "allowed") && !contains(s.allowed, tostring(local.compliance_values[k]))]
+  # A setting data leaves out for this profile (compliance.left_out.profiles) is not in the body at all: not sent as false.
+  # An override of a left-out setting, and a left-out key that is no data setting, are refused by name.
+  left_out_keys       = try(sort(keys(local.compliance.left_out.profiles[var.profile])), [])
+  left_out_unknown    = [for k in local.left_out_keys : k if !contains(keys(local.compliance.settings), k)]
+  left_out_overridden = [for k in keys(var.compliance_values) : k if contains(local.left_out_keys, k)]
+  compliance_values = merge(
+    { for k, v in local.compliance_defaults : k => v if !contains(local.left_out_keys, k) },
+    { for k, v in var.compliance_values : k => v if contains(keys(local.compliance.settings), k) && !contains(local.left_out_keys, k) },
+  )
+  # The instance key of the compliance policy: "full" when nothing is left out, else a name made from the left-out set.
+  # The provider's update is a PATCH of the keys that changed, and a key that was removed from the body is never in it
+  # (terraform-provider-msgraph v0.6.0 internal/utils/json.go DiffObject: "include keys present in new"; a body that only
+  # lost keys gives "No changes detected in body, skipping update"). So a policy that exists with BitLocker required would
+  # keep requiring it. A new instance key makes Terraform delete the old policy and create the new one, and the plan shows both.
+  compliance_shape    = length(local.left_out_keys) == 0 ? "full" : "without-${substr(sha256(join(",", local.left_out_keys)), 0, 12)}"
+  compliance_bad_enum = [for k, s in local.compliance.settings : k if contains(keys(s), "allowed") && contains(keys(local.compliance_values), k) && !contains(s.allowed, tostring(lookup(local.compliance_values, k, "")))]
 
   sched = local.compliance.scheduled_action
   compliance_body = merge(
@@ -85,7 +99,15 @@ locals {
   }
 }
 
+# A policy made before the instance key existed is the "full" one: no change for a profile that leaves nothing out.
+moved {
+  from = msgraph_resource.compliance
+  to   = msgraph_resource.compliance["full"]
+}
+
 resource "msgraph_resource" "compliance" {
+  for_each = toset([local.compliance_shape])
+
   url         = local.graph.compliance.url
   api_version = local.graph.compliance.api_version
   body        = local.compliance_body
@@ -98,6 +120,14 @@ resource "msgraph_resource" "compliance" {
     precondition {
       condition     = length(local.compliance_unknown) == 0
       error_message = "compliance policy refused: override key(s) not in data/intune.json compliance.settings: ${join(", ", local.compliance_unknown)}"
+    }
+    precondition {
+      condition     = length(local.left_out_unknown) == 0
+      error_message = "compliance policy refused: data/intune.json compliance.left_out names key(s) that are not compliance settings: ${join(", ", local.left_out_unknown)}"
+    }
+    precondition {
+      condition     = length(local.left_out_overridden) == 0
+      error_message = "compliance policy refused: the values file overrides setting(s) this profile leaves out (data/intune.json compliance.left_out): ${join(", ", local.left_out_overridden)}"
     }
     precondition {
       condition     = length(local.compliance_bad_enum) == 0
