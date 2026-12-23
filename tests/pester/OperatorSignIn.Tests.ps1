@@ -195,7 +195,7 @@ Describe 'check 2 (end-to-end on loopback): the listener and the browser''s answ
         } finally { Stop-SignInListener -Listener $l }
         (Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'clients' 'OperatorSignIn.ps1') -Raw) | Should -Not -Match 'HttpListener\]::new'
         $Rules.listener.comment | Should -Match 'netsh http add urlacl'
-        $twin = Copy-Rules; $twin.listener.addresses = @('0.0.0.0')
+        $twin = Copy-Rules; $twin.listener.addresses = @('203.0.113.1')   # a documentation address, not loopback
         ({ Start-SignInListener -Rules $twin } | Should -Throw -PassThru).Exception.Reason | Should -Be 'signin-bind-not-loopback'
     }
 }

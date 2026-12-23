@@ -97,7 +97,7 @@ function Get-FlatConditions {
     if ($null -eq $Object -or ($Object -is [string] -and $Object -eq '')) { return $Into }
     if ($Object -is [string] -or $Object -is [ValueType]) { $Into[$Path] = @($Into[$Path] | Where-Object { $null -ne $_ }) + @([string] $Object); return $Into }
     if ($Object -is [System.Collections.IDictionary] -or $Object -is [pscustomobject]) {
-        $names = if ($Object -is [System.Collections.IDictionary]) { @($Object.Keys) } else { @($Object.PSObject.Properties.Name) }
+        $names = if ($Object -is [System.Collections.IDictionary]) { @($Object.Keys) } else { @($Object.PSObject.Properties | ForEach-Object { $_.Name }) }   # an empty object has no .Name to enumerate under strict mode (pwsh 7.5)
         foreach ($n in $names) { if (-not ([string] $n).Contains('@')) { $null = Get-FlatConditions -Object $Object.$n -Path $(if ($Path) { "$Path.$n" } else { [string] $n }) -Into $Into } }
         return $Into
     }
