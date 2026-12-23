@@ -4,7 +4,9 @@
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
   stamp.ps1 <verb> [-Values <path>] [-Create] [-Web]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect | workstation
+  workstation puts the desktop's Entra device into the stamp's device group (the operator's sign-in) and assigns the stamp's
+  Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
   file's subscription, then the account guard. status reads only and writes a read-back with a card (power, desktop ready,
   assigned, device rules, last seen, remote sign-in) and connect_ready. connect checks connect_ready, then opens the desktop
@@ -49,7 +51,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'status', 'connect')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'status', 'connect', 'workstation')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -125,6 +127,7 @@ function Invoke-StampVerb {
                 $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
                 # E2: the plan's encryption-at-host value is recorded; stamp apply passes this one and reads nothing again.
                 $record[[string] (Get-EncryptionAtHostRules).plan_record_key] = [bool] $encryption.enabled
+                if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
         }
@@ -144,6 +147,7 @@ function Invoke-StampVerb {
                 Write-StampLog "plan summary (run $($plan.run_id)): $(@($plan.changes).Count) resource change(s)"
                 foreach ($line in @(Get-TerraformChangeLines -Changes @($plan.changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
             } else { Write-StampLog "plan summary (run $($plan.run_id)): $([string] $summaryRules.no_change_list_line)" }
+            Write-PlannedDiskNote -Plan $plan   # a desktop built without encryption at host: what turning it on does
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
             Confirm-TypedPhrase -Name 'apply' | Out-Null
@@ -181,6 +185,7 @@ function Invoke-StampVerb {
                 # undo and a new plan can work from; it becomes 'applied' only when every stage has returned.
                 $record = [ordered]@{ state = 'applying'; profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
                 if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
+                Copy-WorkstationRecord -From $current -To $record
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
                 try { $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars) }
                 catch { Write-StampLog 'apply stopped part way: what it made is still there and is recorded (state applying). Next: stamp undo to remove it, or stamp plan and stamp apply to finish it'; throw }
@@ -197,6 +202,14 @@ function Invoke-StampVerb {
                 $record.applied_at = (Get-Date).ToUniversalTime().ToString('o')
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
             } | Out-Null
+            # The last step, after the state account is closed: the desktop's device into its group, the policies on it.
+            Invoke-WorkstationAfterApply -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir
+        }
+        'workstation' {
+            Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
+            $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
+            $Readback.tenant_id = $tenant.tenant_id
+            Invoke-StampWorkstation -Clients $Clients -V $V -Readback $Readback -Current $current -StateDir $stateDir
         }
         'undo' {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
