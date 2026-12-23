@@ -415,6 +415,32 @@ run "strength_adds_device_based_push_behind_the_boolean" {
   }
 }
 
+# A later plan never patches the combinations of a strength that exists: Graph answers 405 to that PATCH (L1, 2026-12-23).
+run "strength_exists" {
+  command = apply
+
+  module {
+    source = "./modules/authstrength"
+  }
+}
+
+run "strength_combinations_are_never_patched" {
+  command = plan
+
+  module {
+    source = "./modules/authstrength"
+  }
+
+  variables {
+    allow_device_based_push = true # any difference from what exists, as Graph's own order is one
+  }
+
+  assert {
+    condition     = length(msgraph_resource.strength.body.allowedCombinations) == 6
+    error_message = "the plan would change allowedCombinations of an existing strength; Graph refuses that PATCH"
+  }
+}
+
 # Twin (check 7): password alone is refused.
 run "twin_strength_password_alone_is_refused" {
   command = plan
