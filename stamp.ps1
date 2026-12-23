@@ -85,8 +85,8 @@ function Invoke-StampVerb {
     # J12: the verbs that run on the operator's OWN Graph sign-in declare, from data and before their first call, exactly the
     # delegated scopes this run may need (lib/clients/OperatorSignIn.ps1 Get-OperatorSignInScopes). The browser opens lazily,
     # on the first call that needs the token; a run that never needs it opens none.
-    if ($Verb -eq 'breakglass') { $Clients.signin.Request($Verb, @(Get-OperatorSignInScopes -Verb 'breakglass' -Create:$CreateBreakGlass)) }
-    if ($Verb -eq 'bootstrap') { $Clients.signin.Request($Verb, @(Get-OperatorSignInScopes -Verb 'bootstrap')) }
+    if ($Verb -eq 'breakglass') { $Clients.signin.Request("stamp $Verb", @(Get-OperatorSignInScopes -Verb 'breakglass' -Create:$CreateBreakGlass)) }
+    if ($Verb -eq 'bootstrap') { $Clients.signin.Request("stamp $Verb", @(Get-OperatorSignInScopes -Verb 'bootstrap')) }
 
     switch ($Verb) {
         'plan' {

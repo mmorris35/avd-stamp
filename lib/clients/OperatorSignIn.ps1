@@ -321,7 +321,7 @@ function Test-OperatorSignInToken {
     if ([string] (Get-LiveField $ic 'tid') -cne $TenantId -or [string] (Get-LiveField $ic 'oid') -cne $ExpectedOid) { throw (New-Refusal 'signin-id-token-mismatch' 'refused: the id token''s tid or oid differs from the access token''s') }
     $scopes = @(([string] (Get-LiveField $c 'scp')) -split ' ' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     $extra = @($scopes | Where-Object { $_ -cnotin $ScopesAsked -and $_ -cnotin @($Rules.openid_scopes) })
-    return @{ token = $token; expires_at = (Get-TokenEpochNow) + [long] $expiresIn; scopes = $scopes; extra = @($extra) }
+    return @{ token = $token; expires_at = (Get-TokenEpochNow) + [long] $expiresIn; scopes = $scopes; extra = @($extra); identity = @{ tid = $tid; oid = $oid; appid = $appid } }
 }
 
 function Show-OperatorSignInText {
@@ -329,7 +329,7 @@ function Show-OperatorSignInText {
     # the consent warning, and the URL to paste if no browser opens.
     param([Parameter(Mandatory)] $Rules, [Parameter(Mandatory)][string] $Verb, [Parameter(Mandatory)][string] $TenantId, [Parameter(Mandatory)][string[]] $Scopes, [Parameter(Mandatory)][string] $Url)
     foreach ($line in @($Rules.texts.before)) {
-        $text = ([string] $line).Replace('{verb}', "stamp $Verb").Replace('{tenant}', $TenantId).Replace('{client}', [string] $Rules.client_display_name).Replace('{url}', $Url)
+        $text = ([string] $line).Replace('{verb}', $Verb).Replace('{tenant}', $TenantId).Replace('{client}', [string] $Rules.client_display_name).Replace('{url}', $Url)
         if ($text.Contains('{scopes}')) { foreach ($s in $Scopes) { Write-Information -MessageData "    $s" -InformationAction Continue }; continue }
         Write-Information -MessageData $text -InformationAction Continue
     }
@@ -365,7 +365,7 @@ function Invoke-OperatorGraphSignIn {
     $checked = Test-OperatorSignInToken -Rules $rules -TenantId $tenant -ExpectedOid $identity.oid -Nonce $signIn.nonce -Response $response -ScopesAsked @($Provider.Scopes)
     $signIn = $null; $response = $null
     Write-StampLog "operator sign-in: accepted (tenant, account and client all match); $(@($checked.scopes).Count) scope(s) in the token, $(@($checked.extra).Count) beyond the ones asked for (an earlier consent to this client; not treated as asked for)"
-    return @{ token = $checked.token; expires_at = $checked.expires_at }
+    return @{ token = $checked.token; expires_at = $checked.expires_at; identity = $checked.identity; scopes = @($checked.scopes) }
 }
 
 function New-OperatorGraphSignInProvider {
@@ -396,5 +396,10 @@ function New-OperatorGraphSignInProvider {
         return $this.Cache.token
     }
     $provider | Add-Member -MemberType ScriptMethod -Name Count -Value { return [int] $this.SignIns }
+    $provider | Add-Member -MemberType ScriptMethod -Name Identity -Value {
+        # The checked claims of the signed-in token (tid, oid, appid), never the token; $null before a sign-in.
+        if ($null -eq $this.Cache) { return $null }
+        return $this.Cache.identity
+    }
     return $provider
 }

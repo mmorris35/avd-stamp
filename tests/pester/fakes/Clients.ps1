@@ -424,6 +424,7 @@ function New-FakeClients {
     $signin = [pscustomobject]@{ kind = 'fake'; name = 'OperatorSignIn' }
     $signin | Add-Member ScriptMethod Request { param([string] $Verb, [string[]] $Scopes) $s = Read-FakeState; $s.signin_verb = $Verb; $s.signin_requested = @($Scopes); Save-FakeState $s }
     $signin | Add-Member ScriptMethod Count { [int] (Read-FakeState).signin_count }
+    $signin | Add-Member ScriptMethod Identity { $s = Read-FakeState; if ([int] $s.signin_count -eq 0) { return $null }; @{ tid = [string] $s.organization.tenant_id; oid = [string] $s.operator_object_id; appid = [string] (Get-StampData 'operator-signin').client_id } }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
     # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
