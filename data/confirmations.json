@@ -7,7 +7,8 @@
     "enforce": "enforce",
     "enforce_without_signin_evidence": "enforce without sign-in evidence",
     "undo_customer_enclave": "destroy customer enclave",
-    "undo_leaves_no_mfa": "leave this tenant without MFA"
+    "undo_leaves_no_mfa": "leave this tenant without MFA",
+    "record_setting_as_found": "it was off before the stamp"
   },
   "prompts": {
     "apply": "This applies the plan shown above to the tenant named above.",
@@ -17,6 +18,7 @@
     "enforce_without_signin_evidence": "The sign-in logs could not be read, so nothing shows that the rules would let you in.",
     "undo_customer_enclave": "This tenant is a customer enclave. Undo destroys it.",
     "undo_leaves_no_mfa": "After this undo, nothing in this tenant will require a second sign-in step (MFA).",
+    "record_setting_as_found": "Security Defaults, Microsoft's basic sign-in protection, is already off in this tenant. That is normal when a tenant has its own sign-in rules. Type the line below only if it was off before the stamp first ran here: the stamp keeps that as the value to leave behind, so undo will leave it off. If you don't know, stop, because an earlier run may have turned it off.",
     "cycle": [
       "This runs one full test cycle in the tenant above, in five steps:",
       "  1. plan          works out what it would make; changes nothing",

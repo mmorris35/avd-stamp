@@ -93,18 +93,23 @@ function Get-SingletonCurrentValue {
 function Assert-SingletonRecorded {
     # apply: the record exists (verified) or is written now from the current value, which must then equal the documented
     # default: a value that already differs with no record is refused, so a crashed earlier run can never save the stamped
-    # value as the prior one. Returns @{ current; prior; record }.
-    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)] $Def, [Parameter(Mandatory)] $Readback)
+    # value as the prior one. The one way on is a first apply (-FirstApply: nothing is stamped on this machine) where the
+    # operator types that the value was so before the stamp; the record says it was confirmed. Returns @{ current; prior; record }.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)] $Def, [Parameter(Mandatory)] $Readback, [switch] $FirstApply, [scriptblock] $Reader)
     $data = Get-StampData 'singletons'
     $container = [string] $data.record.container
     $id = [string] $Def.object_id
     $current = Get-SingletonCurrentValue -Graph $Graph -Def $Def
     $record = Read-SingletonRecord -Storage $Storage -Account $Account -Container $container -Def $Def
     if ($null -eq $record) {
-        if ($current -ne $Def.documented_default) {
+        $source = [string] $data.record.source
+        if ($current -ne $Def.documented_default -and $FirstApply) {
+            Confirm-TypedPhrase -Name ([string] $data.record.confirm_phrase) -Reader $Reader | Out-Null
+            $source = [string] $data.record.source_confirmed
+        } elseif ($current -ne $Def.documented_default) {
             throw (New-Refusal 'singleton-differs-no-record' "refused: singleton $id $($Def.property) is '$current', its documented default is '$($Def.documented_default)' (data/singletons.json default_learn) and no prior record exists in storage account $Account; an earlier run may have changed it, so nothing is recorded or changed automatically")
         }
-        $record = Write-SingletonRecord -Storage $Storage -Account $Account -Container $container -Def $Def -Record (New-SingletonRecord -Def $Def -Value $current -Source ([string] $data.record.source))
+        $record = Write-SingletonRecord -Storage $Storage -Account $Account -Container $container -Def $Def -Record (New-SingletonRecord -Def $Def -Value $current -Source $source)
         $Readback.counts.prior_records_written++
         $Readback.objects += , ([ordered]@{ id = $id; type = 'singleton'; state = 'recorded' })
     } else {
@@ -113,6 +118,17 @@ function Assert-SingletonRecorded {
         $Readback.objects += , ([ordered]@{ id = $id; type = 'singleton'; state = 'record-verified' })
     }
     return [ordered]@{ current = $current; prior = $record.prior_value; record = $record }
+}
+
+function Write-SingletonPlanNotes {
+    # plan: a value that differs from the documented default is said here, before apply asks about it or refuses it.
+    param([Parameter(Mandatory)] $Graph, [switch] $FirstApply)
+    foreach ($def in @((Get-StampData 'singletons').singletons.Values)) {
+        $current = Get-SingletonCurrentValue -Graph $Graph -Def $def
+        if ($current -ne $def.documented_default) {
+            Write-StampLog "plan summary: $($def.object_id) $($def.property) is '$current' now (documented default '$($def.documented_default)'); $(if ($FirstApply) { 'with no prior record, apply asks you to confirm that it was so before the stamp' } else { 'apply holds it as recorded, and refuses if there is no record' })"
+        }
+    }
 }
 
 function Get-SingletonTerraformVariables {

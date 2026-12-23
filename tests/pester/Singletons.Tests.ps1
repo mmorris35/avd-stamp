@@ -68,6 +68,31 @@ Describe 'the prior record: write-once in the state storage account, sha-checked
         $e.Exception.Reason | Should -Be 'singleton-differs-no-record'
         Get-BlobJson | Should -BeNullOrEmpty
     }
+    It 'a first apply records a value already off once the operator types that it was so before the stamp; the record says it was confirmed' {
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
+        $held = Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb -FirstApply -Reader { (Get-StampData 'confirmations').phrases.record_setting_as_found }
+        $held.prior | Should -BeFalse
+        $held.record.source | Should -BeExactly (Get-StampData 'singletons').record.source_confirmed
+        @((Read-FakeState).calls | Where-Object { $_ -like 'PATCH *' }).Count | Should -Be 0
+    }
+    It 'twin: the wrong phrase, or none, records nothing' -ForEach @('yes', '') {
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
+        $typed = $_
+        { Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb -FirstApply -Reader { $typed }.GetNewClosure() } | Should -Throw
+        Get-BlobJson | Should -BeNullOrEmpty
+    }
+    It 'the cycle asks ahead for what apply and undo will ask: nothing with Security Defaults on; the record phrase when off; the no-MFA phrase too when no other MFA policy is enabled' {
+        $on = Get-CycleExtraPhrases -Graph $c.graph
+        @($on.apply).Count + @($on.undo).Count | Should -Be 0
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
+        $off = Get-CycleExtraPhrases -Graph $c.graph
+        @($off.apply) | Should -Be @('record_setting_as_found')
+        @($off.undo) | Should -Be @('undo_leaves_no_mfa')
+        Edit-FakeState { param($s) $s.ca_policies = @(@{ id = 'ffffffff-0000-0000-0000-000000000009'; displayName = 'Someone else: MFA'; state = 'enabled'; conditions = @{ users = @{ excludeGroups = @() } }; grantControls = @{ builtInControls = @('mfa') } }) }
+        $own = Get-CycleExtraPhrases -Graph $c.graph
+        @($own.apply) | Should -Be @('record_setting_as_found')
+        @($own.undo).Count | Should -Be 0
+    }
     It 'twin: a record that cannot be written refuses by name, before any change' {
         Edit-FakeState { param($s) $s.put_blob_throws = $true }
         $e = { Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb } | Should -Throw -PassThru
@@ -191,12 +216,34 @@ Describe 'apply, re-apply, undo through the wrapper (end-to-end, fake clients)' 
 
 Describe 'wrapper twins (end-to-end, named refusals)' {
     BeforeEach { $script:w = New-TestWorld; (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0 }
-    It 'apply refuses a singleton that differs from its documented default with no record, and changes nothing' {
+    It 'Security Defaults already off: plan says so; apply with the phrase, readback, undo and verify-clean all pass, and it is still off' {
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0 -Because $p.output
+        $p.output | Should -Match 'apply asks you to confirm that it was so before the stamp'
+        $phrases = (Get-StampData 'confirmations').phrases
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed (@($ApplyTyped) + @($phrases.record_setting_as_found))
+        $a.exit | Should -Be 0 -Because $a.output
+        (Invoke-Stamp -Verb readback -Values $w.values).exit | Should -Be 0
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @($phrases.undo_leaves_no_mfa, $phrases.undo)
+        $u.exit | Should -Be 0 -Because $u.output
+        (Invoke-Stamp -Verb verify-clean -Values $w.values).exit | Should -Be 0
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeFalse
+        @((Read-FakeState).calls | Where-Object { $_ -like "PATCH $SdUrl*" }).Count | Should -Be 0
+    }
+    It 'twin: something is already stamped here and the record is gone: refused, never asked' {
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false; $s.storage['ststampexample'].blobs = [ordered]@{} }
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed (@($ApplyTyped) + @((Get-StampData 'confirmations').phrases.record_setting_as_found))
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'singleton-differs-no-record'
+    }
+    It 'apply without the phrase, Security Defaults already off and no record: refuses and changes nothing' {
         Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
         $r = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $r.exit | Should -Be 2
-        $r.output | Should -Match 'singleton securityDefaults isEnabled is .False.'
-        (Get-LatestReadback $w).refusal | Should -Be 'singleton-differs-no-record'
+        (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-empty'
+        Get-BlobJson | Should -BeNullOrEmpty
         @((Read-FakeState).calls | Where-Object { $_ -like 'apply:*' }).Count | Should -Be 0
     }
     It 'apply refuses when the record cannot be written, before any change' {
