@@ -35,6 +35,12 @@ resource "msgraph_resource" "strength" {
   }
 
   lifecycle {
+    # Graph returns allowedCombinations in its own order, so the provider sees a change on every later plan and sends a
+    # PATCH, which Graph refuses for this property (405: "Combinations can only be updated using updateAllowedCombinations
+    # action"; L1, 2026-12-23). The combinations are set at create and never patched. The read-back compares the live set
+    # with data in any order, so a real difference is still reported; undo and apply again to change them.
+    ignore_changes = [body.allowedCombinations]
+
     precondition {
       condition     = length(local.not_allowed) == 0
       error_message = "authentication strength refused: combination(s) not on the multifactor allow list (data/auth-strength.json): ${join(", ", local.not_allowed)}"
