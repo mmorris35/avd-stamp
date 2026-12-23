@@ -83,6 +83,22 @@ Describe 'software signer, test-only in-memory key (unit)' {
         $short = Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'test-in-memory'; LifetimeDays = 3 }
         ($short.NotAfter - [datetime]::UtcNow).TotalDays | Should -BeLessThan 4
     }
+    It 'a new certificate''s dates are local times: the cmdlet reads them as wall time' {
+        $d = Get-SignerCertificateDates -LifetimeDays 30
+        $d.NotBefore.Kind | Should -Be 'Local'
+        $d.NotAfter.Kind | Should -Be 'Local'
+        ([datetime]::UtcNow - $d.NotBefore.ToUniversalTime()).TotalMinutes | Should -BeGreaterThan 4.9
+        ([datetime]::UtcNow - $d.NotBefore.ToUniversalTime()).TotalMinutes | Should -BeLessThan 6
+        ($d.NotAfter - $d.NotBefore).TotalMinutes | Should -BeGreaterThan (30 * 1440)
+    }
+    It 'a certificate that is not valid yet, or no longer, is named with both times; a valid one is not' {
+        $c = (New-TestSignerPair).Info.Certificate
+        Get-SignerCertificateDateProblem -Certificate $c | Should -BeNullOrEmpty
+        $early = Get-SignerCertificateDateProblem -Certificate $c -Now ([datetime]::UtcNow.AddHours(-8))
+        $early | Should -Match "not valid until $($c.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss'))Z"
+        $early | Should -Not -Match 'expired'
+        Get-SignerCertificateDateProblem -Certificate $c -Now ([datetime]::UtcNow.AddDays(31)) | Should -Match 'expired at'
+    }
     It 'refuses an unknown key source by name' {
         { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'usb' } } | Should -Throw "*software-signer-key-source*'usb'*"
     }

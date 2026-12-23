@@ -65,7 +65,10 @@ function Get-StampSignerPair {
     if ($Values.ContainsKey('signer_thumbprint') -and -not [string]::IsNullOrWhiteSpace([string] $Values['signer_thumbprint'])) { $options['Thumbprint'] = [string] $Values['signer_thumbprint'] }
     elseif ($HeldThumbprints) { $options['AnyOf'] = $HeldThumbprints }
     elseif ($Create) { $options['Create'] = $true }
-    return [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options $options) }
+    $info = Get-SignerInfo -Signer $signer -Options $options
+    $problem = Get-SignerCertificateDateProblem -Certificate $info.Certificate
+    if ($problem) { throw (New-Refusal 'signer-certificate-dates' "refused: $problem") }
+    return [pscustomobject]@{ Signer = $signer; Info = $info }
 }
 
 function New-StampSignerSource {
@@ -106,6 +109,8 @@ function Get-AssertionSelfCheck {
     $info = if ($AssertionSource -isnot [scriptblock]) { Get-LiveField $AssertionSource 'Info' } else { $null }
     if ($null -ne $info) {
         $check = Test-ClientAssertion -Jwt $Assertion -Certificate $info.Certificate -ClientId $ClientId -Audience (Get-AssertionAudience -TenantId $TenantId)
+        $problem = Get-SignerCertificateDateProblem -Certificate $info.Certificate
+        if ($problem) { $problem }
         "signed with certificate $($info.Thumbprint); algorithm $(Get-LiveField $check.Header 'alg'); verifies on this machine: $($check.Valid)$(if (-not $check.Valid) { " ($(@($check.Reasons) -join '; '))" })"
     }
     $server = [datetimeoffset]::MinValue

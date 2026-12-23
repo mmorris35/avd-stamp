@@ -386,6 +386,15 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = $other }) -Response $r -ClientId $C -TenantId $T)[0] | Should -Match 'verifies on this machine: False'
         ($lines -join ' ') | Should -Not -Match 'eyJ'
     }
+    It 'after a refusal the self-check says first when the certificate becomes valid (Microsoft calls that expired too)' {
+        $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+        $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=later', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $later = $req.CreateSelfSigned([datetimeoffset]::UtcNow.AddHours(3), [datetimeoffset]::UtcNow.AddDays(30))
+        $signer = Get-Signer software; $info = Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $C }
+        $jwt = New-Assertion -Signer $signer -SignerInfo $info -ClientId $C -Audience (Get-AssertionAudience -TenantId $T)
+        $lines = @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = [pscustomobject]@{ Certificate = $later; Thumbprint = $later.Thumbprint } }) -Response @{ status = 401; headers = @{}; body = '' } -ClientId $C -TenantId $T)
+        $lines[0] | Should -Match "$($later.Thumbprint) is not valid until "
+    }
     It 'the operator client signs in through the operator''s own az login: az account get-access-token for Graph, the scp claim as GetScopes, never a login' {
         $set = New-LiveSet -Routes @(@{ match = "GET $G/me?`$select=id"; reply = (Get-Ok (Get-Fixture 'me.json')) })
         @($set.clients.operator.GetScopes()) | Should -Be @('Group.Read.All', 'User.Read')
