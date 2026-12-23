@@ -185,6 +185,22 @@ stateDiagram-v2
 - **personal-research:** temporary. Destroy when done, with a final check that nothing the stamp created is left. The optional expiry date is a reminder only and never auto-destroys.
 - **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings from the pre-run freshness review, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
 
+## Opening the desktop
+
+`stamp apply` makes the desktop something a person can open: the desktop's user (the signed-in operator, unless the values file names another member user) gets the *Desktop Virtualization User* role on the application group and *Virtual Machine User Login* on the VM, the Azure Virtual Desktop service gets *Desktop Virtualization Power On Contributor* on the resource group (Start VM on Connect), and the user is assigned to the personal desktop once the agent has registered it. No role sits above the resource group, and all three are roles the stamp identity was already allowed to assign. `stamp bootstrap` finds the three values this needs and writes them into the values file; the log names the keys and never the values.
+
+Three verbs go with it:
+
+- **`stamp signin`**: the only place the stamp starts a sign-in. `az login` for the values file's tenant, in the browser, then the values file's subscription, then the same account guard every verb uses. The CLI's output is dropped, because it names accounts.
+- **`stamp status`**: reads only (no state account, no firewall change, no write) and writes a read-back with a `card`: Power, Desktop ready, Assigned (`yours`, `someone-else` or `nobody`), Device rules, Last seen and Remote sign-in. Each row has a value and the time it was read, or `no-evidence` and a reason; a read that failed is never "off". `connect_ready` uses three rows only: Assigned is `yours`, and either the VM runs and the session host reads Available or NeedsAssistance, or the VM is stopped or deallocated (Start VM on Connect starts it). The Device rules row is about the desktop, not the PC in front of you, and says "Not checked yet: the device rules are in test mode" until the stamp's compliance policy is assigned. The card holds no user name, domain or id.
+- **`stamp connect [-Web]`**: checks `connect_ready`, then opens the desktop on this machine: the Windows App link (`ms-avd:`) where its handler is registered, otherwise, or with `-Web`, the Windows App web client in the default browser. Nothing is embedded and no `.rdp` file is written. The address holds a user name, so it is never logged; the log says which way it opened.
+
+Single sign-on to the desktop needs Windows Cloud Login turned on for the tenant. The stamp does not set it; `stamp plan` and `stamp status` read it under the operator's sign-in and print the clicks when it is off.
+
+**Encryption at host** is on from the first desktop, when the subscription feature `Microsoft.Compute/EncryptionAtHost` is registered. `stamp bootstrap` registers it under the operator's sign-in (a registration, not a purchase) and waits; if it is not registered in time, bootstrap says so and ends well, and `stamp plan` builds the desktop without it and says: "Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop." Once a desktop has it, no plan ever sends "off". The value a plan decided is kept in the plan record, and `stamp apply` passes that one.
+
+Nobody has connected to a stamped desktop yet: [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
+
 ## Who can connect
 
 ```mermaid

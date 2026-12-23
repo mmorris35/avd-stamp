@@ -65,6 +65,61 @@ variable "entra_join" {
   default     = true
 }
 
+variable "connect_access" {
+  description = "Give the desktop user and the Azure Virtual Desktop service what a connection needs: three role assignments and the user's assignment to the session host (the product default). false makes none of them; the rehearsal root sets it to the literal false, as it has no user."
+  type        = bool
+  default     = true
+}
+
+variable "subscription_id" {
+  description = "Subscription the resource group is in: the first part of each role definition id. Required when connect_access is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.connect_access || can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", var.subscription_id))
+    error_message = "subscription_id must be a GUID when connect_access is true."
+  }
+}
+
+variable "desktop_user_object_id" {
+  description = "Object id of the user the desktop belongs to. Required when connect_access is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.connect_access || can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", var.desktop_user_object_id))
+    error_message = "desktop_user_object_id must be an object id (a GUID) when connect_access is true."
+  }
+}
+
+variable "desktop_user_upn" {
+  description = "User principal name of the user the desktop belongs to: the value of the session host's assignedUser. Required when connect_access is true. A guest (#EXT#) is refused."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.connect_access || (can(regex("^[^@\\s]+@[^@\\s]+$", var.desktop_user_upn)) && !strcontains(upper(var.desktop_user_upn), "#EXT#"))
+    error_message = "desktop_user_upn must be a member user's user principal name (not a guest's) when connect_access is true."
+  }
+}
+
+variable "avd_service_principal_object_id" {
+  description = "Object id of the Azure Virtual Desktop service principal in this tenant (bootstrap finds it by the app id in data/avd.json). Required when connect_access is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.connect_access || can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", var.avd_service_principal_object_id))
+    error_message = "avd_service_principal_object_id must be an object id (a GUID) when connect_access is true."
+  }
+}
+
+variable "encryption_at_host_enabled" {
+  description = "Encryption at host on the session host. No default: the root passes what the wrapper decided (true only when the subscription feature Microsoft.Compute/EncryptionAtHost is registered, or the VM already has it); the rehearsal root passes the literal false."
+  type        = bool
+}
+
 variable "host_pool_name" {
   description = "Name of the personal host pool."
   type        = string

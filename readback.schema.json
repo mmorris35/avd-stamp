@@ -37,7 +37,10 @@
         "verify-clean",
         "enforce",
         "bootstrap",
-        "breakglass"
+        "breakglass",
+        "signin",
+        "status",
+        "connect"
       ]
     },
     "clients": {
@@ -393,6 +396,41 @@
         },
         "mfa_remains": {
           "type": "boolean"
+        }
+      }
+    },
+    "card": {
+      "description": "stamp status and stamp connect: what a person needs to know before opening the desktop (data/connect.json card). Value words and times only: never a user name, a domain or an id. null for every other verb.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["stamped", "rows", "connect_ready"],
+      "properties": {
+        "stamped": { "type": "boolean" },
+        "rows": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "value", "text", "reason", "read_utc"],
+            "properties": {
+              "id": { "enum": ["power", "desktop_ready", "assigned", "device_rules", "last_seen", "remote_sign_in"] },
+              "label": { "type": "string", "maxLength": 80 },
+              "value": { "type": "string", "maxLength": 64, "description": "a value word, or no-evidence when the read failed or held nothing" },
+              "text": { "type": ["string", "null"], "maxLength": 120 },
+              "reason": { "type": ["string", "null"], "maxLength": 160, "description": "why there is no evidence; null when there is a value" },
+              "read_utc": { "type": "string", "description": "when the row was read" }
+            }
+          }
+        },
+        "connect_ready": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ready", "reasons"],
+          "properties": {
+            "ready": { "type": "boolean" },
+            "reasons": { "type": "array", "items": { "type": "string", "maxLength": 200 } }
+          }
         }
       }
     },

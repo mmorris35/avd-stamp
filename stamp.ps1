@@ -3,8 +3,12 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web]
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect
+  signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
+  file's subscription, then the account guard. status reads only and writes a read-back with a card (power, desktop ready,
+  assigned, device rules, last seen, remote sign-in) and connect_ready. connect checks connect_ready, then opens the desktop
+  on this machine: the Windows App link where its handler is registered, else (or with -Web) the web client in the browser.
   breakglass discovers the emergency-access group and its members under the OPERATOR's delegated sign-in and reports
   counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
@@ -16,13 +20,14 @@
 param(
     [Parameter(Position = 0)][string] $Verb,
     [string] $Values = (Join-Path '.stamp' 'values.json'),
-    [switch] $Create
+    [switch] $Create,
+    [switch] $Web
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'EncryptionAtHost', 'Connect', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
     $libPath = Join-Path $PSScriptRoot 'lib'
     foreach ($part in ($f -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
@@ -44,7 +49,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'status', 'connect')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -72,7 +77,7 @@ function Get-LatestPlanRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass)
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient)
     # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
     # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
@@ -87,6 +92,10 @@ function Invoke-StampVerb {
             # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
             Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback | Out-Null
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
+            Assert-DesktopUserPresent -V $V   # A1: the three connect keys bootstrap writes, or desktop-user-missing
+            Write-RemoteSignInNote -Read (Get-RemoteSignIn -Operator $Clients.bootstrap)   # informs, never blocks
+            # A6: encryption at host for this plan: the VM that exists first, then the subscription feature (lib/EncryptionAtHost.ps1).
+            $encryption = Resolve-EncryptionAtHost -Clients $Clients -V $V
             Write-SingletonPlanNotes -Graph $Clients.graph -FirstApply:($null -eq $current)
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # D1 (and review B1): the plan carries EXACTLY the variables apply will pass, from the one builder
@@ -95,7 +104,7 @@ function Invoke-StampVerb {
                 $held = [ordered]@{}
                 $singletons = (Get-StampData 'singletons').singletons
                 foreach ($key in @($singletons.Keys)) { $held[$key] = Get-SingletonHeldReadOnly -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $singletons[$key] }
-                $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held))
+                $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held -EncryptionAtHost ([bool] $encryption.enabled)))
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
                 # D2: every resource the plan changes, by address and action (the client has logged one line each); kept in the
                 # plan record, printed again by stamp apply before the typed confirmation.
@@ -114,6 +123,8 @@ function Invoke-StampVerb {
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
                 }
                 $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
+                # E2: the plan's encryption-at-host value is recorded; stamp apply passes this one and reads nothing again.
+                $record[[string] (Get-EncryptionAtHostRules).plan_record_key] = [bool] $encryption.enabled
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
         }
@@ -144,6 +155,7 @@ function Invoke-StampVerb {
                 throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
             }
             if ($plan.mode_change) { $Readback.mode_change = $plan.mode_change }
+            $plannedEncryption = Get-PlannedEncryptionAtHost -Plan $plan   # E2: the plan's value; a record without one refuses
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # W3 / J6 check 5: every singleton's write-once prior record is written to the state storage account and read
                 # back before any change; a re-apply finds it (sha verified) and leaves it alone. apply never changes the value:
@@ -162,7 +174,7 @@ function Invoke-StampVerb {
                     $singletonIds += [string] $def.object_id
                 }
                 # D1: the one builder plan used too, so the plan the operator confirmed was made from these same variables.
-                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held
+                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held -EncryptionAtHost $plannedEncryption
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
                 $stages = @(Get-TerraformApplyStages)
                 # The record is written BEFORE the first stage (state 'applying'), so an apply that fails part way leaves something
@@ -219,6 +231,22 @@ function Invoke-StampVerb {
             Write-StampLog "$key`: $($group.id)"
             Update-ValuesFile -V $V -Ids ([ordered]@{ $key = [string] $group.id })
         }
+        'signin' {
+            # B1: the only place the stamp starts a sign-in. az login for the values file's tenant (browser), the values file's
+            # subscription, then the same account guard every other verb uses. az's output is dropped: it names accounts.
+            $Clients.bootstrap.SignIn((Get-RequiredValue -V $V -Key 'tenant_id'), (Get-RequiredValue -V $V -Key 'subscription_id'))
+            Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
+            Write-StampLog 'signin: signed in to the values file''s tenant and subscription'
+        }
+        'status' {
+            # B2: reads only. No state account, no firewall change, no write: the card and connect_ready go into the read-back.
+            Write-StatusCard -Card (Get-StatusCard -Clients $Clients -V $V -Current $current) -Readback $Readback
+        }
+        'connect' {
+            # B3: connect_ready first (the same rule status uses), then the desktop is opened on this machine.
+            if (-not $current) { Write-StatusCard -Card (Get-StatusCard -Clients $Clients -V $V -Current $current) -Readback $Readback; throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is no desktop to connect to') }
+            Invoke-StampConnect -Clients $Clients -V $V -Readback $Readback -Current $current -Web:$WebClient
+        }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.
             Invoke-VerifyClean -Clients $Clients -V $V -Readback $Readback
@@ -253,7 +281,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     $bundle = Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $path

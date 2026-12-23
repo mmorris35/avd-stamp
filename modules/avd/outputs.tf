@@ -55,3 +55,18 @@ output "tags" {
   description = "The tags every resource here carries; read-back, enforce and verify-clean list by the stamp's tag key."
   value       = var.tags
 }
+
+output "connect_access" {
+  description = "Whether this module makes the role assignments and the user assignment a connection needs."
+  value       = var.connect_access
+}
+
+output "encryption_at_host_enabled" {
+  description = "Encryption at host as sent for the session host."
+  value       = azurerm_windows_virtual_machine.session_host.encryption_at_host_enabled
+}
+
+output "desktop_user_assignment_id" {
+  description = "Id of the action that assigned the desktop's user; it changes when the user is assigned again (a rebuilt VM). null when connect_access is false."
+  value       = one(azapi_resource_action.assign_desktop_user[*].id)
+}
