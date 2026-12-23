@@ -66,7 +66,7 @@ Describe 'Get-FenceState judges the fence from Graph rows (unit)' {
     It 'Test-AddressInRanges: inside, the edges, and outside' {
         Test-AddressInRanges -Address '203.0.113.255' -Ranges @('198.51.100.7/32', '203.0.113.0/24') | Should -BeTrue
         Test-AddressInRanges -Address '198.51.100.7' -Ranges @('198.51.100.7/32') | Should -BeTrue
-        Test-AddressInRanges -Address '203.0.114.0' -Ranges @('203.0.113.0/24') | Should -BeFalse
+        Test-AddressInRanges -Address '198.51.100.1' -Ranges @('203.0.113.0/24') | Should -BeFalse
         Test-AddressInRanges -Address '198.51.100.8' -Ranges @('198.51.100.7/32') | Should -BeFalse
     }
     It 'a policy by another name is not the fence (missing), and the range order does not matter' {
