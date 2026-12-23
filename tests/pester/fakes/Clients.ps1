@@ -39,6 +39,9 @@ function New-FakeState {
         egress              = $Egress
         egress_after_body   = $null
         apply_delay_seconds = 0
+        apply_fails_after   = ''
+        # assign_ignored: an Intune assign answers 200 and changes nothing.
+        assign_ignored      = $false
         add_ip_rule_throws  = $false
         stamp_objects       = @()
         # storage[<account>].blobs: '<container>/<name>' -> content; the prior records live here (data/singletons.json record).
@@ -195,7 +198,7 @@ function New-FakeClients {
         $s = Read-FakeState
         $hit = @($s.compliance_policies | Where-Object { $_.id -eq $id })
         if ($hit.Count -ne 1) { throw "fake: compliance policy $id not found" }
-        $hit[0].assignments = @($body.assignments)
+        if (-not $s.assign_ignored) { $hit[0].assignments = @($body.assignments) }
         $s.calls += @("POST deviceManagement/deviceCompliancePolicies/$id/assign $(@($body.assignments).Count)")
         Save-FakeState $s; @{ value = @($body.assignments) } }
     # POST /deviceManagement/configurationPolicies/{id}/assign {assignments:[...]} : 200.
@@ -203,7 +206,7 @@ function New-FakeClients {
         $s = Read-FakeState
         $hit = @($s.configuration_policies | Where-Object { $_.id -eq $id })
         if ($hit.Count -ne 1) { throw "fake: configuration policy $id not found" }
-        $hit[0].assignments = @($body.assignments)
+        if (-not $s.assign_ignored) { $hit[0].assignments = @($body.assignments) }
         $s.calls += @("POST deviceManagement/configurationPolicies/$id/assign $(@($body.assignments).Count)")
         Save-FakeState $s; @{ value = @($body.assignments) } }
 
@@ -318,6 +321,9 @@ function New-FakeClients {
         # The TF_VAR_ values the wrapper passed (J6: the singleton's held and current values, equal by construction at apply).
         $vars = @{}
         if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("tfvar $k=$($variables[$k])"); $vars[[string] $k] = [string] $variables[$k] } }
+        # apply_fails_after: the stage after which every terraform apply fails, with that stage's objects made ('none': before any).
+        $failsAfter = [string] $s.apply_fails_after
+        if ($failsAfter) { $stageNames = @($stageNames | Where-Object { $_ -eq $failsAfter }) }
         $touchesIdentity = ($stageNames -contains 'ca') -or ($stageNames -contains 'all')
         $touchesAll = $stageNames -contains 'all'
         $touchesSingletons = ($stageNames -contains 'singletons') -or ($stageNames -contains 'all')
@@ -362,6 +368,7 @@ function New-FakeClients {
             $s.calls += @("PATCH /policies/identitySecurityDefaultsEnforcementPolicy isEnabled=$sdChange (terraform)")
         }
         if ($s.egress_after_body) { $s.egress = $s.egress_after_body }
+        if ($failsAfter) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply exited 1 after stage '$failsAfter' (fake)") }
         Save-FakeState $s; @{ resources_changed = 7 } }
     # Destroy in stages (identity objects first, Azure resources last). The destroyed Graph listing stays stale for listing_lag_polls calls.
     $terraform | Add-Member ScriptMethod Destroy { param($stages)

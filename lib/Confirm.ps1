@@ -29,6 +29,13 @@ function Assert-ValuesTenant {
     return [ordered]@{ tenant_id = $got }
 }
 
+function Show-PhraseRequest {
+    # What will happen, then the exact words to type, alone on their own line. -About names another prompt text (the cycle's).
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Data, [string] $About = $Name)
+    if (-not $Data.prompts.ContainsKey($About)) { throw (New-Refusal 'phrase-undefined' "no prompt text named '$About' in data/confirmations.json") }
+    foreach ($line in @('') + @($Data.prompts[$About]) + @('', [string] $Data.prompts.instruction, '', "    $($Data.phrases[$Name])", '')) { Write-Information -MessageData $line -InformationAction Continue }
+}
+
 function Confirm-TypedPhrase {
     # The named phrase from data/confirmations.json, shown in the prompt and typed exactly (after trimming).
     param(
@@ -40,8 +47,8 @@ function Confirm-TypedPhrase {
         throw (New-Refusal 'phrase-undefined' "no confirmation phrase named '$Name' in data/confirmations.json")
     }
     $expected = [string] $data.phrases[$Name]
-    $prompt = if ($data.prompts.ContainsKey($Name)) { [string] $data.prompts[$Name] } else { "$($data.prompts.phrase) for $Name ($expected)" }
-    $typed = (Read-TypedLine -Prompt $prompt -Reader $Reader).Trim()
+    Show-PhraseRequest -Name $Name -Data $data
+    $typed = (Read-TypedLine -Prompt ([string] $data.prompts.entry) -Reader $Reader).Trim()
     if ([string]::IsNullOrWhiteSpace($typed)) {
         throw (New-Refusal 'confirm-phrase-empty' "refused: no phrase was typed for $Name")
     }

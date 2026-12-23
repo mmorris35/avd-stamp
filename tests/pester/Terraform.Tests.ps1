@@ -16,10 +16,10 @@ BeforeAll {
         # Records every start info (file, arguments, the relevant environment entries) and answers per verb. -Exit overrides the
         # exit code per verb; -EchoToken writes the token it was handed to stdout and stderr (the scrub twin); -ProbeEndpoint
         # GETs the assertion endpoint with the URL and token from the environment during plan (the live-token proof).
-        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [switch] $EchoToken, [switch] $ProbeEndpoint)
+        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint)
         $rec = [pscustomobject]@{
             Calls = [System.Collections.Generic.List[object]]::new(); Probes = [System.Collections.Generic.List[object]]::new()
-            Version = (Get-TfFixture $VersionFixture); Plan = (Get-TfFixture $PlanFixture); Exit = $Exit; EchoToken = [bool] $EchoToken; ProbeEndpoint = [bool] $ProbeEndpoint
+            Version = (Get-TfFixture $VersionFixture); Plan = (Get-TfFixture $PlanFixture); Exit = $Exit; ErrorText = $ErrorText; EchoToken = [bool] $EchoToken; ProbeEndpoint = [bool] $ProbeEndpoint
         }
         $rec | Add-Member -MemberType ScriptProperty -Name Runner -Value {
             $self = $this
@@ -41,7 +41,7 @@ BeforeAll {
                 }
                 $code = $(if ($self.Exit.ContainsKey($verb)) { [int] $self.Exit[$verb] } else { 0 })
                 $stdout = switch ($verb) { 'version' { $self.Version } 'show' { $self.Plan } default { '' } }
-                $stderr = ''
+                $stderr = $(if ($code -ne 0) { $self.ErrorText } else { '' })
                 if ($self.EchoToken -and $environment.ContainsKey('TF_VAR_oidc_request_token')) {
                     $stdout = "token: $($environment['TF_VAR_oidc_request_token']) url: $($environment['TF_VAR_oidc_request_url'])"
                     $stderr = "Error: token $($environment['TF_VAR_oidc_request_token']) was refused`nmore"
@@ -197,6 +197,11 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-failed'
         Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match 'terraform plan \(plan\) exited 1'
         @($tf.Calls | Where-Object { $_.verb -in @('show', 'apply') }).Count | Should -Be 0
+    }
+    It 'a state lock another run still holds is its own refusal (terraform-state-locked), and the lock id is in the log' {
+        $set = New-TfSet -Terraform (New-ScriptedTerraform -Exit @{ plan = 1 } -ErrorText "`nError: Error acquiring the state lock`n`nLock Info:`n  ID: 0a0a0a0a-0000-4000-8000-00000000000a")
+        Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-state-locked'
+        Get-RefusalMessage { $set.clients.terraform.Plan($set.values, @{}) } | Should -Match 'the lock has to be released'
     }
     It 'twin: a terraform that is not the pinned version refuses by name (terraform-version) after the version run alone; nothing else ran' {
         $tf = New-ScriptedTerraform -VersionFixture 'version-1.14.0.json'
@@ -363,7 +368,7 @@ Describe 'check 3 twin (end-to-end on the fakes): a policy hand-set to report-on
         (Get-LatestReadback $w).refusal | Should -Be 'confirm-phrase-empty'
         $lines = @($apply.lines)
         $summaryAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match [regex]::Escape("will re-enable: $name") })
-        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'Apply this plan to the tenant named above' })
+        $promptAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'This applies the plan shown above' })
         $refusalAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match 'no phrase was typed for apply' })
         $summaryAt.Count | Should -Be 1
         $promptAt.Count | Should -BeGreaterThan 0

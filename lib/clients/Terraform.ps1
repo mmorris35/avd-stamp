@@ -228,6 +228,9 @@ function Invoke-TerraformRun {
         $lines = @(($stderr -split "`r?`n") | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         foreach ($l in @($lines | Select-Object -First $max)) { Write-StampLog "  terraform: $l" }
         $first = $(if ($lines.Count -gt 0) { $lines[0] } else { 'no error text' })
+        if ($stderr.Contains([string] (Get-TerraformRules).cli.state_lock_error)) {
+            throw (New-Refusal 'terraform-state-locked' "refused: terraform $What found the state locked by another run. If one is still going, let it finish. If the last run was killed, its lock is still held: Terraform changed nothing, and the lock has to be released before stamp undo or stamp apply can go on (the lock's id is in the terraform lines above)")
+        }
         throw (New-Refusal 'terraform-failed' "refused: terraform $What exited $exit`: $first")
     }
     return [ordered]@{ exit = $exit; stdout = $stdout; stderr = $stderr }

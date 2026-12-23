@@ -153,10 +153,16 @@ function Invoke-StampVerb {
                 }
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
                 $stages = @(Get-TerraformApplyStages)
-                $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars)
-                $Readback.counts.resources_changed = [int] $applied.resources_changed
-                $record = [ordered]@{ profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
+                # The record is written BEFORE the first stage (state 'applying'), so an apply that fails part way leaves something
+                # undo and a new plan can work from; it becomes 'applied' only when every stage has returned.
+                $record = [ordered]@{ state = 'applying'; profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
                 if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
+                Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
+                try { $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars) }
+                catch { Write-StampLog 'apply stopped part way: what it made is still there and is recorded (state applying). Next: stamp undo to remove it, or stamp plan and stamp apply to finish it'; throw }
+                $Readback.counts.resources_changed = [int] $applied.resources_changed
+                $record.state = 'applied'
+                $record.applied_at = (Get-Date).ToUniversalTime().ToString('o')
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
             } | Out-Null
         }
@@ -205,6 +211,7 @@ function Invoke-StampVerb {
             $Readback.tenant_id = $tenant.tenant_id
             Confirm-TypedPhrase -Name 'enforce' | Out-Null
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record); run stamp plan and stamp apply first') }
+            if ($current.ContainsKey('state') -and $current.state -ne 'applied') { throw (New-Refusal 'apply-incomplete' "refused: the last apply did not finish (current record state '$($current.state)'); run stamp plan and stamp apply to finish it before enforcing") }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 Invoke-Enforce -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
             } | Out-Null
