@@ -24,7 +24,7 @@ You run the stamp on your own Windows PC, which does not have to belong to the t
 
 <img src="docs/images/3-entra-devices.png" width="700" alt="Microsoft Entra admin center: the All devices list">
 
-**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock. They are not assigned yet: they reach the desktop when you enforce. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
+**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock, and `stamp apply` puts them on the desktop as its last step. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
 
 <img src="docs/images/4-intune-settings.png" width="560" alt="Microsoft Intune admin center: a settings catalog profile with screen capture protection">
 

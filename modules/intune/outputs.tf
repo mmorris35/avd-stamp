@@ -29,7 +29,7 @@ output "catalog_policy_names" {
 }
 
 output "assignment_state" {
-  description = "Every Intune object's assignment state after stamp apply: data/intune.json assignment.state_until_enforce (Intune has no report-only state; enforce assigns)."
+  description = "Every Intune object's assignment state after Terraform's own step (stamp workstation assigns them next): data/intune.json assignment.state_until_enforce (Intune has no report-only state; enforce assigns)."
   value       = local.assignment.state_until_enforce
 }
 

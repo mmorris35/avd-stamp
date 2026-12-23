@@ -2,8 +2,8 @@
 # from data/intune.json, each a microsoft/msgraph 0.6.0 msgraph_resource (docs/resources/resource.md: url, api_version,
 # body, response_export_values; exports id and output). Every Graph value comes from data; nothing is a literal here.
 #
-# Intune has no report-only state, so every object is created UNASSIGNED (check 6). The assignment bodies enforce (J7)
-# will post are computed here, from the device-group input only, and guarded: a target that is not the data target type
+# Intune has no report-only state, so every object is created UNASSIGNED here (check 6). `stamp workstation`, the last
+# step of stamp apply, assigns them. The assignment bodies are computed here too, from the device-group input only, and guarded: a target that is not the data target type
 # (All Devices, All Users) fails the plan by name (check 4). Guards are lifecycle preconditions, as in modules/ca.
 
 locals {

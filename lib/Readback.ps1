@@ -78,7 +78,7 @@ function Get-ReadbackField {
 }
 
 function Test-IntuneAssignments {
-    # J6: nothing is assigned until enforce, so the expected assignment list is empty; with -AssignedGroupId (enforce, J7)
+    # Without -AssignedGroupId nothing may be assigned (before stamp workstation has run, and after undo); with it
     # every assignment must target that group with the data target type.
     param([AllowNull()] $Assignments, [string] $AssignedGroupId, [string] $TargetType)
     $list = @($Assignments | Where-Object { $null -ne $_ })
@@ -116,7 +116,7 @@ function Test-ComplianceSettingOff {
 
 function Invoke-IntuneReadback {
     # J6 check 7: per stamped Intune policy, the setting values equal data (with the operator's documented overrides) and
-    # the assignment target is what the verb expects (none until enforce). Counts and ids only.
+    # the assignment target is what the verb expects (none until stamp workstation has run). Counts and ids only.
     # -ProfileName: the settings data leaves out for that profile (compliance.left_out) are not compared with a default; each
     # is read on the LIVE policy instead and must be off (absent, null or a data off value). One still on is MISSING: the
     # provider never sends a removed key, so a policy that was there before could keep requiring it.

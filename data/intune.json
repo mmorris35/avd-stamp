@@ -28,7 +28,7 @@
     }
   },
   "assignment": {
-    "comment": "Intune has no report-only state, so every object is created UNASSIGNED by stamp apply (J6 check 6); enforce (J7) posts these assignments to the stamp's device group only.",
+    "comment": "Intune has no report-only state, so Terraform creates every object UNASSIGNED (J6 check 6). stamp workstation, the last step of stamp apply, assigns them to the stamp's device group only, and stamp enforce assigns them again. state_until_enforce is what Terraform's own step leaves; its name is older than stamp workstation.",
     "state_until_enforce": "unassigned",
     "action": "assign",
     "target_type": "#microsoft.graph.groupAssignmentTarget",
