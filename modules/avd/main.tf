@@ -293,7 +293,16 @@ resource "azurerm_role_assignment" "avd_power_on" {
 # PATCH (REST session-hosts/update), sent once, after the agent has registered the host: the host appears some time
 # after the run command returns, so a not-found answer is retried until the data timeout. The force parameter is never
 # sent: it would take a desktop that has a session. The action is tied to the VM's unique id, which changes when the VM
-# is rebuilt under the same name (its ARM id does not), so a rebuilt VM gets its user again.
+# is rebuilt under the same name (its ARM id does not), so a rebuilt VM gets its user again. The unique id is kept in
+# state by terraform_data: it is replaced when a plan replaces the VM, and also when a VM that was rebuilt outside
+# Terraform is read again with another unique id (a change replace_triggered_by on the VM itself would not see, because
+# a refresh is not a planned change).
+resource "terraform_data" "session_host_unique_id" {
+  count = var.connect_access ? 1 : 0
+
+  triggers_replace = azurerm_windows_virtual_machine.session_host.virtual_machine_id
+}
+
 resource "azapi_resource_action" "assign_desktop_user" {
   count = var.connect_access ? 1 : 0
 
@@ -320,6 +329,6 @@ resource "azapi_resource_action" "assign_desktop_user" {
   depends_on = [azurerm_virtual_machine_run_command.register_session_host]
 
   lifecycle {
-    replace_triggered_by = [azurerm_windows_virtual_machine.session_host.virtual_machine_id]
+    replace_triggered_by = [terraform_data.session_host_unique_id[0]]
   }
 }

@@ -96,7 +96,7 @@ function New-BootstrapClient {
         return (Invoke-AzAccountShow -AzInvoker $this.AzInvoker)
     }
     $client | Add-Member -MemberType ScriptMethod -Name SignIn -Value {
-        # stamp signin only: az login for the tenant, then the subscription (lib/clients/AzCli.ps1 Invoke-AzSignIn).
+        # stamp signin only: the CLI sign-in for the tenant, then the subscription (lib/clients/AzCli.ps1 Invoke-AzSignIn).
         param([string] $TenantId, [string] $SubscriptionId)
         Invoke-AzSignIn -AzInvoker $this.AzInvoker -TenantId $TenantId -SubscriptionId $SubscriptionId
     }

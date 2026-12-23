@@ -1004,7 +1004,7 @@ function Add-FakeDesktop {
         if ($held -and $held -ine [string] $tf.desktop_user_upn) { return @{ error = [string] $facts.session_host_assigned_to_another.error; not_made = @($a.assign) } }
         $State.session_host.assigned_user = [string] $tf.desktop_user_upn
         $State.assigned_vm_id = [string] $State.vm.vm_id
-        $State.calls += @('PATCH sessionHosts assignedUser (terraform)')
+        $State.calls += @('terraform sessionHosts assignedUser PATCH')
     }
     return $null
 }

@@ -367,3 +367,42 @@ run "avd_refuses_connect_access_without_a_user" {
 
   expect_failures = [var.desktop_user_object_id]
 }
+
+# N2: a VM rebuilt under the same name keeps its ARM id and gets a new unique id (virtual_machine_id). The user's
+# assignment is tied to the unique id, so it runs again; tied to the ARM id it would not. This run follows the apply
+# above in the same state and replaces the VM: the mock gives it the same ARM id (same name) and a new unique id.
+run "avd_a_vm_rebuilt_under_the_same_name_gets_its_user_again" {
+  command = apply
+
+  module {
+    source = "./modules/avd"
+  }
+
+  plan_options {
+    replace = [azurerm_windows_virtual_machine.session_host]
+  }
+
+  assert {
+    condition     = azurerm_windows_virtual_machine.session_host.id == run.avd_connect_access_roles_and_assignment.session_host_vm_id
+    error_message = "the rebuilt VM must have the same ARM id (same name) for this run to prove anything"
+  }
+
+  assert {
+    condition     = output.desktop_user_assignment_id != run.avd_connect_access_roles_and_assignment.desktop_user_assignment_id
+    error_message = "a VM rebuilt under the same name must get its user assigned again (the action is tied to the VM's unique id)"
+  }
+}
+
+# And with nothing rebuilt, the user is not assigned again: the action runs once.
+run "avd_the_user_assignment_runs_once" {
+  command = apply
+
+  module {
+    source = "./modules/avd"
+  }
+
+  assert {
+    condition     = output.desktop_user_assignment_id == run.avd_a_vm_rebuilt_under_the_same_name_gets_its_user_again.desktop_user_assignment_id
+    error_message = "an apply with nothing changed must not assign the user again"
+  }
+}

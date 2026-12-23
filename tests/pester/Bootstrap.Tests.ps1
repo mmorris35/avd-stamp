@@ -246,7 +246,7 @@ Describe 'the subscription''s side: the stamp group and the resource providers (
     }
     It 'unit: every provider modules/avd and bootstrap use is in data' {
         $used = @(Select-String -Path (Join-Path $RepoRoot 'modules' 'avd' 'main.tf') -Pattern '^resource "azurerm_([a-z]+)_' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
-        $map = @{ resource = $null; virtual = 'Microsoft.Network'; subnet = 'Microsoft.Network'; network = 'Microsoft.Network'; windows = 'Microsoft.Compute'; log = 'Microsoft.OperationalInsights' }
+        $map = @{ resource = $null; role = $null; virtual = 'Microsoft.Network'; subnet = 'Microsoft.Network'; network = 'Microsoft.Network'; windows = 'Microsoft.Compute'; log = 'Microsoft.OperationalInsights' }
         foreach ($u in $used) { $map.ContainsKey($u) | Should -BeTrue -Because "azurerm_$u* is new here: name its resource provider in data/bootstrap.json" ; if ($map[$u]) { $Rules.resource_providers.namespaces.ContainsKey($map[$u]) | Should -BeTrue } }
         foreach ($ns in 'Microsoft.Storage', 'Microsoft.DesktopVirtualization', 'Microsoft.Compute') { $Rules.resource_providers.namespaces.ContainsKey($ns) | Should -BeTrue }
     }

@@ -364,14 +364,21 @@ function Invoke-StampBootstrap {
     foreach ($k in @($ids.Keys)) { Write-StampLog "$k`: $($ids[$k])" }
     Write-StampLog "$($rules.groups.emergency_values_key): from $($rules.groups.emergency_from), not bootstrap"
     Write-StampLog "$($rules.state.values_keys.resource_group): $($state.resource_group) (as given); $($rules.state.values_keys.account): $($state.account) (as given)"
-    Update-ValuesFile -V $V -Ids $ids
-    # A1: what a connection needs. The keys are named in the log, never their values (a user name is one of them).
+    # A1: what a connection needs, written with the ids above in ONE write of the values file. The keys are named in the
+    # log, never their values (a user name is one of them). A service principal that cannot be found refuses by name, after
+    # everything that was found has been written.
     $connectKeys = [ordered]@{}
     foreach ($k in @($desktopUser.Keys)) { $connectKeys[$k] = [string] $desktopUser[$k] }
     $avdKey = [string] (Get-StampData 'avd').connect_access.avd_service_principal.values_key
-    if (-not $V.ContainsKey($avdKey) -or [string]::IsNullOrWhiteSpace([string] $V[$avdKey])) { $connectKeys[$avdKey] = Find-AvdServicePrincipal -Client $client -Clock $Clients.clock }
-    if ($connectKeys.Count -gt 0) { Write-StampLog "values file: connect keys found: $(@($connectKeys.Keys) -join ', ') (values not shown)"; Update-ValuesFile -V $V -Ids $connectKeys }
+    $avdRefusal = $null
+    if (-not $V.ContainsKey($avdKey) -or [string]::IsNullOrWhiteSpace([string] $V[$avdKey])) {
+        try { $connectKeys[$avdKey] = Find-AvdServicePrincipal -Client $client -Clock $Clients.clock } catch [StampRefusal] { $avdRefusal = $_.Exception }
+    }
+    if ($connectKeys.Count -gt 0) { Write-StampLog "values file: connect keys found: $(@($connectKeys.Keys) -join ', ') (values not shown)" }
     else { Write-StampLog 'values file: the connect keys are already filled' }
+    foreach ($k in @($connectKeys.Keys)) { $ids[$k] = [string] $connectKeys[$k] }
+    Update-ValuesFile -V $V -Ids $ids
+    if ($null -ne $avdRefusal) { throw $avdRefusal }
     # A6: encryption at host. Last, and never a reason to fail: the identity, the state location and the groups are done.
     $feature = Complete-EncryptionAtHostFeature -Client $client -Clock $Clients.clock -Rules $rules -SubscriptionId $subscriptionId -StateDir (Resolve-PriorRecordsDir -Dir ([string] $V.state_dir))
     $Readback.counts.bootstrap_writes_sent = $writes + [int] $feature.writes
