@@ -72,6 +72,8 @@ function New-FakeState {
         # scopes. signin_force_requested stands in for the declaration (the lazy-choice twin).
         az_scopes           = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'fixtures' 'live-clients' 'az-cli-graph-scopes.json') -Raw | ConvertFrom-Json).scopes)
         signin_mode         = 'browser'
+        signin_other_account = $false   # the operator consents in the browser as someone else: refused after the consent
+        signin_answered     = $false
         signin_verb         = $null
         signin_requested    = $null
         signin_force_requested = $null
@@ -424,6 +426,7 @@ function New-FakeClients {
     $signin = [pscustomobject]@{ kind = 'fake'; name = 'OperatorSignIn' }
     $signin | Add-Member ScriptMethod Request { param([string] $Verb, [string[]] $Scopes) $s = Read-FakeState; $s.signin_verb = $Verb; $s.signin_requested = @($Scopes); Save-FakeState $s }
     $signin | Add-Member ScriptMethod Count { [int] (Read-FakeState).signin_count }
+    $signin | Add-Member ScriptMethod Consented { $s = Read-FakeState; [int] $s.signin_count -gt 0 -or [bool] $s.signin_answered }
     $signin | Add-Member ScriptMethod Identity { $s = Read-FakeState; if ([int] $s.signin_count -eq 0) { return $null }; @{ tid = [string] $s.organization.tenant_id; oid = [string] $s.operator_object_id; appid = [string] (Get-StampData 'operator-signin').client_id } }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
     # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
@@ -452,6 +455,11 @@ function Get-FakeSignInScopes {
     if ([string] $s.signin_mode -eq 'az') { return @($s.az_scopes) }
     $requested = if ($null -ne $s.signin_force_requested) { @($s.signin_force_requested) } else { $s.signin_requested }
     if ($null -eq $requested -or @($requested).Count -eq 0) { throw (New-Refusal 'signin-scopes-undeclared' 'refused: the verb did not declare the delegated scopes this run needs before its first Graph call; no sign-in is started') }
+    if ([bool] $s.signin_other_account) {
+        # The operator consents, then the account check refuses: a code came back, nothing was accepted.
+        $s.signin_answered = $true; Save-FakeState $s
+        throw (New-Refusal 'signin-account-mismatch' 'refused: the account signed in to the browser is not the one behind the current az login (oid differs)')
+    }
     if ([int] $s.signin_count -eq 0) {
         $s.signin_count = 1
         $s.calls += @("browser sign-in: $($s.signin_verb) $(@($requested) -join ' ')")

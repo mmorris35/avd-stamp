@@ -432,6 +432,44 @@ Describe 'check 8: the operator is told first, in words from data, and the end o
     }
 }
 
+Describe 'the consent is named whenever it was given, also when the sign-in is then refused' {
+    It 'Consented() follows the answer, not the acceptance: true after an oid, nonce or token-endpoint refusal; false when no code came back' {
+        foreach ($a in @{ EditAccess = { param($c) $c['oid'] = '88888888-8888-8888-8888-888888888888' } }, @{ EditId = { param($c) $c['nonce'] = 'replayed' } }, @{ TokenStatus = 400 }) {
+            $s = New-TestSignIn -TransportArgs $a
+            (Invoke-SignIn -S $s).refusal | Should -Not -BeNullOrEmpty
+            $s.provider.Count() | Should -Be 0
+            $s.provider.Consented() | Should -BeTrue
+        }
+        foreach ($mode in 'error', 'wrong-state') {
+            $s = New-TestSignIn -BrowserMode $mode
+            $null = Invoke-SignIn -S $s
+            $s.provider.Consented() | Should -BeFalse
+        }
+        $s = New-TestSignIn -AzServicePrincipal
+        $null = Invoke-SignIn -S $s
+        $s.provider.Consented() | Should -BeFalse -Because 'no browser opened'
+    }
+    It 'stamp breakglass: consent, then another account: refused, and the end of the run still says the consent stays and how to remove it' {
+        $w = New-TestWorld
+        Edit-FakeState { param($s) $s.signin_other_account = $true }
+        $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'signin-account-mismatch'
+        $r.output | Should -Match 'stays in the tenant after this run'
+        $r.output | Should -Match 'manage-application-permissions'
+    }
+    It 'the S3 spike: the same after a refusal, and it still fails' {
+        $w = New-TestWorld
+        $saved = $env:STAMP_FAKE_CLIENTS
+        try { $env:STAMP_FAKE_CLIENTS = $null; $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $RepoRoot 's3-spike' 'Test-S3OperatorSignIn.ps1') -Values $w.values -Seams (Join-Path $PSScriptRoot 'fakes' 'OperatorSignInSeamsOtherAccount.ps1') 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
+        finally { $env:STAMP_FAKE_CLIENTS = $saved }
+        $text = $out -join "`n"
+        $code | Should -Be 1 -Because $text
+        $text | Should -Match 'S3 FAIL refused .*signin-account-mismatch'
+        $text | Should -Match 'stays in the tenant after this run'
+    }
+}
+
 Describe 'check 9: s3-spike/Test-S3OperatorSignIn.ps1 offline, through the same seams' {
     It 'signs in with Policy.Read.All only, prints the scope names, the tid and appid results and the policy COUNT, PASS per step, exit 0; never a token' {
         $w = New-TestWorld

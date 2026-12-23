@@ -261,8 +261,9 @@ try {
         $exit = 1
     }
 }
-# J12 check 8: a run that signed the operator in says, in words from data, that the consent stays in the tenant and where to remove it.
-if ($null -ne $clients -and $clients.ContainsKey('signin') -and [int] $clients.signin.Count() -gt 0) {
+# J12 check 8: once the operator consented, also when the sign-in was then refused, the run says, in words from data, that the
+# consent stays in the tenant and where to remove it.
+if ($null -ne $clients -and $clients.ContainsKey('signin') -and $clients.signin.Consented()) {
     foreach ($line in @(Get-OperatorSignInAfterText)) { Write-Information -MessageData "[stamp] $line" -InformationAction Continue }
 }
 exit $exit

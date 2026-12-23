@@ -360,6 +360,7 @@ function Invoke-OperatorGraphSignIn {
         $answer = Wait-SignInResponse -Listener $listener -State $signIn.state -Rules $rules -TimeoutSeconds $Provider.TimeoutSeconds
     }
     finally { Stop-SignInListener -Listener $listener }
+    $Provider.Answered = $true   # a code came back: the operator consented, whatever is refused from here on
     $response = Request-OperatorSignInToken -Rules $rules -TenantId $tenant -Code $answer.code -SignIn $signIn -Transport $Provider.Transport
     $answer = $null
     $checked = Test-OperatorSignInToken -Rules $rules -TenantId $tenant -ExpectedOid $identity.oid -Nonce $signIn.nonce -Response $response -ScopesAsked @($Provider.Scopes)
@@ -373,14 +374,16 @@ function New-OperatorGraphSignInProvider {
       .SYNOPSIS
       The token provider for the operator's own Graph sign-in, the same Get($Resource) shape as the az provider, for the one
       data resource (graph_operator). Request($Verb, $Scopes) declares, before the first call, what this run asks for; Get()
-      signs in lazily on the first call and caches in memory for the run; Count() is the number of browser sign-ins (0 or 1).
+      signs in lazily on the first call and caches in memory for the run; Count() is the number of accepted browser sign-ins (a run
+      longer than the token's life needs a second); Consented() is true once the page answered with a code, also when the
+      answer was then refused: the consent is in the tenant either way.
       -AzProvider: the az token provider (the oid behind the current az login, and that it is a user). -Browser: opens a URL
       (default Start-Process; tests script it). -Rules and -TimeoutSeconds exist for tests.
     #>
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][scriptblock] $Transport, [Parameter(Mandatory)] $AzProvider, [scriptblock] $Browser, $Rules, [int] $TimeoutSeconds = 0)
     if (-not $Browser) { $Browser = { param([string] $Url) Start-Process $Url | Out-Null } }
     if ($null -eq $Rules) { $Rules = Get-OperatorSignInRules }
-    $provider = [pscustomobject]@{ kind = 'operator-signin'; name = 'OperatorSignIn'; Values = $Values; Transport = $Transport; AzProvider = $AzProvider; Browser = $Browser; Rules = $Rules; TimeoutSeconds = $TimeoutSeconds; Verb = $null; Scopes = $null; Cache = $null; SignIns = 0 }
+    $provider = [pscustomobject]@{ kind = 'operator-signin'; name = 'OperatorSignIn'; Values = $Values; Transport = $Transport; AzProvider = $AzProvider; Browser = $Browser; Rules = $Rules; TimeoutSeconds = $TimeoutSeconds; Verb = $null; Scopes = $null; Cache = $null; SignIns = 0; Answered = $false }
     $provider | Add-Member -MemberType ScriptMethod -Name Request -Value {
         param([string] $Verb, [string[]] $Scopes)
         $this.Verb = $Verb
@@ -396,6 +399,7 @@ function New-OperatorGraphSignInProvider {
         return $this.Cache.token
     }
     $provider | Add-Member -MemberType ScriptMethod -Name Count -Value { return [int] $this.SignIns }
+    $provider | Add-Member -MemberType ScriptMethod -Name Consented -Value { return [bool] $this.Answered }
     $provider | Add-Member -MemberType ScriptMethod -Name Identity -Value {
         # The checked claims of the signed-in token (tid, oid, appid), never the token; $null before a sign-in.
         if ($null -eq $this.Cache) { return $null }

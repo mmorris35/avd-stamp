@@ -27,6 +27,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 foreach ($f in 'Common', 'Values', 'Readback', 'Clients') { . (Join-Path $repo 'lib' "$f.ps1") }
 
 $script:failures = 0
+$clients = $null
 function Write-Step { param([string] $Name, [bool] $Ok, [string] $Detail) if (-not $Ok) { $script:failures++ }; Write-Host ("S3 {0,-4} {1,-9} {2}" -f $(if ($Ok) { 'PASS' } else { 'FAIL' }), $Name, $Detail) }
 
 try {
@@ -58,12 +59,12 @@ try {
     $count = @($clients.bootstrap.List('https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies')).Count
     Write-Step 'policies' $true "Conditional Access policies in the tenant: $count (count only; nothing written)"
     Write-Step 'signins' ([int] $clients.signin.Count() -eq 1) "browser sign-ins this run: $($clients.signin.Count()) (must be 1)"
-    foreach ($line in @(Get-OperatorSignInAfterText)) { Write-Host "S3: $line" }
 } catch {
     $ex = $_.Exception
     while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
     if ($ex -is [StampRefusal]) { Write-Step 'refused' $false "$($ex.Reason): $($ex.Message)" } else { Write-Step 'error' $false $_.Exception.Message }
 }
+if ($null -ne $clients -and $clients.signin.Consented()) { foreach ($line in @(Get-OperatorSignInAfterText)) { Write-Host "S3: $line" } }   # also after a refusal: the consent was given
 if ($script:failures -gt 0) { Write-Host "S3: FAIL ($script:failures)"; exit 1 }
 Write-Host 'S3: PASS'
 exit 0

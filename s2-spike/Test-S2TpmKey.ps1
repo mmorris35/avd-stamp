@@ -9,6 +9,7 @@
     1. provider: the Microsoft Platform Crypto Provider is available (signers/tpm.ps1 IsAvailable; data/signers.json tpm)
     2. create:   a throwaway TPM key and its self-signed certificate are created through the TPM signer (-Create, 1 day)
     3. shape:    the key is a CNG key in the data provider with export policy None (read back from the key, never assumed)
+       dates:    the certificate is valid now (it starts late when UTC is given where local time is read)
     4. control:  the same export attempts on a throwaway EXPORTABLE software key all SUCCEED; an attempt that fails here
                  proves nothing about the TPM, so it is a FAIL (s2-spike/KeyExport.ps1)
        export:   every one of those attempts on the TPM key FAILS; a success here is the FAIL
@@ -57,6 +58,10 @@ try {
     $policy = if ($isCng) { [string] $key.Key.ExportPolicy } else { '(not a CNG key)' }
     $policyOk = $isCng -and ($key.Key.ExportPolicy -eq [System.Security.Cryptography.CngExportPolicies]::None)
     Write-Step 'shape' ($providerOk -and $policyOk) "CNG key $isCng; provider '$(if ($isCng) { $key.Key.Provider.Provider } else { '?' })'; export policy '$policy' (must be None)"
+
+    # Local wall time against UTC: a certificate that starts late can't sign in, and Microsoft calls it expired.
+    $dates = Get-SignerCertificateDateProblem -Certificate $info.Certificate
+    Write-Step 'dates' ($null -eq $dates) $(if ($dates) { $dates } else { "valid now: from $($info.Certificate.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm'))Z to $($info.Certificate.NotAfter.ToUniversalTime().ToString('yyyy-MM-dd HH:mm'))Z" })
 
     # Export must FAIL on the TPM key, by attempts proven to work on a key that may be exported.
     $control = New-ExportableControlCertificate -KeyLength ([int] $settings.key_length)
