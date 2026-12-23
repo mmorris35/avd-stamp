@@ -16,7 +16,7 @@ You run the stamp on your own Windows PC, which does not have to belong to the t
 
 <img src="docs/images/1-azure-deployment.png" width="700" alt="Azure portal: a finished Azure Virtual Desktop deployment">
 
-**2. Entra: the sign-in rules.** The stamp makes Conditional Access policies, such as MFA with a set authentication strength. They start as report-only: they record what they would do and block nobody until you enforce them.
+**2. Entra: the sign-in rules.** The stamp makes Conditional Access policies, such as MFA with a set authentication strength. They start as report-only: they record what they would do and block nobody until you enforce them. Today, enforcing them also blocks connecting from a PC outside the tenant. The rule that allows it is not built yet.
 
 <img src="docs/images/2-entra-mfa-rule.png" width="480" alt="Microsoft Entra admin center: a new Conditional Access policy that requires an authentication strength, set to Report-only">
 
@@ -24,7 +24,7 @@ You run the stamp on your own Windows PC, which does not have to belong to the t
 
 <img src="docs/images/3-entra-devices.png" width="700" alt="Microsoft Entra admin center: the All devices list">
 
-**4. Intune: the device settings.** Settings such as the screen lock reach the desktop as Intune policies. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
+**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock. They are not assigned yet: they reach the desktop when you enforce. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
 
 <img src="docs/images/4-intune-settings.png" width="560" alt="Microsoft Intune admin center: a settings catalog profile with screen capture protection">
 
