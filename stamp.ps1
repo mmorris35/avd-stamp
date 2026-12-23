@@ -3,7 +3,7 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web]
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Progress <file>]
   verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
   file's subscription, then the account guard. status reads only and writes a read-back with a card (power, desktop ready,
@@ -14,6 +14,9 @@
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
   rule-name prefix, the J7 gates, the enforce evidence rules, the undo order, the verify-clean cap) is read from data/*.json. The operator's own inputs come from the values file, which is never
   committed. bootstrap creates (or finds) the stamp identity under the OPERATOR's delegated sign-in (lib/identity/Bootstrap.ps1).
+  -Progress <file> appends one JSON line per event while the verb runs (the verb starting, each Terraform step, each resource
+  as Terraform starts and finishes it, the name of a phrase about to be asked for, the end): data/terraform.json progress.
+  A progress file that cannot be written is a warning, never a stop. Without the switch nothing changes.
   Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb.
 #>
 [CmdletBinding()]
@@ -21,7 +24,8 @@ param(
     [Parameter(Position = 0)][string] $Verb,
     [string] $Values = (Join-Path '.stamp' 'values.json'),
     [switch] $Create,
-    [switch] $Web
+    [switch] $Web,
+    [string] $Progress
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -33,6 +37,9 @@ foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'Stat
     . "$libPath.ps1"
 }
 Start-StampLogCapture   # every log line also goes to the run bundle (lib/readback/Assemble.ps1)
+if ($Progress) { Start-StampProgress -Path $Progress }   # C1: progress events, one JSON line each; without the switch nothing changes
+$progressKinds = (Get-StampData 'terraform').progress
+$runClock = [System.Diagnostics.Stopwatch]::StartNew()
 if ($env:STAMP_FAKE_CONSOLE -and $env:STAMP_FAKE_CLIENTS) {
     # Offline harness only (fakes active): the one-time break-glass display goes to standard output instead of the terminal device.
     $script:BreakGlassSecretWriter = [Console]::Out
@@ -274,6 +281,7 @@ $readbackDir = $null
 $exit = 0
 try {
     # J8a: the live clients read the values file (tenant, subscription, client id, signer), so it is parsed first.
+    Write-StampProgress -Kind ([string] $progressKinds.stage_kind) -Id $Verb -State started -More ([ordered]@{ run = $runId })
     $v = Get-StampValues -Path $Values
     $clients = New-StampClients -Values $v
     $readback = New-Readback -Verb $Verb -RunId $runId -Clients $clients.kind
@@ -286,6 +294,7 @@ try {
     Write-StampLog "ok; read-back $path"
     $bundle = Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $path
     Write-StampLog "bundle $bundle"
+    Write-StampProgress -Kind ([string] $progressKinds.end_kind) -Id $Verb -State done -Seconds $runClock.Elapsed.TotalSeconds
 } catch {
     # A refusal thrown inside a client method arrives wrapped (MethodInvocationException): walk to the root cause.
     $ex = $_.Exception
@@ -294,10 +303,12 @@ try {
         Write-Error -Message $ex.Message -ErrorAction Continue
         if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'refused' -Refusal $ex.Reason; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 2
+        Write-StampProgress -Kind ([string] $progressKinds.end_kind) -Id $Verb -State failed -Seconds $runClock.Elapsed.TotalSeconds -More ([ordered]@{ reason = [string] $ex.Reason })
     } else {
         Write-Error -Message "error: $($_.Exception.Message)" -ErrorAction Continue
         if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed'; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 1
+        Write-StampProgress -Kind ([string] $progressKinds.end_kind) -Id $Verb -State failed -Seconds $runClock.Elapsed.TotalSeconds
     }
 }
 exit $exit

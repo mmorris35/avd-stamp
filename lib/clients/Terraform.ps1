@@ -12,6 +12,8 @@
 # - `init` runs once per client with the partial backend names, then each stage is `plan -out=<file>` in a private
 #   per-run directory, `show -json <file>` for the summary (resource count and every Conditional Access policy whose
 #   state would change, J7 owner N1), then `apply <file>`; the plan file is deleted with the run directory;
+# - standard output is read line by line as it comes (C2): a line data progress.patterns matches becomes a resource event
+#   in the progress file (stamp.ps1 -Progress), and the whole text is still returned;
 # - exit codes are surfaced (a non-zero exit is the named refusal terraform-failed carrying the code); stdout and
 #   stderr are scrubbed of the token and the URL before any line is logged or thrown.
 # Tests pass -Runner (a script block that receives the ProcessStartInfo and answers {exit; stdout; stderr}) and
@@ -201,18 +203,73 @@ function New-TerraformStartInfo {
     return $si
 }
 
+function ConvertTo-TerraformProgressEvent {
+    # C2: one line of terraform's standard output as a resource event (id = the resource address, action, state, seconds), or
+    # $null. The patterns are data/terraform.json progress.patterns, tried in order. Only the address (a fixed set of
+    # characters, from the start of the line), the pattern's own action and state, and the elapsed time are taken: nothing
+    # else on the line (an id in brackets, an attribute value) can reach an event. A line that matches nothing is $null.
+    param([AllowNull()][AllowEmptyString()][string] $Line)
+    $p = (Get-TerraformRules).progress
+    if ([string]::IsNullOrEmpty($Line) -or $Line.Length -gt [int] $p.max_line_length) { return $null }
+    foreach ($row in @($p.patterns)) {
+        $m = [regex]::Match($Line, [string] $row.pattern)
+        if (-not $m.Success) { continue }
+        $seconds = 0
+        foreach ($unit in @($p.duration_groups.Keys)) { if ($m.Groups[[string] $unit].Success) { $seconds += [int] $m.Groups[[string] $unit].Value * [int] $p.duration_groups[$unit] } }
+        return [ordered]@{ id = [string] $m.Groups[[string] $p.address_group].Value; action = [string] $row.action; state = [string] $row.state; seconds = $seconds }
+    }
+    return $null
+}
+
+function Write-TerraformProgressLine {
+    # The default line handler of Invoke-TerraformProcess: a matching line becomes one resource event. Never throws.
+    param([AllowNull()][AllowEmptyString()][string] $Line)
+    if (-not (Test-StampProgress)) { return }
+    $e = ConvertTo-TerraformProgressEvent -Line $Line
+    if ($null -eq $e) { return }
+    Write-StampProgress -Kind ([string] (Get-TerraformRules).progress.resource_kind) -Id ([string] $e.id) -State ([string] $e.state) -Seconds ([double] $e.seconds) -More ([ordered]@{ action = [string] $e.action })
+}
+
+function Send-TerraformOutputLine {
+    # One finished line of standard output to the handler, then the buffer emptied. A line past the cap is dropped; an error
+    # in the handler never reaches the run.
+    param([Parameter(Mandatory)][System.Text.StringBuilder] $Pending, [Parameter(Mandatory)][int] $Max, [Parameter(Mandatory)][scriptblock] $OnLine)
+    if ($Pending.Length -gt 0 -and $Pending.Length -le $Max) { try { & $OnLine ($Pending.ToString().TrimEnd("`r")) } catch { Write-Debug "progress line handler: $($_.Exception.Message)" } }
+    $null = $Pending.Clear()
+}
+
 function Invoke-TerraformProcess {
-    # The default runner: one process, stdout and stderr read to the end, the exit code. Returns {exit; stdout; stderr}.
-    param([Parameter(Mandatory)][System.Diagnostics.ProcessStartInfo] $StartInfo)
+    # The default runner: one process. Standard output is read AS IT COMES and each finished line goes to -OnLine (C2: the
+    # progress events), while the whole text is still returned unchanged; stderr is read to the end beside it; then the exit
+    # code. A line longer than data progress.max_line_length is not handed on (show -json is one very long line). An error
+    # in the handler never reaches the run. Returns {exit; stdout; stderr}.
+    param([Parameter(Mandatory)][System.Diagnostics.ProcessStartInfo] $StartInfo, [scriptblock] $OnLine = { param($Line) Write-TerraformProgressLine -Line $Line })
+    $max = [int] (Get-TerraformRules).progress.max_line_length
     $p = [System.Diagnostics.Process]::new()
     $p.StartInfo = $StartInfo
     try {
         $null = $p.Start()
         $p.StandardInput.Close()
-        $out = $p.StandardOutput.ReadToEndAsync()
         $err = $p.StandardError.ReadToEndAsync()
+        $text = [System.Text.StringBuilder]::new()
+        $pending = [System.Text.StringBuilder]::new()
+        $buffer = [char[]]::new(8192)
+        while (($n = $p.StandardOutput.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $chunk = [string]::new($buffer, 0, $n)
+            $null = $text.Append($chunk)
+            $at = 0
+            while ($at -lt $chunk.Length) {
+                $nl = $chunk.IndexOf([char] 10, $at)
+                $end = $(if ($nl -lt 0) { $chunk.Length } else { $nl })
+                if ($pending.Length -le $max) { $null = $pending.Append($chunk, $at, $end - $at) }   # past the cap it only waits for its line end
+                if ($nl -lt 0) { break }
+                Send-TerraformOutputLine -Pending $pending -Max $max -OnLine $OnLine
+                $at = $nl + 1
+            }
+        }
+        Send-TerraformOutputLine -Pending $pending -Max $max -OnLine $OnLine
         $p.WaitForExit()
-        return [ordered]@{ exit = [int] $p.ExitCode; stdout = [string] $out.GetAwaiter().GetResult(); stderr = [string] $err.GetAwaiter().GetResult() }
+        return [ordered]@{ exit = [int] $p.ExitCode; stdout = $text.ToString(); stderr = [string] $err.GetAwaiter().GetResult() }
     } finally { $p.Dispose() }
 }
 
@@ -221,10 +278,15 @@ function Invoke-TerraformRun {
     # carrying the code and the first (scrubbed) error line; up to data output_lines_logged scrubbed stderr lines are logged.
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Arguments, [Parameter(Mandatory)] $Environment, [Parameter(Mandatory)][string] $What, [AllowEmptyCollection()][string[]] $Secrets = @())
     $si = New-TerraformStartInfo -Binary $Client.Binary -RootDir $Client.RootDir -Arguments $Arguments -Environment $Environment
+    # C1: each CLI run is a stage event: started here, then done or failed with the seconds it took.
+    $stageKind = [string] (Get-TerraformRules).progress.stage_kind
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    Write-StampProgress -Kind $stageKind -Id "terraform $What" -State started
     try { $r = & $Client.Runner $si }
-    catch { throw (New-Refusal 'terraform-start-failed' "refused: terraform $What could not start: $($_.Exception.GetType().Name)") }
+    catch { Write-StampProgress -Kind $stageKind -Id "terraform $What" -State failed -Seconds $clock.Elapsed.TotalSeconds; throw (New-Refusal 'terraform-start-failed' "refused: terraform $What could not start: $($_.Exception.GetType().Name)") }
     finally { foreach ($k in @($Environment.Keys)) { $null = $si.Environment.Remove([string] $k) }; $si = $null }
     $exit = [int] $r.exit
+    Write-StampProgress -Kind $stageKind -Id "terraform $What" -State $(if ($exit -eq 0) { 'done' } else { 'failed' }) -Seconds $clock.Elapsed.TotalSeconds
     $stdout = Remove-TerraformSecret -Text ([string] $r.stdout) -Secrets $Secrets
     $stderr = Remove-TerraformSecret -Text ([string] $r.stderr) -Secrets $Secrets
     $r = $null

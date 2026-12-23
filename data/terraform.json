@@ -92,5 +92,30 @@
       "other": "will change state"
     },
     "none_line": "no Conditional Access policy changes state"
+  },
+  "progress": {
+    "comment": "C (stamp.ps1 -Progress <file>): one JSON object per line: utc, kind, id, state, seconds. kinds: stage (id = the verb, with run = the run id, when a run starts; id = 'terraform <step>' for each CLI run), resource (id = the resource address, with action), confirm (id = the NAME of the phrase about to be asked for, never its words), end (id = the verb, state done or failed, with reason = the refusal's name when there is one). The client reads terraform's standard output line by line as it comes and tries the patterns below in order on each line (apply's human-readable lines: '<address>: Creating...', 'Still creating... [10s elapsed]' or '[00m10s elapsed]', 'Creation complete after 1m5s [id=...]', and the same for Modifying and Destroying). Only the named group address, the row's own action and state, and the duration groups are taken; the address group allows letters, digits and _ . - [ ] \" only, from the start of the line, so nothing else on a line (an id, an attribute value) can reach an event. A line that matches nothing makes no event. A line longer than max_line_length is not tried (show -json is one long line). `apply -json` is not used: it moves the errors out of stderr.",
+    "learn": "https://developer.hashicorp.com/terraform/cli/commands/apply",
+    "kinds": ["stage", "resource", "confirm", "end"],
+    "states": ["started", "working", "done", "failed"],
+    "optional_fields": ["action", "run", "reason"],
+    "stage_kind": "stage",
+    "resource_kind": "resource",
+    "confirm_kind": "confirm",
+    "end_kind": "end",
+    "max_line_length": 600,
+    "address_group": "address",
+    "duration_groups": {"hours": 3600, "minutes": 60, "seconds": 1},
+    "patterns": [
+      {"action": "create", "state": "started", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Creating\\.\\.\\.(?: \\[.*\\])?$"},
+      {"action": "create", "state": "working", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Still creating\\.\\.\\. \\[(?:.*, )?(?:(?<hours>\\d+)h)?(?:(?<minutes>\\d+)m)?(?<seconds>\\d+)s elapsed\\]$"},
+      {"action": "create", "state": "done", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Creation complete after (?:(?<hours>\\d+)h)?(?:(?<minutes>\\d+)m)?(?<seconds>\\d+)s(?: \\[.*\\])?$"},
+      {"action": "update", "state": "started", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Modifying\\.\\.\\.(?: \\[.*\\])?$"},
+      {"action": "update", "state": "working", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Still modifying\\.\\.\\. \\[(?:.*, )?(?:(?<hours>\\d+)h)?(?:(?<minutes>\\d+)m)?(?<seconds>\\d+)s elapsed\\]$"},
+      {"action": "update", "state": "done", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Modifications complete after (?:(?<hours>\\d+)h)?(?:(?<minutes>\\d+)m)?(?<seconds>\\d+)s(?: \\[.*\\])?$"},
+      {"action": "delete", "state": "started", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Destroying\\.\\.\\.(?: \\[.*\\])?$"},
+      {"action": "delete", "state": "working", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Still destroying\\.\\.\\. \\[(?:.*, )?(?:(?<hours>\\d+)h)?(?:(?<minutes>\\d+)m)?(?<seconds>\\d+)s elapsed\\]$"},
+      {"action": "delete", "state": "done", "pattern": "^(?<address>[A-Za-z0-9_.\\-\\[\\]\"]+): Destruction complete after (?:(?<hours>\\d+)h)?(?:(?<minutes>\\d+)m)?(?<seconds>\\d+)s(?: \\[.*\\])?$"}
+    ]
   }
 }
