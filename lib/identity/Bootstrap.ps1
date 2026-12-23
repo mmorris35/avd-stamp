@@ -6,18 +6,22 @@
 # hold, the signer and its key (the one the app already carries, or a new one when there is no app), the resource providers, the
 # stamp's empty resource group, the J3 plan (lib/identity/BootstrapPlan.ps1) with every held object standing in for its step, then the
 # read-back; then (J10b, lib/identity/BootstrapState.ps1) the state group and account and the stamp-admin and device groups,
-# all outside Terraform state. A second run sends 0 writes and says so. The plan-time check (stamp plan) refuses by name unless client_id
-# resolves to exactly one app registration carrying the data display name AND the stamp signer's certificate.
+# then (J11, lib/identity/Fence.ps1) the workload-identity location fence, licence first; all outside Terraform state. A second
+# run sends 0 writes and says so. The plan-time check (stamp plan) refuses by name unless client_id resolves to exactly one app
+# registration carrying the data display name AND the stamp signer's certificate, with exactly one service principal.
+# J11 B2: bootstrap uploads this machine's certificate (public part) once, at creation, and removes nothing: a credential beyond
+# it is reported (identity-extra-credential) for the operator to remove; the plan gate refuses every profile but the relaxed one.
 #
 # What this file reads, and who can edit it (rule 7):
-#   data/bootstrap.json, data/identity-permissions.json, data/profiles.json   reviewed pull request only
-#   the operator's values file (subscription_id, resource_group_name, signer, signer_thumbprint, client_id)   the operator
+#   data/bootstrap.json, data/identity-permissions.json, data/profiles.json, data/identity-fence.json   reviewed pull request only
+#   the operator's values file (subscription_id, resource_group_name, signer, signer_thumbprint, client_id, allowed_ip_ranges)   the operator
 #   az account show / az account get-access-token   the operator's own CLI sign-in (lib/clients/AzCli.ps1, Tokens.ps1)
 #   Graph /organization, /applications, /servicePrincipals; ARM roleAssignments   the tenant, under the operator's delegated token
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'BootstrapPlan.ps1')
 . (Join-Path $PSScriptRoot 'BootstrapClient.ps1')
 . (Join-Path $PSScriptRoot 'BootstrapState.ps1')
+. (Join-Path $PSScriptRoot 'Fence.ps1')
 . (Join-Path $PSScriptRoot '..' 'clients' 'Graph.ps1')
 
 $script:BootstrapGraph = 'https://graph.microsoft.com/v1.0'
@@ -79,6 +83,31 @@ function Get-KeyCredentialThumbprints {
     return @($out)
 }
 
+function Get-IdentityCredentialReport {
+    <#
+      .SYNOPSIS
+      Every credential that can sign in as the stamp identity, wherever it sits: the app's certificates, secrets and federated
+      credentials, and the service principal's own certificates and secrets. Exactly one is expected, this machine's signer
+      certificate on the app; everything else is extra, including a certificate whose thumbprint cannot be read. Both the plan
+      gate and bootstrap count with this. Returns @{ total; extra; kinds } (kinds: "<n> <what>", never an id or a name).
+    #>
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Application, [Parameter(Mandatory)] $ServicePrincipal, [Parameter(Mandatory)][string] $Thumbprint)
+    $count = { param($Object, [string] $Name) @(Get-LiveField $Object $Name | Where-Object { $null -ne $_ }).Count }
+    $certs = & $count $Application 'keyCredentials'
+    $mine = [math]::Min(1, @(Get-KeyCredentialThumbprints -Application $Application | Where-Object { $_ -ceq $Thumbprint.ToUpperInvariant() }).Count)
+    $federated = @($Client.List("$script:BootstrapGraph/applications/$([string] (Get-LiveField $Application 'id'))/federatedIdentityCredentials") | Where-Object { $null -ne $_ }).Count
+    $rows = [ordered]@{
+        'other certificate(s) on the app'         = $certs - $mine
+        'secret(s) on the app'                    = (& $count $Application 'passwordCredentials')
+        'federated credential(s) on the app'      = $federated
+        'certificate(s) on the service principal' = (& $count $ServicePrincipal 'keyCredentials')
+        'secret(s) on the service principal'      = (& $count $ServicePrincipal 'passwordCredentials')
+    }
+    $extra = 0; $kinds = @()
+    foreach ($k in $rows.Keys) { $extra += [int] $rows[$k]; if ([int] $rows[$k] -gt 0) { $kinds += "$($rows[$k]) $k" } }
+    return [ordered]@{ total = $mine + $extra; extra = $extra; kinds = $kinds }
+}
+
 function Find-StampApplications {
     # Every app registration carrying the display name, with its credential rows (counts only are ever logged). Callers wrap in @().
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $DisplayName)
@@ -102,7 +131,11 @@ function Resolve-StampIdentity {
     if ($appId -ne $ClientId) { throw (New-Refusal 'identity-client-id-mismatch' "refused: the values file's client_id is not the app id of the one app registration carrying the stamp identity's display name; copy the client_id stamp bootstrap printed") }
     $thumbs = @(Get-KeyCredentialThumbprints -Application $app)
     if ($thumbs -cnotcontains $Thumbprint.ToUpperInvariant()) { throw (New-Refusal 'identity-certificate-missing' "refused: the stamp identity's app registration carries $($thumbs.Count) certificate credential(s) and none is this machine's signer certificate; the key here is not the one stamp bootstrap uploaded") }
-    return [ordered]@{ app_id = $appId; object_id = [string] (Get-LiveField $app 'id'); certificates = $thumbs.Count }
+    # J11: the service principal (the object the location fence targets), exactly one.
+    $sps = @($Client.List("$script:BootstrapGraph/servicePrincipals?`$filter=appId eq '$(ConvertTo-ODataLiteral $appId)'&`$select=id,appId,displayName,keyCredentials,passwordCredentials") | Where-Object { $null -ne $_ })
+    if ($sps.Count -eq 0) { throw (New-Refusal 'identity-sp-missing' "refused: the stamp identity's app registration has no service principal in this tenant; run stamp bootstrap") }
+    if ($sps.Count -gt 1) { throw (New-Refusal 'identity-sp-ambiguous' "refused: $($sps.Count) service principals carry the stamp identity's app id") }
+    return [ordered]@{ app_id = $appId; object_id = [string] (Get-LiveField $app 'id'); certificates = $thumbs.Count; credentials = (Get-IdentityCredentialReport -Client $Client -Application $app -ServicePrincipal $sps[0] -Thumbprint $Thumbprint); service_principal_id = [string] (Get-LiveField $sps[0] 'id') }
 }
 
 function Assert-StampIdentityResolves {
@@ -114,7 +147,7 @@ function Assert-StampIdentityResolves {
     $pair = $Clients.signer.Pair($V, $false)
     $rules = Get-BootstrapRules
     $r = Resolve-StampIdentity -Client $Clients.bootstrap -ClientId $clientId -Thumbprint ([string] $pair.Info.Thumbprint) -DisplayName ([string] $rules.display_name)
-    Write-StampLog "stamp identity: client_id resolves to exactly one app registration carrying the data display name and this signer's certificate ($($r.certificates) certificate credential(s))"
+    Write-StampLog "stamp identity: client_id resolves to exactly one app registration carrying the data display name and this signer's certificate ($($r.certificates) certificate credential(s)), with one service principal"
     $Readback.objects = @($Readback.objects) + @([ordered]@{ id = $r.app_id; type = 'application'; state = 'OK' })
     return $r
 }
@@ -240,7 +273,7 @@ function Invoke-StampBootstrap {
       2), the read-back; prints every id and writes it into the values file (check 3). It asks nothing. Idempotent, also after
       a run that stopped half way: a second run completes what is missing, and a third sends 0 writes and says so.
     #>
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback)
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [switch] $EnableFence)
     $rules = Get-BootstrapRules
     $client = $Clients.bootstrap
     $displayName = [string] $rules.display_name
@@ -252,6 +285,15 @@ function Invoke-StampBootstrap {
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $client) -V $V | Out-Null   # design 18.1 D1, under the operator's sign-in
     $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $client) -TenantId ([string] $V['tenant_id'])   # before any write (and before any key is made)
     $Readback.tenant_id = $tenant.tenant_id
+
+    if ($EnableFence) {
+        # J11 check 3: the separate typed step that switches the fence from report-only to on (lib/identity/Fence.ps1). The
+        # identity must already exist; nothing else is created or changed here.
+        $held = Get-BootstrapExistingState -Client $client -DisplayName $displayName -SubscriptionId $subscriptionId
+        if ($null -eq $held.application -or $null -eq $held.servicePrincipal) { throw (New-Refusal 'identity-app-missing' 'refused: no stamp identity exists to fence; run stamp bootstrap first') }
+        $r = Enable-IdentityFence -Client $client -Network $Clients.network -V $V -ServicePrincipalId ([string] (Get-LiveField $held.servicePrincipal 'id')) -Readback $Readback
+        return [ordered]@{ fence = $r.status; writes_sent = $r.writes }
+    }
 
     $bootstrapExistingState = Get-BootstrapExistingState -Client $client -DisplayName $displayName -SubscriptionId $subscriptionId
     if ($null -ne $bootstrapExistingState.application) {
@@ -270,12 +312,18 @@ function Invoke-StampBootstrap {
     # refusal they can raise (an account that differs, one outside the state group, a duplicated group name) BEFORE any write.
     $stateSnapshot = Read-StateLocation -Client $client -Rules $rules -V $V -SubscriptionId $subscriptionId
     $groupSnapshot = Find-StampGroups -Client $client -Rules $rules -OperatorId $operatorId
+    # J11 check 3, the values half of the fence read BEFORE any write: the ranges must be well-formed and, for every profile but
+    # the relaxed one, present; the tenant
+    # half (licence, policy, location) needs the service principal and runs after the identity plan.
+    $fenceRanges = @(Get-FenceBootstrapRanges -V $V)
     $missingProviders = @(Read-ResourceProviders -Client $client -Rules $rules -SubscriptionId $subscriptionId)
 
     # The key, after every read that can refuse: the one an existing app already carries, or a new one when there is no app.
     $pair = Get-BootstrapSignerPair -Signer $Clients.signer -V $V -Application $bootstrapExistingState.application
     $thumbprint = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
     Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, valid from $($pair.Info.Certificate.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm'))Z, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
+    if ($pair.Info.PSObject.Properties['Algorithm']) { Write-StampLog "signer: assertion algorithm $($pair.Info.Algorithm) (the first in the data order the key accepts)" }
+    if ($pair.Info.PSObject.Properties['UiProtected']) { Write-StampLog "signer: key UI protection $(if ($pair.Info.UiProtected) { 'ON' } else { "OFF: decided in data, deferred (data/signers.json tpm.ui_protection; data/live-seam.json deferred tpm-ui-protection)" })" }
 
     $providerWrites = Complete-ResourceProviders -Client $client -Clock $Clients.clock -Rules $rules -Missing $missingProviders -SubscriptionId $subscriptionId
     $stampGroupWrites = Complete-StampResourceGroup -Client $client -Rules $rules -Snapshot $stateSnapshot -SubscriptionId $subscriptionId -Readback $Readback
@@ -297,7 +345,9 @@ function Invoke-StampBootstrap {
     # J10b checks 1 and 2, the writes: the state location completed (the service principal now exists for its data role), then the groups.
     $state = Complete-StateLocation -Client $client -Clock $Clients.clock -Rules $rules -Snapshot $stateSnapshot -SubscriptionId $subscriptionId -StampPrincipalId $spId -OperatorId $operatorId -Readback $Readback
     $groups = Complete-StampGroups -Client $client -Snapshot $groupSnapshot -OperatorId $operatorId -Readback $Readback
-    $writes = [int] $providerWrites + [int] $stampGroupWrites + $identityWrites + [int] $state.writes + [int] $groups.writes
+    # J11 check 3: the location fence, licence first (B1); drift refuses by name before any fence write (N1).
+    $fence = Invoke-BootstrapFence -Client $client -Ranges $fenceRanges -ServicePrincipalId $spId -Readback $Readback
+    $writes = [int] $providerWrites + [int] $stampGroupWrites + $identityWrites + [int] $state.writes + [int] $groups.writes + [int] $fence.writes
 
     $selected = Get-IdentityProfile -Name ([string] $rules.permission_profile)
     $stateAccountScope = "/subscriptions/$subscriptionId/resourcegroups/$($state.resource_group)/providers/Microsoft.Storage/storageAccounts/$($state.account)"
@@ -308,11 +358,19 @@ function Invoke-StampBootstrap {
     $Readback.counts.identity_azure_roles = [int] $rb.azure_roles
     $Readback.counts.identity_secrets = [int] $rb.secrets
     $Readback.counts.identity_certificates = [int] $rb.certificates
+    # J11 B2: a credential beyond this machine's signer certificate is reported, never removed (stamp rotate is deferred by name).
+    $appNow = $client.Invoke('GET', "$script:BootstrapGraph/applications/$appObjectId`?`$select=id,keyCredentials,passwordCredentials", $null)
+    $spNow = $client.Invoke('GET', "$script:BootstrapGraph/servicePrincipals/$spId`?`$select=id,keyCredentials,passwordCredentials", $null)
+    $credentials = Get-IdentityCredentialReport -Client $client -Application $appNow -ServicePrincipal $spNow -Thumbprint $thumbprint
+    $Readback.counts.identity_extra_credentials = [int] $credentials.extra
+    $exceptions = @($fence.exceptions)
+    if ($credentials.extra -gt 0) { $exceptions += 'identity-extra-credential'; Write-StampLog "identity credentials: beyond this machine's signer certificate the stamp identity holds $($credentials.kinds -join ', '); bootstrap removes nothing. Remove them by hand (design 14 B2); until then every profile but the relaxed one is refused at plan. EXCEPTION identity-extra-credential" }
+    foreach ($e in $exceptions) { if (@($Readback.exceptions) -cnotcontains $e) { $Readback.exceptions = @($Readback.exceptions) + @($e) } }
     $Readback.objects = @($Readback.objects) + @(
         [ordered]@{ id = $appId; type = 'application'; state = $(if ($sentNames -ccontains 'application') { 'created' } else { 'OK' }) },
         [ordered]@{ id = $spId; type = 'servicePrincipal'; state = $(if ($sentNames -ccontains 'servicePrincipal') { 'created' } else { 'OK' }) }
     )
-    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s) in the identity plan; providers $providerWrites, stamp group $stampGroupWrites, identity $identityWrites, state $($state.writes), groups $($groups.writes)), $kept identity step(s) already in place$(if ($writes -eq 0) { '; no change' })"
+    Write-StampLog "bootstrap: $writes write(s) sent ($reads read(s) in the identity plan; providers $providerWrites, stamp group $stampGroupWrites, identity $identityWrites, state $($state.writes), groups $($groups.writes), fence $($fence.writes)), $kept identity step(s) already in place$(if ($writes -eq 0) { '; no change' })"
     Write-StampLog "read-back: $($rb.graph_roles) Graph application permission(s) (the profile's, exactly), $($rb.azure_roles) Azure role assignment(s), $($rb.secrets) secret(s), $($rb.certificates) certificate(s), signer $($pair.Signer.Name)"
     # Check 3: every id the later verbs need, in one block, and written into the values file where its key is blank.
     $ids = [ordered]@{ client_id = $appId; signer_thumbprint = $thumbprint; operator_user_object_id = $operatorId }
@@ -322,5 +380,5 @@ function Invoke-StampBootstrap {
     Write-StampLog "$($rules.groups.emergency_values_key): from $($rules.groups.emergency_from), not bootstrap"
     Write-StampLog "$($rules.state.values_keys.resource_group): $($state.resource_group) (as given); $($rules.state.values_keys.account): $($state.account) (as given)"
     Update-ValuesFile -V $V -Ids $ids
-    return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept; group_ids = $groups.ids; state = $state }
+    return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept; group_ids = $groups.ids; state = $state; fence = $fence.status; operator_user_object_id = $operatorId }
 }

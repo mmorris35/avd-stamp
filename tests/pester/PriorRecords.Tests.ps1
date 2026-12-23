@@ -1,10 +1,10 @@
-# Check 5: write-once prior records (the local-directory helpers), the outside-the-repo rule for their directory [J2-2], and the wrapper's singleton record end to end (J6: in the state storage account).
+# Check 5: the outside-the-repo rule for the operator's state directory [J2-2] (J11: prior_records_dir is gone, the rule guards state_dir), and the wrapper's singleton record end to end (J6: in the state storage account).
 BeforeAll { . (Join-Path $PSScriptRoot 'Helpers.ps1') }
 
 Describe 'Resolve-PriorRecordsDir [J2-2]' {
     BeforeEach { $script:w = New-TestWorld }
     It 'accepts a directory outside the repository' {
-        Resolve-PriorRecordsDir -Dir $w.prior | Should -Be ([System.IO.Path]::GetFullPath($w.prior))
+        Resolve-PriorRecordsDir -Dir $w.state | Should -Be ([System.IO.Path]::GetFullPath($w.state))
     }
     It 'twin: a directory inside the repo working tree refuses by name (absolute)' {
         $e = { Resolve-PriorRecordsDir -Dir (Join-Path $RepoRoot '.stamp' 'prior') } | Should -Throw -PassThru
@@ -46,11 +46,18 @@ Describe 'Resolve-PriorRecordsDir [J2-2]' {
         $refused | Should -Be 200
         $allowed | Should -Be 200
     }
-    It 'end-to-end: a values file pointing prior_records_dir into the repo refuses by name' {
-        Set-TestValues $w @{ prior_records_dir = (Join-Path $RepoRoot '.stamp' 'prior') }
+    It 'end-to-end: a values file pointing state_dir into the repo refuses by name' {
+        Set-TestValues $w @{ state_dir = (Join-Path $RepoRoot '.stamp' 'state') }
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 2
         $r.output | Should -Match 'resolves inside the repository working tree'
+    }
+    It 'J11: prior_records_dir has no reader left (lib/, stamp.ps1, cycle.ps1, ci/, the example values) and is not a required values key' {
+        $files = @(Get-ChildItem (Join-Path $RepoRoot 'lib'), (Join-Path $RepoRoot 'ci') -Recurse -File | ForEach-Object FullName) + @($StampScript, (Join-Path $RepoRoot 'cycle.ps1'), (Join-Path $RepoRoot 'example.tfvars.json'), (Join-Path $RepoRoot 'README.md'))
+        @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern 'prior_records_dir' -SimpleMatch }).Count | Should -Be 0
+        $v = Get-Content $w.values -Raw | ConvertFrom-Json -AsHashtable
+        $v.ContainsKey('prior_records_dir') | Should -BeFalse
+        (Get-StampValues -Path $w.values).profile | Should -Be 'personal-research'
     }
 }
 
@@ -61,7 +68,7 @@ Describe 'singleton prior record (state storage account, J6)' {
         Invoke-Stamp -Verb plan -Values $w.values | Out-Null
         (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
         (Get-LatestReadback $w).counts.prior_records_written | Should -Be 1
-        Test-Path (Join-Path $w.prior 'securityDefaults.json') | Should -BeFalse -Because 'the record is a blob in the state account, not a local file'
+        Test-Path (Join-Path $w.state 'securityDefaults.json') | Should -BeFalse -Because 'the record is a blob in the state account, not a local file'
         $blobKey = "$((Get-StampData 'singletons').record.container)/securityDefaults.json"
         $before = (Read-FakeState).storage['ststampexample'].blobs[$blobKey]
         $before | Should -Not -BeNullOrEmpty

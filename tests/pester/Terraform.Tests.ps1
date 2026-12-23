@@ -396,16 +396,20 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
-        ($out -join "`n") | Should -Match 'marker hits \(not built, notbuilt, not-built, Stub:; case-insensitive\) in lib, ops, signers, modules, stamp.ps1, cycle.ps1 outside the known-unbuilt list = 0'
-        ($out -join "`n") | Should -Match 'known unbuilt \(data/live-seam.json, printed, not counted\): signers/tpm.ps1 \[S2\]'
+        $seam = Get-StampData 'live-seam'
+        ($out -join "`n") | Should -Match ('marker hits \(' + [regex]::Escape((@($seam.markers) -join ', ')) + '; case-insensitive\) in ' + [regex]::Escape((@($seam.scan) -join ', ')) + ' outside the known-unbuilt list = 0')
+        ($out -join "`n") | Should -Match 'known unbuilt \(data/live-seam.json, printed, not counted\): signers/tpm.ps1 \[S2 not passed\] .* BLOCKS: every profile except personal-research'
+        ($out -join "`n") | Should -Match 'deferred \(data/live-seam.json, a decision named, not a stub\): tpm-ui-protection .* BLOCKS: customer-enclave'
+        ($out -join "`n") | Should -Match 'known unbuilt 1, deferred 3, stale known-unbuilt entries 0 \(must be 0\)'
         ($out -join "`n") | Should -Match "'exit 69' in stamp.ps1 = 0"
         ($out -join "`n") | Should -Match 'smoke stamp bootstrap exit 2'
     }
-    It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back (a) and an unlisted Stub: line (b), the check fails by name both times' {
+    It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back (a), an unlisted Stub: line (b) and a stale known-unbuilt entry (c, N3), the check fails by name all three times' {
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') -Twin 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
         ($out -join "`n") | Should -Match 'twin \(a\): ok'
         ($out -join "`n") | Should -Match 'twin \(b\): ok \(the check failed by name: an unlisted ''Stub:'' in lib/Common.ps1, 1 finding\)'
+        ($out -join "`n") | Should -Match 'twin \(c\): ok \(the check failed by name: a stale known-unbuilt entry for lib/Common.ps1, 1 finding\)'
     }
 }

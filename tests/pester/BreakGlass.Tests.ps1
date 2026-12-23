@@ -60,7 +60,7 @@ Describe 'stamp breakglass discovers and reports (end-to-end)' {
     }
     It 'twin (N2): without UserAuthenticationMethod.Read.All the method check prints NOT READ (scope) and exits non-zero' {
         Add-FakeEmergencyGroup -Members @($MemberA, $MemberB)
-        Edit-FakeState { param($s) $s.operator_scopes = @($s.operator_scopes | Where-Object { $_ -ne 'UserAuthenticationMethod.Read.All' }) }
+        Edit-FakeState { param($s) $s.signin_consent_denied = @('UserAuthenticationMethod.Read.All') }
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 2
         $r.output | Should -Match 'method check: NOT READ \(scope UserAuthenticationMethod\.Read\.All\)'
@@ -132,6 +132,7 @@ Describe 'the password never reaches a log, the verbose stream or a transcript (
         $w = New-TestWorld
         Add-FakeEmergencyGroup -Members @($MemberA)
         $c = New-FakeClients
+        $c.signin.Request('stamp breakglass', @(Get-OperatorSignInScopes -Verb 'breakglass' -Create))   # J12: what stamp.ps1 declares before the verb runs
         $rb = New-Readback -Verb breakglass -RunId 'abcdef012345' -Clients fake
         $display = [System.IO.StringWriter]::new()
         $script:BreakGlassSecretWriter = $display
@@ -267,7 +268,7 @@ Describe 'break-glass accounts hold a PERMANENT Global Administrator assignment 
     }
     It 'twin: without RoleAssignmentSchedule.Read.Directory the role check prints NOT READ (scope) and exits non-zero' {
         Add-FakeEmergencyGroup -Members @($MemberA, $MemberB) -Methods @('#microsoft.graph.softwareOathAuthenticationMethod')
-        Edit-FakeState { param($s) $s.operator_scopes = @($s.operator_scopes | Where-Object { $_ -ne 'RoleAssignmentSchedule.Read.Directory' }) }
+        Edit-FakeState { param($s) $s.signin_consent_denied = @('RoleAssignmentSchedule.Read.Directory') }
         $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
         $r.exit | Should -Be 2
         $r.output | Should -Match 'role check: NOT READ \(scope RoleAssignmentSchedule.Read.Directory\)'

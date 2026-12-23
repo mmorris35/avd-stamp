@@ -246,6 +246,7 @@ Describe 'check 2: the stamp-admin and device groups (end-to-end)' {
         $start.Count | Should -Be 1
         $block = @($lines | Select-Object -Skip $start[0] -First 8) -join "`n"
         $block | Should -Match "client_id: $($s1.apps[0].appId)"
+        $block | Should -Match "operator_user_object_id: $Operator"
         $block | Should -Match "stamp_admin_group_id: $($admin.id)"
         $block | Should -Match "device_group_id: $($device.id)"
         $block | Should -Match 'emergency_group_id: from stamp breakglass \(data/breakglass.json\), not bootstrap'

@@ -4,6 +4,7 @@
   "values_keys": {
     "comment": "Keys the live clients read from the operator's values file. A missing key is the named refusal values-missing-key, raised on the first call that needs it (construction never reads them, so the test harness can inspect the method surface offline).",
     "stamp_identity": ["tenant_id", "client_id", "profile", "signer"],
+    "fence": ["allowed_ip_ranges"],
     "stamp_identity_optional": ["signer_thumbprint"],
     "arm": ["subscription_id"]
   },
@@ -27,15 +28,17 @@
     "refresh_skew_seconds": 300
   },
   "operator": {
-    "comment": "Design v1m section 1: 'az login (browser, with --use-device-code as the fallback) is used only by stamp bootstrap and for the operator's own reads'; section 18.4 NB3/NB5: break-glass creation runs under the operator's own delegated sign-in. The OperatorGraph client and the identity bootstrap client (lib/identity/BootstrapClient.ps1) therefore run on the Azure CLI's sign-in: one `az account get-access-token --resource-type <type>` per resource and run (the token stays in memory; GetScopes reads its scp claim), then the same REST transport as the stamp identity. stamp_resources: the resources the stamp's OperatorGraph client may ask for (Graph only; ARM or blob under the operator is the named refusal token-resource). bootstrap_resources: the identity bootstrap and the fleet identity tools, which create the resource group and the role assignments under the operator, need Graph and ARM. account_show_arguments: the account guard's one CLI read. No sign-in is started by the stamp: a missing CLI sign-in is the named refusal operator-not-signed-in.",
+    "comment": "Design v1m section 1: 'az login (browser, with --use-device-code as the fallback) is used only by stamp bootstrap and for the operator's own reads'; section 18.4 NB3/NB5: break-glass creation runs under the operator's own delegated sign-in. The OperatorGraph client and the identity bootstrap client (lib/identity/BootstrapClient.ps1) therefore run on the Azure CLI's sign-in: one `az account get-access-token --resource-type <type>` per resource and run (the token stays in memory; GetScopes reads its scp claim), then the same REST transport as the stamp identity. stamp_resources: the resources the stamp's OperatorGraph client may ask for (Graph only; ARM or blob under the operator is the named refusal token-resource). bootstrap_resources: the identity bootstrap and the fleet identity tools, which create the resource group and the role assignments under the operator, need Graph and ARM. account_show_arguments: the account guard's one CLI read. No sign-in is started by the stamp: a missing CLI sign-in is the named refusal operator-not-signed-in. J12: graph_operator is the operator's OWN interactive Graph sign-in (data/operator-signin.json; lib/clients/OperatorSignIn.ps1), not the CLI: the OperatorGraph client uses it for everything (stamp_resources), the bootstrap client only where data/bootstrap-client.json endpoints map a URL prefix to it (the Conditional Access paths). The sign-in is lazy: the browser opens on the first call that needs it, and a run that never needs it never opens one.",
     "learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token",
     "resource_type_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token-optional-parameters (--resource-type accepted values include arm and ms-graph)",
     "token_arguments": {
       "graph": ["account", "get-access-token", "--resource-type", "ms-graph", "--output", "json"],
       "arm": ["account", "get-access-token", "--resource-type", "arm", "--output", "json"]
     },
-    "stamp_resources": ["graph"],
-    "bootstrap_resources": ["graph", "arm"],
+    "stamp_resources": ["graph_operator"],
+    "bootstrap_resources": ["graph", "arm", "graph_operator"],
+    "signin_resource": "graph_operator",
+    "signin_data": "data/operator-signin.json",
     "account_show_arguments": ["account", "show", "--output", "json"],
     "account_show_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-show",
     "token_fields": { "access_token": "accessToken", "expires_on_epoch": "expires_on" }
@@ -71,6 +74,7 @@
       "ListSubscribedSkus": { "method": "GET", "path": "/subscribedSkus", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/subscribedsku-list?view=graph-rest-1.0" },
       "ListSignIns": { "method": "GET", "path": "/auditLogs/signIns?$filter=userId eq '{userId}' and createdDateTime ge {from} and createdDateTime le {to}", "api_version": "v1.0", "headers": "the caller's headers (data/gates.json enforce.prefer_header: Prefer include-unknown-enum-members)", "learn": "https://learn.microsoft.com/en-us/graph/api/signin-list?view=graph-rest-1.0" },
       "ListConditionalAccessPolicies": { "method": "GET", "path": "/identity/conditionalAccess/policies", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0" },
+      "ListNamedLocations": { "method": "GET", "path": "/identity/conditionalAccess/namedLocations", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-namedlocations?view=graph-rest-1.0", "permission": "Policy.Read.All (application; data/identity-permissions.json)", "why": "J11 plan gate (data/gates.json fail_closed): the identity location fence's named location, read live and compared with the values file's allowed_ip_ranges (lib/identity/Fence.ps1)" },
       "ListAuthenticationStrengthPolicies": { "method": "GET", "path": "/policies/authenticationStrengthPolicies", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/authenticationstrengthroot-list-policies?view=graph-rest-1.0" },
       "ListCompliancePolicies": { "method": "GET", "path": "/deviceManagement/deviceCompliancePolicies", "api_version": "beta", "sub_collections": { "assignments": "/deviceManagement/deviceCompliancePolicies/{id}/assignments" }, "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicy-list?view=graph-rest-beta", "sub_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfig-devicecompliancepolicyassignment-list?view=graph-rest-beta" },
       "ListConfigurationPolicies": { "method": "GET", "path": "/deviceManagement/configurationPolicies", "api_version": "beta", "sub_collections": { "assignments": "/deviceManagement/configurationPolicies/{id}/assignments", "settings": "/deviceManagement/configurationPolicies/{id}/settings" }, "learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicy-list?view=graph-rest-beta", "sub_learn": "https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationpolicyassignment-list?view=graph-rest-beta ; https://learn.microsoft.com/en-us/graph/api/intune-deviceconfigv2-devicemanagementconfigurationsetting-list?view=graph-rest-beta" },

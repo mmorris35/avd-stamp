@@ -181,7 +181,7 @@ Describe 'apply, re-apply, undo through the wrapper (end-to-end, fake clients)' 
         @($calls | Where-Object { $_ -like 'PATCH *' }).Count | Should -Be 0
         (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
         # The record lives in the storage account, not under prior_records_dir.
-        @(Get-ChildItem -Path $w.prior -Filter '*.json' -ErrorAction SilentlyContinue).Count | Should -Be 0
+        @(Get-ChildItem -Path (Join-Path $w.state 'prior') -Filter '*.json' -ErrorAction SilentlyContinue).Count | Should -Be 0
     }
     It 'readback reports the singleton OK (record present) and the current value in the log' {
         $r = Invoke-Stamp -Verb readback -Values $w.values

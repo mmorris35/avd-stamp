@@ -67,3 +67,26 @@ Describe 'no tenant values or secrets in the tree' {
         $gi | Should -Match '(?m)^\*\.tfvars\.json'
     }
 }
+
+Describe 'J11 check 6: data/** is LF on every OS, and the S2 proof script touches no tenant' {
+    It '.gitattributes pins data/** to LF and git resolves the attribute for data/catalog.json' {
+        (Get-Content (Join-Path $RepoRoot '.gitattributes') -Raw) | Should -Match '(?m)^data/\*\* text eol=lf'
+        $attr = & git -C $RepoRoot check-attr eol -- data/catalog.json
+        $attr | Should -Match 'eol: lf$'
+    }
+    It 'no file under data/ carries a CR byte after checkout (the freshness hash is over the working-tree bytes), on this OS' {
+        foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'data') -Recurse -File) {
+            ([System.IO.File]::ReadAllBytes($f.FullName) -contains 13) | Should -BeFalse -Because "$($f.Name) must be LF-only"
+        }
+    }
+    It 's2-spike/Test-S2TpmKey.ps1 parses, dot-sources only the signer, and makes no network or CLI call (read-only to any tenant)' {
+        $path = Join-Path $RepoRoot 's2-spike' 'Test-S2TpmKey.ps1'
+        $tokens = $null; $errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $tokens, [ref] $errors)
+        @($errors).Count | Should -Be 0
+        $raw = Get-Content -LiteralPath $path -Raw
+        $raw | Should -Not -Match '(?i)Invoke-WebRequest|Invoke-RestMethod|HttpClient|login\.microsoftonline|graph\.microsoft\.com|\baz\b|Start-Process|New-StampClients|Get-StampSignerPair'
+        $raw | Should -Match 'Select-SignerAlgorithm|Test-ClientAssertion'
+        $raw | Should -Match "Get-Signer -Name 'tpm'"
+    }
+}

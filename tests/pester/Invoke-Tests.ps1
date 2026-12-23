@@ -1,7 +1,8 @@
 #!/usr/bin/env pwsh
 # Offline harness entry: fetches the pinned modules into tools/ (gitignored) and checks each package's SHA-512, runs the Pester suite, then PSScriptAnalyzer.
-# Usage: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 [-SkipAnalyzer]
-param([switch] $SkipAnalyzer, [string] $ToolsDir)
+# Usage: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 [-SkipAnalyzer] [-TestPath <file>...]
+#   -TestPath (optional): run only these test files (paths relative to tests/pester, or absolute); CI never passes it.
+param([switch] $SkipAnalyzer, [string] $ToolsDir, [string[]] $TestPath)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
@@ -36,7 +37,7 @@ foreach ($name in $pins.Keys) {
 }
 
 $config = New-PesterConfiguration
-$config.Run.Path = $PSScriptRoot
+$config.Run.Path = $(if ($TestPath) { @($TestPath | ForEach-Object { if ([System.IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $PSScriptRoot $_ } }) } else { $PSScriptRoot })
 $config.Run.Exit = $false
 $config.Run.PassThru = $true
 $config.Output.Verbosity = 'Detailed'

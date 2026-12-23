@@ -1,0 +1,58 @@
+{
+  "comment": "The operator's own interactive Graph sign-in (J12; design v1m sections 1, 3.1, 18.4 NB3/NB5). Why: the Azure CLI's Graph token has a FIXED scope set (tests/pester/fixtures/live-clients/az-cli-graph-scopes.json) that lacks every scope break-glass (data/breakglass.json delegated_scopes) and the identity fence (data/identity-fence.json delegated_scopes) need, so both refused scope-missing on the first live run (2026-12-22). Flow: OAuth 2.0 authorization code with PKCE (S256), a PUBLIC client (no secret, no app registration created), the system browser, redirect_uri http://localhost:<random port> with NO trailing slash (the same string in both requests), response_mode form_post, prompt select_account. Learn v2-oauth2-auth-code-flow: redirect_uri 'must exactly match', 'http://localhost for apps that use system browsers', 'We recommend apps use form_post, especially when using http://localhost as a redirect URI'; reply-url 'Localhost exceptions': http is acceptable and the port component is ignored for matching; the IPv6 loopback literal [::1] is not supported as a redirect URI, which is why the host is the name localhost and the listener serves both 127.0.0.1 and ::1. form_post is required, not a preference: from 2027-02-23 Microsoft stops accepting the query response for this client (devblogs.microsoft.com/microsoft365dev/upcoming-security-change-to-microsoft-graph-powershell-interactive-sign-in/). The token is held in memory for the run only: no offline_access, no refresh token, nothing written to disk. The code-for-token POST goes through the one transport (lib/clients/Http.ps1). The token is accepted only when tid equals the values tenant_id, oid equals the object id behind the current az sign-in (read from the Azure CLI's own Graph token: oid, and scp present means a user, not a service principal) and appid equals client_id below; the id token must carry our nonce and aud equal to client_id. Trusted-path list (brief rule 7): this file (reviewed PR only), the values file's tenant_id (the operator), the Azure CLI's sign-in (the operator), the browser (the operator's machine), the two Microsoft endpoints below (Microsoft). Read on 2026-12-23.",
+  "resource": "graph_operator",
+  "client_id": "14d82eec-204b-4c2f-b7e8-296a70dab67e",
+  "client_display_name": "Microsoft Graph Command Line Tools",
+  "client_why": "Microsoft's own first-party public client, consented per user, present in every tenant; a tenant with its own public client changes this one value.",
+  "authorize_endpoint_template": "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize",
+  "token_endpoint_template": "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+  "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow",
+  "redirect_learn": "https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions",
+  "claims_learn": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference (oid and tid: 'to receive this claim ... use the profile scope'; scp: 'Only included for user tokens'; appid: v1.0 tokens, azp: v2.0 tokens)",
+  "id_token_learn": "https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference",
+  "form_post_change_source": "https://devblogs.microsoft.com/microsoft365dev/upcoming-security-change-to-microsoft-graph-powershell-interactive-sign-in/",
+  "response_type": "code",
+  "response_mode": "form_post",
+  "prompt": "select_account",
+  "code_challenge_method": "S256",
+  "grant_type": "authorization_code",
+  "verifier_bytes": 32,
+  "state_bytes": 16,
+  "nonce_bytes": 16,
+  "redirect": { "scheme": "http", "host": "localhost", "trailing_slash": false },
+  "scope_prefix": "https://graph.microsoft.com/",
+  "openid_scopes": ["openid", "profile"],
+  "refused_scopes": ["offline_access"],
+  "listener": {
+    "comment": "A raw System.Net.Sockets.TcpListener on the loopback addresses below, one random port, in the stamp's own process. Not System.Net.HttpListener: on Windows that class sits on HTTP.sys, and registering a URL prefix there needs a reservation (netsh http add urlacl) or administrator rights (Learn: HttpListener class, 'HTTP.sys'; Learn: netsh http add urlacl 'Reserves the specified URL for non-administrator users and accounts'); binding a plain socket to an ephemeral loopback port needs neither. The listener answers ONE valid POST with success_html, then closes; anything that is neither a POST nor a GET carrying a code (a favicon GET, a preflight, an empty connection) gets 404 and the listener keeps waiting. The body is read up to max_body_bytes; more is refused. The state is compared before anything else in the form is read, error included.",
+    "addresses": ["127.0.0.1", "::1"],
+    "timeout_seconds": 300,
+    "max_body_bytes": 65536,
+    "read_timeout_ms": 5000,
+    "error_description_max_chars": 600,
+    "success_html": "<!doctype html><html><head><meta charset=\"utf-8\"><title>avd-stamp</title></head><body style=\"font-family:sans-serif\"><p>Signed in. You can close this window and return to the terminal.</p></body></html>",
+    "refused_html": "<!doctype html><html><head><meta charset=\"utf-8\"><title>avd-stamp</title></head><body style=\"font-family:sans-serif\"><p>This answer was not accepted. Return to the terminal.</p></body></html>",
+    "windows_unelevated_learn": "https://learn.microsoft.com/en-us/windows/win32/http/add-urlacl"
+  },
+  "texts": {
+    "before": [
+      "",
+      "{verb} needs a Microsoft Graph sign-in of your own, because the Azure CLI's Graph token cannot carry these permissions.",
+      "Tenant: {tenant}",
+      "Permissions asked for (delegated). The token is held for this run only; the consent you give stays in the tenant until you remove it, and the end of the run says how:",
+      "{scopes}",
+      "A browser window opens. The page will say \"{client}\" is asking: that is Microsoft's own public client, and nothing was registered for this.",
+      "Pick the account your az login uses; another account is refused by name.",
+      "Do NOT tick 'Consent on behalf of your organization'.",
+      "If no browser opens, paste this address into one:",
+      "{url}",
+      ""
+    ],
+    "timeout": "no answer from the browser within {seconds} s. If the page asked for admin approval, this account can't consent to these permissions. az login as an account that can both consent (Application Administrator, Cloud Application Administrator, Privileged Role Administrator or Global Administrator) and do the work (Conditional Access Administrator for the fence, Privileged Role Administrator for break-glass; Global Administrator covers all of it), then run again and pick the same account in the browser.",
+    "after": [
+      "The consent you gave to \"{client}\" stays in the tenant after this run: any later use of this client by the same person can get the same permissions without a new prompt.",
+      "To remove it: Entra admin center > Enterprise apps > {client} > Permissions > User consent (Learn: {remove_learn}); the token this run held was in memory only and is gone."
+    ],
+    "remove_learn": "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-application-permissions"
+  }
+}

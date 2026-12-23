@@ -26,7 +26,8 @@ function New-WallClock {
 function New-StampClients {
     <#
       .SYNOPSIS
-      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; kind }. graph is the stamp identity;
+      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; signin; kind }. signin is the
+      operator's own Graph sign-in (J12): Request(verb, scopes) declares what the run asks for, Count() how many browser sign-ins happened. graph is the stamp identity;
       operator is the signed-in operator's delegated Graph client (break-glass only, design section 3.1 / NB5); arm is the
       identity's resource listing (read-back and verify-clean); bootstrap is the operator's delegated Graph and ARM client for
       stamp bootstrap, the plan-time identity check, the account and tenant guards and the state account's network settings
@@ -36,7 +37,7 @@ function New-StampClients {
       -Transport, -AssertionSource, -AzInvoker, -Sleeper, -TerraformRunner and -SignerSource exist for the offline tests; the
       defaults are HttpClient, the profile's signer, the az process, Start-Sleep, the terraform process and the profile's signer.
     #>
-    param([hashtable] $Values, [scriptblock] $Transport, $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper, [scriptblock] $TerraformRunner, [scriptblock] $SignerSource)
+    param([hashtable] $Values, [scriptblock] $Transport, $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper, [scriptblock] $TerraformRunner, [scriptblock] $SignerSource, [scriptblock] $Browser, $SignInRules, [int] $SignInTimeoutSeconds = 0)
     if ($env:STAMP_FAKE_CLIENTS) {
         # The fake file is dot-sourced by the entry script (a dot-source inside a function dies with the function).
         if (-not (Get-Command New-FakeClients -ErrorAction SilentlyContinue)) { throw (New-Refusal 'fake-clients-missing' "STAMP_FAKE_CLIENTS is set but New-FakeClients is not loaded: $($env:STAMP_FAKE_CLIENTS)") }
@@ -47,8 +48,14 @@ function New-StampClients {
     if ($null -eq $Values) { $Values = @{} }
     if (-not $Transport) { $Transport = { param($Request) Invoke-LiveHttpTransport -Request $Request } }
     $stamp = New-LiveTransportClient -TokenProvider (New-StampTokenProvider -Values $Values -AssertionSource $AssertionSource -Transport $Transport) -Transport $Transport -Sleeper $Sleeper
-    $operator = New-LiveTransportClient -TokenProvider (New-OperatorTokenProvider -AzInvoker $AzInvoker) -Transport $Transport -Sleeper $Sleeper
-    $bootstrap = New-BootstrapClient -Transport $Transport -AzInvoker $AzInvoker -Sleeper $Sleeper
+    # J12: ONE operator provider: the CLI's token for graph and arm, the operator's own Graph sign-in (lib/clients/OperatorSignIn.ps1)
+    # for graph_operator. The OperatorGraph client runs on the sign-in alone; the bootstrap client gets the shared provider and
+    # data/bootstrap-client.json decides, URL prefix by URL prefix, which resource a call uses. The browser opens lazily.
+    $az = New-OperatorTokenProvider -AzInvoker $AzInvoker -Resources @((Get-LiveClientRules).operator.bootstrap_resources)
+    $signin = New-OperatorGraphSignInProvider -Values $Values -Transport $Transport -AzProvider $az -Browser $Browser -Rules $SignInRules -TimeoutSeconds $SignInTimeoutSeconds
+    $az.GraphSignIn = $signin
+    $operator = New-LiveTransportClient -TokenProvider $signin -Transport $Transport -Sleeper $Sleeper
+    $bootstrap = New-BootstrapClient -Transport $Transport -AzInvoker $AzInvoker -Sleeper $Sleeper -TokenProvider $az
     return @{
         kind      = 'live'
         graph     = New-LiveGraphClient -Transport $stamp
@@ -60,5 +67,6 @@ function New-StampClients {
         bootstrap = $bootstrap
         signer    = New-StampSignerSource -SignerSource $SignerSource
         clock     = New-WallClock
+        signin    = $signin
     }
 }

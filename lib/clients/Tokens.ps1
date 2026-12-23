@@ -8,10 +8,14 @@
 # Operator (OperatorGraph for break-glass; the identity bootstrap client for Graph and ARM): design section 1 names az login
 # as the operator's sign-in, and 18.4 NB3/NB5 put break-glass creation under it. The token is `az account get-access-token
 # --resource-type <type>` (Learn: az account; data operator.token_arguments per resource), read once per resource, held in
-# memory. The stamp never starts a sign-in: a CLI without one is the named refusal operator-not-signed-in.
+# memory. The stamp never starts a CLI sign-in: a CLI without one is the named refusal operator-not-signed-in.
+# J12: the work the CLI's fixed scope set cannot do (break-glass, the identity fence) runs on the operator's OWN interactive
+# Graph sign-in (lib/clients/OperatorSignIn.ps1, resource graph_operator, data/operator-signin.json), the same Get($Resource)
+# shape; data/live-clients.json operator and data/bootstrap-client.json endpoints decide which resource a call uses.
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..' '..' 'signers' 'Signer.ps1')
 . (Join-Path $PSScriptRoot 'AzCli.ps1')
+. (Join-Path $PSScriptRoot 'OperatorSignIn.ps1')
 
 function Get-LiveRequiredValue {
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Key)
@@ -195,13 +199,19 @@ function New-OperatorTokenProvider {
     # Get($Resource) -> the operator's delegated token for that resource from az, cached in memory per resource for the run.
     # -Resources is the list the provider may serve: data operator.stamp_resources (Graph only) for the stamp's OperatorGraph
     # client, operator.bootstrap_resources (Graph and ARM) for the identity bootstrap client. Anything else is token-resource.
-    param([scriptblock] $AzInvoker, [string[]] $Resources)
+    # J12: -GraphSignIn (lib/clients/OperatorSignIn.ps1) serves the data signin_resource (graph_operator) when it is in -Resources;
+    # every other resource is the CLI's token, with the same arguments as before.
+    param([scriptblock] $AzInvoker, [string[]] $Resources, $GraphSignIn)
     if (-not $AzInvoker) { $AzInvoker = { param([string[]] $Arguments) Invoke-AzCliProcess -Arguments $Arguments } }
-    if ($null -eq $Resources -or $Resources.Count -eq 0) { $Resources = @((Get-LiveClientRules).operator.stamp_resources) }
-    $provider = [pscustomobject]@{ kind = 'operator'; AzInvoker = $AzInvoker; Resources = @($Resources); Cache = @{} }
+    if ($null -eq $Resources -or $Resources.Count -eq 0) { $Resources = @((Get-LiveClientRules).operator.bootstrap_resources) }
+    $provider = [pscustomobject]@{ kind = 'operator'; AzInvoker = $AzInvoker; Resources = @($Resources); Cache = @{}; GraphSignIn = $GraphSignIn }
     $provider | Add-Member -MemberType ScriptMethod -Name Get -Value {
         param([string] $Resource)
         if ($Resource -cnotin $this.Resources) { throw (New-Refusal 'token-resource' "refused: the operator's sign-in is used for $($this.Resources -join ' and ') only, not '$Resource'") }
+        if ($Resource -ceq [string] (Get-LiveClientRules).operator.signin_resource) {
+            if ($null -eq $this.GraphSignIn) { throw (New-Refusal 'signin-unwired' "refused: '$Resource' needs the operator's own Graph sign-in, and none is wired into this provider") }
+            return $this.GraphSignIn.Get($Resource)
+        }
         $skew = [int] (Get-LiveClientRules).token.refresh_skew_seconds
         if ($this.Cache.ContainsKey($Resource) -and ([long] $this.Cache[$Resource].expires_at - $skew) -gt (Get-TokenEpochNow)) { return $this.Cache[$Resource].token }
         $this.Cache[$Resource] = Request-OperatorAccessToken -AzInvoker $this.AzInvoker -Resource $Resource

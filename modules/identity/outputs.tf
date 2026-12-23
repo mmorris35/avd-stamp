@@ -3,7 +3,12 @@ output "client_id" {
   value       = var.client_id
 }
 
-output "location_fence_enabled" {
-  description = "True when at least one allowed IP range is configured."
-  value       = length(var.allowed_ip_ranges) > 0
+output "stamp_admin_group_id" {
+  description = "Object id of the stamp-admin group, as given (recorded for plan and validate)."
+  value       = var.stamp_admin_group_id
+}
+
+output "profile" {
+  description = "Profile name, as given (recorded for plan and validate)."
+  value       = var.profile
 }

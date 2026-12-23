@@ -2,7 +2,8 @@
 # refusal with an offline twin; every threshold and name comes from data/gates.json. Nothing here writes anything.
 #
 # What this file reads, and who can edit it (rule 7):
-#   data/gates.json, data/breakglass.json, data/ca-templates.json, data/auth-strength.json, data/intune.json
+#   data/gates.json, data/breakglass.json, data/ca-templates.json, data/auth-strength.json, data/intune.json,
+#   data/live-seam.json (the known-unbuilt list), data/identity-fence.json, data/profiles.json (through signers/Signer.ps1)
 #                                 reviewed pull request only
 #   the operator's values file   the operator (never committed); a missing key refuses by name; emergency_group_id is
 #                                 cross-checked against the group found by name (J9)
@@ -156,15 +157,87 @@ function Assert-StateOutsideStamp {
     return $state
 }
 
+function Get-UnbuiltSignerNames {
+    # The signers data/live-seam.json known_unbuilt lists (path signers/<name>.ps1), as names. Callers wrap in @().
+    param([Parameter(Mandatory)] $Rules)
+    $prefix = [string] $Rules.signer_path_prefix; $suffix = [string] $Rules.signer_path_suffix
+    $out = @()
+    foreach ($k in @((Get-StampData 'live-seam').known_unbuilt)) {
+        $path = [string] (Get-ReadbackField -Object $k -Name 'path')
+        if ($path.StartsWith($prefix, [System.StringComparison]::Ordinal) -and $path.EndsWith($suffix, [System.StringComparison]::Ordinal)) { $out += $path.Substring($prefix.Length, $path.Length - $prefix.Length - $suffix.Length) }
+    }
+    return @($out)
+}
+
+function Get-FenceGapsLive {
+    # Gate (b): the fence read LIVE through the stamp identity (Policy.Read.All). Drift (N1) and a failed read (N2) refuse here
+    # for every profile; what comes back is the list of gap codes (empty when the fence is ON). Returns @{ gaps; status }.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)] $Readback)
+    $gaps = @()
+    $ranges = $null
+    try { $ranges = @(Get-FenceAllowedRanges -V $V) } catch [StampRefusal] { if ($_.Exception.Reason -eq 'fence-ranges-empty') { $gaps += 'fence-ranges-empty' } else { throw } }
+    try {
+        $policies = @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ })
+        $locations = @($Graph.ListNamedLocations() | Where-Object { $null -ne $_ })
+        $skus = @($Graph.ListSubscribedSkus() | Where-Object { $null -ne $_ })
+    } catch {
+        $ex = $_.Exception; while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+        throw (New-Refusal 'fence-unreadable' "refused: the identity location fence could not be read ($($ex.Message)); a failed read is never taken as 'no fence' (N2: Policy.Read.All, data/identity-fence.json graph.permission)")
+    }
+    $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges $ranges
+    Assert-FenceNoDrift -State $state
+    $licensed = Test-WorkloadIdentityLicence -Skus $skus
+    foreach ($g in @($state.gaps)) {
+        if ($g -eq 'fence-missing' -and -not $licensed) { $gaps += [string] (Get-FenceRules).licence.exception } else { $gaps += $g }
+    }
+    $Readback.counts.fence_status_on = $(if ($state.status -eq 'on') { 1 } else { 0 })
+    Write-StampLog "fence: reads '$($state.status)' (licence $(if ($licensed) { 'present' } else { 'ABSENT' }))$(if ($gaps.Count -gt 0) { "; gap(s): $($gaps -join ', ')" })"
+    return [ordered]@{ gaps = @($gaps); status = $state.status }
+}
+
+function Assert-FailClosed {
+    <#
+      .SYNOPSIS
+      J11 check 4 (data/gates.json fail_closed): while anything the identity rests on is unbuilt or unproven, every profile
+      except the relaxed one is refused by name, naming every gap: (a) the signer the values file names is on the known-unbuilt
+      list; (b) the location fence is not ON (read live); (c) the app or its service principal holds any credential beyond this
+      machine's signer certificate. The relaxed profile records the gaps as exceptions and proceeds.
+    #>
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)] $Identity)
+    $rules = (Get-GateRules).fail_closed
+    $profileName = [string] $V.profile
+    $relaxed = ($profileName -ceq [string] $rules.relaxed_profile)
+    $gaps = @()
+    # (a) the signer this run uses: the one the values file names (else the bootstrap default), allowed for the profile and built
+    $unbuilt = @(Get-UnbuiltSignerNames -Rules $rules)
+    $signer = [string] $(if ($V.ContainsKey('signer') -and $V['signer']) { $V['signer'] } else { (Get-StampData 'bootstrap').default_signer })
+    $signerOk = @(Get-AllowedSignerNames -ProfileName $profileName) -ccontains $signer -and $unbuilt -cnotcontains $signer
+    if (-not $signerOk) { $gaps += 'signer-unbuilt' }
+    Write-StampLog "signer '$signer' for profile '$profileName': $(if ($signerOk) { 'usable' } else { "not usable: not allowed for the profile, or listed unbuilt ($($rules.unbuilt_list))" })"
+    # (b) the fence
+    $fence = Get-FenceGapsLive -Graph $Clients.graph -V $V -ServicePrincipalId ([string] $Identity.service_principal_id) -Readback $Readback
+    $gaps += @($fence.gaps)
+    # (c) the credentials: exactly this machine's signer certificate, and nothing else anywhere (lib/identity/Bootstrap.ps1)
+    $credentials = $Identity.credentials
+    $Readback.counts.identity_extra_credentials = [int] $credentials.extra
+    if ([int] $credentials.extra -gt 0) { $gaps += 'identity-extra-credential' }
+    Write-StampLog "identity credentials: $($credentials.total) in all, $($credentials.extra) beyond this machine's signer certificate$(if ($credentials.kinds.Count -gt 0) { " ($($credentials.kinds -join ', '))" })"
+    foreach ($g in $gaps) { if (@($Readback.exceptions) -cnotcontains $g) { $Readback.exceptions = @($Readback.exceptions) + @($g) } }
+    if ($gaps.Count -eq 0) { Write-StampLog "fail-closed: no gap (signer built, fence on, credentials exact)"; return }
+    if ($relaxed) { Write-StampLog "fail-closed: profile '$profileName' is the relaxed profile ($($rules.relaxed_profile)); $($gaps.Count) gap(s) recorded as EXCEPTIONS and the plan proceeds: $($gaps -join ', ')"; return }
+    throw (New-Refusal ([string] $rules.refusal) "refused: profile '$profileName' is not the relaxed profile ($($rules.relaxed_profile)) and $($gaps.Count) gap(s) stand: $($gaps -join ', ') (data/gates.json fail_closed; design 14 [J2], 15.3). Nothing but personal-research proceeds while the TPM signer is unproven, the identity location fence is not on, or the app holds a credential beyond this machine's")
+}
+
 function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
-    # operator, name conflicts. Each refuses by name.
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
+    # operator, name conflicts, then (J11) the fail-closed gate over the identity stamp plan resolved. Each refuses by name.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)] $Identity)
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
     Assert-StateOutsideStamp -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null
     Assert-OperatorInStampAdminGroup -Graph $Clients.graph -V $V
     Assert-NoNameConflicts -Graph $Clients.graph -Current $Current
-    $Readback.counts.gates_passed = 6
+    Assert-FailClosed -Clients $Clients -V $V -Readback $Readback -Identity $Identity
+    $Readback.counts.gates_passed = 7
 }

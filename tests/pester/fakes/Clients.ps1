@@ -52,7 +52,7 @@ function New-FakeState {
         # @odata.type values /users/{id}/authentication/methods returns; the password a POST /users carried is NEVER
         # stored, only its length. ca_policies: /identity/conditionalAccess/policies rows (id, displayName, state,
         # conditions.users.excludeGroups). auth_strengths: /policies/authenticationStrengthPolicies rows (id, displayName,
-        # allowedCombinations). operator_scopes: the scp claim of the operator's delegated token.
+        # allowedCombinations). az_scopes and the signin_* fields: the operator token scopes (J12, below).
         groups              = @()
         # devices: /devices rows (id, deviceId, displayName, trustType, operatingSystem); the fake apply registers the stamp VM's device (J9).
         devices             = @()
@@ -64,7 +64,23 @@ function New-FakeState {
         # rows (id, name, settings[].settingInstance{settingDefinitionId, choiceSettingValue.value | simpleSettingValue.value}, assignments).
         compliance_policies = @()
         configuration_policies = @()
-        operator_scopes     = @('Group.Read.All', 'User.Create', 'Group.ReadWrite.All', 'GroupMember.ReadWrite.All', 'UserAuthenticationMethod.Read.All', 'RoleManagement.ReadWrite.Directory', 'RoleAssignmentSchedule.Read.Directory', 'RoleEligibilitySchedule.Read.Directory')
+        # J12: the fakes tell the truth about scopes. az_scopes is the Azure CLI's FIXED Graph scope set (the fixture; published,
+        # not read from our tenant): the token the CLI gives (graph) carries exactly it. The operator's OWN Graph sign-in
+        # (graph_operator) grants what the verb declared (signin_requested, set by stamp.ps1 through the signin client), minus
+        # signin_consent_denied, plus signin_extra_scopes (an earlier consent), plus openid and profile; it happens lazily, on
+        # the first call that needs it (signin_count). signin_mode 'az' is the OLD wiring twin: every operator call gets the CLI's
+        # scopes. signin_force_requested stands in for the declaration (the lazy-choice twin).
+        az_scopes           = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'fixtures' 'live-clients' 'az-cli-graph-scopes.json') -Raw | ConvertFrom-Json).scopes)
+        signin_mode         = 'browser'
+        signin_other_account = $false   # the operator consents in the browser as someone else: refused after the consent
+        signin_answered     = $false
+        signin_verb         = $null
+        signin_requested    = $null
+        signin_force_requested = $null
+        signin_consent_denied = @()
+        signin_extra_scopes = @()
+        signin_count        = 0
+        token_calls         = @()
         operator_object_id  = '77777777-7777-7777-7777-777777777777'
         # role_assignments: /roleManagement/directory/roleAssignmentScheduleInstances rows (principalId, roleDefinitionId,
         # directoryScopeId, assignmentType Assigned|Activated, endDateTime or null). The operator holds GA, permanent.
@@ -115,6 +131,13 @@ function New-FakeState {
         storage_accounts    = @()
         blob_services       = [ordered]@{}
         containers          = [ordered]@{}
+        # J11: the identity location fence. named_locations: /identity/conditionalAccess/namedLocations rows (id, displayName,
+        # isTrusted, ipRanges[].cidrAddress); the fence policy bootstrap creates lands in ca_policies with its full conditions.
+        # list_named_locations_throws models a 403 on the stamp identity's read (the N2 twin).
+        named_locations     = @()
+        # federated_credentials: rows (app = the application object id, id, name) of /applications/{id}/federatedIdentityCredentials.
+        federated_credentials = @()
+        list_named_locations_throws = $false
     }
     $state.azure_role_assignments = @([ordered]@{ id = '/subscriptions/44444444-4444-4444-4444-444444444444/providers/Microsoft.Authorization/roleAssignments/0f0f0f0f-0000-4000-8000-0000000000aa'; name = '0f0f0f0f-0000-4000-8000-0000000000aa'; properties = [ordered]@{ roleDefinitionId = '/subscriptions/44444444-4444-4444-4444-444444444444/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'; principalId = [string] $state.operator_object_id; principalType = 'User'; scope = '/subscriptions/44444444-4444-4444-4444-444444444444' } })
     $env:STAMP_FAKE_STATE_DIR = $Dir
@@ -153,6 +176,11 @@ function New-FakeClients {
     $graph | Add-Member ScriptMethod ListConditionalAccessPolicies { @((Read-FakeState).ca_policies) }
     # GET /policies/authenticationStrengthPolicies : the value array (id, displayName, allowedCombinations).
     $graph | Add-Member ScriptMethod ListAuthenticationStrengthPolicies { @((Read-FakeState).auth_strengths) }
+    # GET /identity/conditionalAccess/namedLocations : the value array (id, displayName, isTrusted, ipRanges). J11.
+    $graph | Add-Member ScriptMethod ListNamedLocations {
+        $s = Read-FakeState
+        if ($s.list_named_locations_throws) { throw 'fake: GET identity/conditionalAccess/namedLocations failed (403 Authorization_RequestDenied)' }
+        @($(if ($s.Contains('named_locations')) { $s.named_locations } else { @() })) }
     # GET /groups/{id} : the group, or $null (404).
     $graph | Add-Member ScriptMethod GetGroup { param($id) $g = @((Read-FakeState).groups | Where-Object { $_.id -eq $id }); if ($g.Count -eq 1) { $g[0] } else { $null } }
     # GET /devices?$filter=displayName eq '<name>' : the rows (id, deviceId, displayName).
@@ -200,7 +228,7 @@ function New-FakeClients {
 
     # The operator's DELEGATED Graph client (break-glass). It has no delete method at all: the stamp never deletes these.
     $operator = [pscustomobject]@{ kind = 'fake'; name = 'OperatorGraph' }
-    $operator | Add-Member ScriptMethod GetScopes { @((Read-FakeState).operator_scopes) }
+    $operator | Add-Member ScriptMethod GetScopes { @(Get-FakeSignInScopes) }
     $operator | Add-Member ScriptMethod GetDefaultDomain { (Read-FakeState).organization.default_domain }
     $operator | Add-Member ScriptMethod FindGroupByDisplayName { param($name) @((Read-FakeState).groups | Where-Object { $_.displayName -eq $name }) }
     # GET /groups/{id}/members : directoryObject rows (id).
@@ -389,6 +417,17 @@ function New-FakeClients {
     $bootstrap | Add-Member ScriptMethod Invoke { param([string] $Method, [string] $Url, [string] $BodyJson) Invoke-FakeBootstrapRequest -Method $Method -Url $Url -BodyJson $BodyJson }
     $bootstrap | Add-Member ScriptMethod List { param([string] $Url) @((Invoke-FakeBootstrapRequest -Method 'GET' -Url $Url -BodyJson $null).value) }
     $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
+    $bootstrap | Add-Member ScriptMethod GetScopes { param([string] $Url)
+        # J12: the scopes of the token that would serve this URL, by the same data prefix rule as the live client.
+        if ((Resolve-FakeBootstrapResource -Url $Url) -ceq [string] (Get-StampData 'live-clients').operator.signin_resource) { return @(Get-FakeSignInScopes) }
+        return @((Read-FakeState).az_scopes) }
+    # J12: the operator's own Graph sign-in, the surface of lib/clients/OperatorSignIn.ps1 New-OperatorGraphSignInProvider:
+    # Request(verb, scopes) declares what the run asks for; Count() is the number of browser sign-ins so far.
+    $signin = [pscustomobject]@{ kind = 'fake'; name = 'OperatorSignIn' }
+    $signin | Add-Member ScriptMethod Request { param([string] $Verb, [string[]] $Scopes) $s = Read-FakeState; $s.signin_verb = $Verb; $s.signin_requested = @($Scopes); Save-FakeState $s }
+    $signin | Add-Member ScriptMethod Count { [int] (Read-FakeState).signin_count }
+    $signin | Add-Member ScriptMethod Consented { $s = Read-FakeState; [int] $s.signin_count -gt 0 -or [bool] $s.signin_answered }
+    $signin | Add-Member ScriptMethod Identity { $s = Read-FakeState; if ([int] $s.signin_count -eq 0) { return $null }; @{ tid = [string] $s.organization.tenant_id; oid = [string] $s.operator_object_id; appid = [string] (Get-StampData 'operator-signin').client_id } }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
     # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
@@ -398,7 +437,47 @@ function New-FakeClients {
         if ($held) { return (Find-FakeSignerPair -AnyOf $held) }
         if ($create) { return (New-FakeSignerPair) }
         throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key' }
-    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock }
+    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; signin = $signin }
+}
+
+function Resolve-FakeBootstrapResource {
+    # The live rule (lib/identity/BootstrapClient.ps1 Resolve-BootstrapResource) over data/bootstrap-client.json, so the fake
+    # and the live client can never disagree about which token a URL uses.
+    param([Parameter(Mandatory)][string] $Url)
+    return [string] (Resolve-BootstrapResource -Url $Url -Rules (Get-StampData 'bootstrap-client'))
+}
+
+function Get-FakeSignInScopes {
+    # What the operator's token carries. Old wiring twin (signin_mode az): the CLI's fixed set. Otherwise the browser sign-in:
+    # refused by name if the verb declared nothing; the first call counts as the one browser sign-in; granted = declared minus
+    # denied plus extra plus openid and profile. Callers wrap in @().
+    $s = Read-FakeState
+    if ([string] $s.signin_mode -eq 'az') { return @($s.az_scopes) }
+    $requested = if ($null -ne $s.signin_force_requested) { @($s.signin_force_requested) } else { $s.signin_requested }
+    if ($null -eq $requested -or @($requested).Count -eq 0) { throw (New-Refusal 'signin-scopes-undeclared' 'refused: the verb did not declare the delegated scopes this run needs before its first Graph call; no sign-in is started') }
+    if ([bool] $s.signin_other_account) {
+        # The operator consents, then the account check refuses: a code came back, nothing was accepted.
+        $s.signin_answered = $true; Save-FakeState $s
+        throw (New-Refusal 'signin-account-mismatch' 'refused: the account signed in to the browser is not the one behind the current az login (oid differs)')
+    }
+    if ([int] $s.signin_count -eq 0) {
+        $s.signin_count = 1
+        $s.calls += @("browser sign-in: $($s.signin_verb) $(@($requested) -join ' ')")
+        Save-FakeState $s
+    }
+    $granted = @(@($requested) | Where-Object { $_ -cnotin @($s.signin_consent_denied) }) + @($s.signin_extra_scopes) + @((Get-StampData 'operator-signin').openid_scopes)
+    return @($granted | Select-Object -Unique)
+}
+
+function Register-FakeBootstrapCall {
+    # J12 check 6: every bootstrap request's token resource is recorded (token_calls), and a request that needs the operator's
+    # own sign-in triggers it lazily, as the live transport does when it asks the provider for the token.
+    param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url)
+    $resource = Resolve-FakeBootstrapResource -Url $Url
+    $s = Read-FakeState
+    $s.token_calls += @("$resource $Method $(($Url -split '\?')[0])")
+    Save-FakeState $s
+    if ($resource -ceq [string] (Get-StampData 'live-clients').operator.signin_resource) { $null = Get-FakeSignInScopes }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }
@@ -470,6 +549,7 @@ function Invoke-FakeBootstrapRequest {
     # Graph and ARM, the subset stamp bootstrap and the plan-time identity check use (lib/identity/Bootstrap.ps1, BootstrapPlan.ps1).
     # Responses are pscustomobjects as the live client returns them; anything unexpected throws by URL.
     param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url, [AllowNull()][AllowEmptyString()][string] $BodyJson)
+    Register-FakeBootstrapCall -Method $Method -Url $Url
     $s = Read-FakeState
     $body = if ($BodyJson) { $BodyJson | ConvertFrom-Json -AsHashtable -Depth 20 } else { $null }
     $path = ($Url -split '\?')[0]
@@ -498,6 +578,12 @@ function Invoke-FakeBootstrapRequest {
             $s.apps = @($s.apps) + @($app); & $write "POST applications $($app.id)"
             return [pscustomobject] $app
         }
+        "^GET $G/servicePrincipals/([^/]+)$" {
+            $hit = @($s.sps | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            return [pscustomobject] $hit[0]
+        }
+        "^GET $G/applications/([^/]+)/federatedIdentityCredentials$" { $app = $Matches[1]; return (& $out @($s.federated_credentials | Where-Object { $_.app -ceq $app })) }
         "^POST $G/servicePrincipals$" {
             $app = @($s.apps | Where-Object { $_.appId -eq [string] $body.appId })
             if ($app.Count -ne 1) { throw "fake bootstrap: no application with appId $($body.appId)" }
@@ -535,6 +621,31 @@ function Invoke-FakeBootstrapRequest {
             return (& $out $rows)
         }
         "^GET $G/me$" { return [pscustomobject]@{ id = [string] $s.operator_object_id } }
+        "^GET $G/subscribedSkus$" { return (& $out @($s.subscribed_skus)) }
+        "^GET $G/identity/conditionalAccess/namedLocations$" { return (& $out @($(if ($s.Contains('named_locations')) { $s.named_locations } else { @() }) | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter })) }
+        "^POST $G/identity/conditionalAccess/namedLocations$" {
+            $loc = [ordered]@{ id = [guid]::NewGuid().ToString(); '@odata.type' = [string] $body['@odata.type']; displayName = [string] $body.displayName; isTrusted = [bool] $body.isTrusted; ipRanges = @($body.ipRanges) }
+            $s.named_locations = @($(if ($s.Contains('named_locations')) { $s.named_locations } else { @() })) + @($loc); & $write "POST namedLocations $($loc.id)"
+            return [pscustomobject] $loc
+        }
+        "^GET $G/identity/conditionalAccess/policies$" { return (& $out @($s.ca_policies | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter })) }
+        "^GET $G/identity/conditionalAccess/policies/([^/]+)$" {
+            $hit = @($s.ca_policies | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            return [pscustomobject] $hit[0]
+        }
+        "^POST $G/identity/conditionalAccess/policies$" {
+            $pol = [ordered]@{ id = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; state = [string] $body.state; conditions = $body.conditions; grantControls = $body.grantControls }
+            $s.ca_policies = @($s.ca_policies) + @($pol); & $write "POST conditionalAccess/policies $($pol.id)"
+            return [pscustomobject] $pol
+        }
+        "^PATCH $G/identity/conditionalAccess/policies/([^/]+)$" {
+            $hit = @($s.ca_policies | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            foreach ($k in $body.Keys) { $hit[0][$k] = $body[$k] }
+            & $write "PATCH conditionalAccess/policies/$($Matches[1]) $(@($body.Keys) -join ',')"
+            return $null
+        }
         "^GET $G/groups$" { return (& $out @($s.groups | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter } | ForEach-Object { [ordered]@{ id = $_.id; displayName = $_.displayName; mailNickname = $_.mailNickname; securityEnabled = $_.securityEnabled; mailEnabled = $false } })) }
         "^POST $G/groups$" {
             $g = [ordered]@{ id = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; mailNickname = [string] $body.mailNickname; securityEnabled = [bool] $body.securityEnabled; members = @() }
@@ -751,6 +862,9 @@ function Add-FakeStampTenant {
     $s.role_assignments = @($s.role_assignments) + @($members | ForEach-Object { @{ principalId = $_; roleDefinitionId = $gaId; directoryScopeId = '/'; assignmentType = 'Assigned'; endDateTime = $null } })
     $plans = @($gates.licences.required_service_plans.Keys) + @($gates.licences.any_of_service_plans.plans.Keys)
     $s.subscribed_skus = @([ordered]@{ skuId = 'e0000000-0000-0000-0000-000000000001'; skuPartNumber = 'EXAMPLE_E5'; capabilityStatus = [string] $gates.licences.capability_status; prepaidUnits = @{ enabled = 5; suspended = 0; warning = 0 }; consumedUnits = 1; servicePlans = @($plans | ForEach-Object { @{ servicePlanName = $_; servicePlanId = [string] $(if ($gates.licences.required_service_plans.ContainsKey($_)) { $gates.licences.required_service_plans[$_].service_plan_id } else { $gates.licences.any_of_service_plans.plans[$_].service_plan_id }); provisioningStatus = [string] $gates.licences.provisioning_status; appliesTo = 'User' } }) })
+    # J11: the Workload ID Premium SKU the identity location fence needs (data/fleet-identity.json workload_identity_licence, first part number).
+    $wid = (Get-StampData 'fleet-identity').workload_identity_licence
+    $s.subscribed_skus += @([ordered]@{ skuId = 'e0000000-0000-0000-0000-000000000002'; skuPartNumber = [string] $wid.sku_part_numbers[0]; capabilityStatus = [string] $wid.capability_status; prepaidUnits = @{ enabled = 5; suspended = 0; warning = 0 }; consumedUnits = 1; servicePlans = @() })
     # A break-glass sign-in test one day ago for each member (inside the data cadence), with no Conditional Access evaluated (excluded).
     $now = (Get-FakeClockBase).AddSeconds([int] $s.clock_seconds)
     $s.sign_ins = @($s.sign_ins) + @($members | ForEach-Object { [ordered]@{ id = [guid]::NewGuid().ToString(); createdDateTime = $now.AddDays(-1).ToString('o'); userId = $_; status = @{ errorCode = 0 }; appliedConditionalAccessPolicies = @() } })

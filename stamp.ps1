@@ -3,8 +3,10 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create]
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-EnableFence]
   verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass
+  bootstrap -EnableFence switches the identity location fence from report-only to on (J11; a separate typed step, after
+  a sign-in from inside the allowed ranges is proven). Every run ends with EXCEPTIONS (n): the gaps it proceeded with.
   breakglass discovers the emergency-access group and its members under the OPERATOR's delegated sign-in and reports
   counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
@@ -16,7 +18,8 @@
 param(
     [Parameter(Position = 0)][string] $Verb,
     [string] $Values = (Join-Path '.stamp' 'values.json'),
-    [switch] $Create
+    [switch] $Create,
+    [switch] $EnableFence
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -72,21 +75,30 @@ function Get-LatestPlanRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass)
-    # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
-    # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
-    Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $EnableIdentityFence)
+    # [J2-2] the operator's state directory must resolve outside the repo tree (J11: the old local prior-records key is gone; the
+    # singleton prior records live in the state storage account, lib/Singletons.ps1).
     $stateDir = Resolve-PriorRecordsDir -Dir $V.state_dir
     $account = [string] $V.state_storage_account
     $current = Get-CurrentStampRecord -StateDir $stateDir
+
+    # J12: the verbs that run on the operator's OWN Graph sign-in declare, from data and before their first call, exactly the
+    # delegated scopes this run may need (lib/clients/OperatorSignIn.ps1 Get-OperatorSignInScopes). The browser opens lazily,
+    # on the first call that needs the token; a run that never needs it opens none.
+    if ($Verb -eq 'breakglass') { $Clients.signin.Request("stamp $Verb", @(Get-OperatorSignInScopes -Verb 'breakglass' -Create:$CreateBreakGlass)) }
+    if ($Verb -eq 'bootstrap') { $Clients.signin.Request("stamp $Verb", @(Get-OperatorSignInScopes -Verb 'bootstrap')) }
 
     switch ($Verb) {
         'plan' {
             # J10 check 2: client_id resolves to exactly one app registration carrying the data display name and this signer's
             # certificate (lib/identity/Bootstrap.ps1), read under the operator's sign-in; then J7 check 1: the plan-time
             # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
-            Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback | Out-Null
-            Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
+            # Design 15.3 first: a stamped profile never changes without stamp undo; this is a values-and-record check, before any read.
+            if ($current -and $current.profile -ne $V.profile) {
+                throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
+            }
+            $identity = Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback
+            Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current -Identity $identity
             Write-SingletonPlanNotes -Graph $Clients.graph -FirstApply:($null -eq $current)
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
@@ -98,9 +110,6 @@ function Invoke-StampVerb {
                 foreach ($line in @(Get-CaStateChangeLines -Changes $caChanges)) { Write-StampLog "plan summary: $line" }
                 $Readback.counts.ca_policies_changing_state = $caChanges.Count
                 $from = if ($current) { [string] $current.mode } else { $null }
-                if ($current -and $current.profile -ne $V.profile) {
-                    throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
-                }
                 if ($from -ne $V.mode) {
                     $Readback.mode_change = [ordered]@{ from = $from; to = [string] $V.mode }
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
@@ -187,7 +196,7 @@ function Invoke-StampVerb {
         'bootstrap' {
             # J10 (design 14 "Bootstrap"): the stamp identity, created or completed under the OPERATOR's delegated sign-in, outside
             # the stamp's state: account guard, tenant check, signer, plan, read-back (lib/identity/Bootstrap.ps1).
-            Invoke-StampBootstrap -Clients $Clients -V $V -Readback $Readback | Out-Null
+            Invoke-StampBootstrap -Clients $Clients -V $V -Readback $Readback -EnableFence:$EnableIdentityFence | Out-Null
         }
         'breakglass' {
             # Under the operator's delegated sign-in (NB5), outside state: discover, create what is missing with -Create, read methods back.
@@ -231,7 +240,9 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -EnableIdentityFence:$EnableFence
+    # Design 11: every run says what it proceeded with. Codes only (data/gates.json fail_closed, data/identity-fence.json).
+    Write-StampLog "EXCEPTIONS ($(@($readback.exceptions).Count))$(if (@($readback.exceptions).Count -gt 0) { ": $(@($readback.exceptions) -join ', ')" })"
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     $bundle = Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $path
@@ -249,5 +260,10 @@ try {
         if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed'; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 1
     }
+}
+# J12 check 8: once the operator consented, also when the sign-in was then refused, the run says, in words from data, that the
+# consent stays in the tenant and where to remove it.
+if ($null -ne $clients -and $clients.ContainsKey('signin') -and $clients.signin.Consented()) {
+    foreach ($line in @(Get-OperatorSignInAfterText)) { Write-Information -MessageData "[stamp] $line" -InformationAction Continue }
 }
 exit $exit

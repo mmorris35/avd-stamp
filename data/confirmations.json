@@ -1,5 +1,5 @@
 {
-  "comment": "Typed confirmation phrases (design v1k sections 3.2, 3.3, 15.1). Nobody types a tenant domain or id: every verb that changes the tenant compares the tenant id Graph returns with the values file's tenant_id, refuses by name when they differ, and prints the domain and id (lib/Confirm.ps1 Assert-ValuesTenant). bootstrap asks nothing; apply asks for its own word after the plan summary; undo and enforce each need their own phrase. Every phrase has a prompt of the same name that says in plain words what will happen; the instruction line and the phrase itself follow on their own lines, then the entry prompt. cycle is the text cycle.ps1 -Live shows before it asks for the undo phrase. Phrases are compared after trimming, case-sensitively.",
+  "comment": "Typed confirmation phrases (design v1k sections 3.2, 3.3, 15.1). Nobody types a tenant domain or id: every verb that changes the tenant compares the tenant id Graph returns with the values file's tenant_id, refuses by name when they differ, and prints the domain and id (lib/Confirm.ps1 Assert-ValuesTenant). bootstrap asks nothing; apply asks for its own word after the plan summary; undo and enforce each need their own phrase. Every phrase has a prompt of the same name that says in plain words what will happen; the instruction line and the phrase itself follow on their own lines, then the entry prompt. cycle is the text cycle.ps1 -Live shows before it asks for the undo phrase. Phrases are compared after trimming, case-sensitively. enable_identity_fence (J11): stamp bootstrap -EnableFence switches the workload-identity location fence from report-only to on (data/identity-fence.json enable).",
   "phrases": {
     "apply": "yes",
     "enable_location_policy": "yes",
@@ -8,6 +8,7 @@
     "enforce_without_signin_evidence": "enforce without sign-in evidence",
     "undo_customer_enclave": "destroy customer enclave",
     "undo_leaves_no_mfa": "leave this tenant without MFA",
+    "enable_identity_fence": "enable the identity location fence",
     "record_setting_as_found": "it was off before the stamp"
   },
   "prompts": {
@@ -18,6 +19,7 @@
     "enforce_without_signin_evidence": "The sign-in logs could not be read, so nothing shows that the rules would let you in.",
     "undo_customer_enclave": "This tenant is a customer enclave. Undo destroys it.",
     "undo_leaves_no_mfa": "After this undo, nothing in this tenant will require a second sign-in step (MFA).",
+    "enable_identity_fence": "This turns the workload-identity location fence on in the tenant named above: sign-ins by the stamp's own identity from outside the allowed locations will be blocked, not just reported.",
     "record_setting_as_found": "Security Defaults, Microsoft's basic sign-in protection, is already off in this tenant. That is normal when a tenant has its own sign-in rules. Type the line below only if it was off before the stamp first ran here: the stamp keeps that as the value to leave behind, so undo will leave it off. If you don't know, stop, because an earlier run may have turned it off.",
     "cycle": [
       "This runs one full test cycle in the tenant above, in five steps:",

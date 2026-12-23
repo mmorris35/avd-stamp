@@ -1,5 +1,5 @@
 {
-  "comment": "Rules for the plan-time gates, the enforce gate, undo, verify-clean and the run bundle (design v1m sections 3.2(c), 3.3, 9, 18.1, 18.4 NB1; job J7). Every threshold, window, accepted value, header and stage here is data: the wrapper (lib/gates, lib/undo, lib/readback) and the root module read this file and hold no literal of their own. Read on 2026-12-21.",
+  "comment": "Rules for the plan-time gates, the enforce gate, undo, verify-clean and the run bundle (design v1m sections 3.2(c), 3.3, 9, 18.1, 18.4 NB1; job J7; J11 fail_closed). Every threshold, window, accepted value, header and stage here is data: the wrapper (lib/gates, lib/undo, lib/readback) and the root module read this file and hold no literal of their own. Read on 2026-12-21.",
   "schema_version": 1,
   "values_keys": {
     "comment": "Keys the gates read from the operator's values file, by gate. A missing key is a named refusal (values-missing-key).",
@@ -7,7 +7,8 @@
     "emergency_group": ["emergency_group_id"],
     "operator": ["stamp_admin_group_id", "operator_user_object_id"],
     "enforce": ["device_group_id", "vm_device_ids"],
-    "verify_clean": ["resource_group_name"]
+    "verify_clean": ["resource_group_name"],
+    "fail_closed": ["allowed_ip_ranges"]
   },
   "account_guard": {
     "comment": "Design 18.1 D1 (the J-carry): before the typed confirmation, the signed-in account (az account show: tenantId and id) must equal the values file's tenant_id AND subscription_id, or the run refuses naming both.",
@@ -32,6 +33,15 @@
         "Entra_Identity_Governance": { "name": "Microsoft Entra ID Governance", "service_plan_id": "e866a266-3cff-43a3-acca-0c90a7e00c8b" }
       }
     }
+  },
+  "fail_closed": {
+    "comment": "J11 check 4 (design 14 [J2], 15.3, 18.4 fail-safe profile rule: 'the relaxed path is the exact match profile == personal-research, and everything else takes the strict path'). stamp plan evaluates three gaps and, for every profile except relaxed_profile, refuses by name (refusal) naming all of them: (a) signer-unbuilt: the signer the values file names (signers/Signer.ps1 holds the profile's signer rule) is on data/live-seam.json known_unbuilt; (b) the identity location fence read live (data/identity-fence.json; the stamp identity's Policy.Read.All) is not ON: fence-missing, fence-report-only, fence-disabled, fence-ranges-empty (no allowed_ip_ranges in the values file), or the licence exception workload-identity-ca-not-available-licence when the tenant has no Workload ID Premium (read from subscribedSkus first) and no fence exists; (c) identity-extra-credential: the identity's credentials are not EXACTLY this machine's signer certificate, counting the app's certificates, secrets and federated credentials and the service principal's own certificates and secrets (B2: any of them still signs in from another machine). The relaxed profile records each gap in the read-back exceptions, prints EXCEPTIONS (n) and proceeds. Not gaps but refusals for EVERY profile: a fence that exists and drifts from data (fence-target-differs, fence-location-differs, fence-ranges-differ, fence-grant-differs, fence-conditions-differ, fence-ambiguous; N1, never corrected) and a fence read that fails (fence-unreadable; N2: a 403 is never read as 'no fence').",
+    "relaxed_profile": "personal-research",
+    "unbuilt_list": "data/live-seam.json known_unbuilt",
+    "signer_path_prefix": "signers/",
+    "signer_path_suffix": ".ps1",
+    "refusal": "fail-closed",
+    "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/workload-identity"
   },
   "name_conflicts": {
     "comment": "Design 3.5: before the first apply, an existing object carrying a name the stamp would create is a named refusal (never imported). Once something is stamped (current record present) the stamp's own objects are expected and the check is skipped, logged.",
