@@ -21,6 +21,8 @@ function Invoke-Undo {
     $graph = $Clients.graph
     $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
 
+    Assert-NoReservedNames -Graph $graph   # before any prompt or change: step 1 would refuse on it only after a terraform apply
+
     # 4b / W4: the print BEFORE the confirmation, from reads (a missing record refuses here, before anything changes).
     $protection = Get-ProtectionRemaining -Graph $graph -Storage $Clients.storage -Account $Account -Readback $Readback
     if (-not $protection.mfa_remains) {

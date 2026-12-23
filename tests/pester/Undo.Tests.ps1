@@ -17,6 +17,37 @@ BeforeAll {
     function Get-CallIndex { param([string[]] $Calls, [string] $Like) $i = @(0..([math]::Max($Calls.Count - 1, 0)) | Where-Object { $Calls.Count -gt 0 -and $Calls[$_] -like $Like }); if ($i.Count -gt 0) { $i[0] } else { -1 } }
 }
 
+Describe 'a policy that is not the stamp''s but starts with its reserved name (first live apply)' {
+    It 'made after plan: apply refuses by name before the typed yes; made after apply: undo refuses by name before any change; renamed: both work' {
+        $w = New-TestWorld
+        $mine = @{ id = 'ffffffff-0000-0000-0000-000000000003'; displayName = 'stamp: my own policy'; state = 'enabled'; conditions = @{ users = @{ excludeGroups = @() } } }
+        $add = { param($s) $s.ca_policies = @($s.ca_policies) + @($mine) }
+        $rename = { param($s) foreach ($p in $s.ca_policies) { if ($p.id -eq $mine.id) { $p.displayName = 'my own policy' } } }
+        $writes = { @((Read-FakeState).calls | Where-Object { $_ -match '^(terraform|tfvar|PATCH|POST|PUT|DELETE)' }).Count }
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        Edit-FakeState $add
+        $n = & $writes
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'reserved-name'
+        & $writes | Should -Be $n
+        Edit-FakeState $rename
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.id -eq $mine.id) { $p.displayName = 'stamp: my own policy' } } }
+        $n = & $writes
+        $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'reserved-name'
+        $r.output | Should -Match "'stamp: my own policy'"
+        & $writes | Should -Be $n
+        Edit-FakeState $rename
+        (Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped).exit | Should -Be 0
+        $left = @((Read-FakeState).ca_policies)
+        $left.Count | Should -Be 1
+        $left[0].displayName | Should -Be 'my own policy'
+        $left[0].state | Should -Be 'enabled' -Because 'the stamp never touches a policy that is not its own'
+    }
+}
+
 Describe 'undo after enforce: the reverse order (check 4, end-to-end)' {
     BeforeAll { $script:w = Initialize-EnforcedWorld; $script:before = @((Read-FakeState).calls).Count }
     It 'undo passes, and the calls run CA report-only (through Terraform) -> SD restore -> Intune unassign -> destroy (identity stage, then all)' {

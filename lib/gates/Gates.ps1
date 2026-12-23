@@ -128,6 +128,21 @@ function Get-StampDisplayNames {
     return @($names)
 }
 
+function Assert-NoReservedNames {
+    # The stamp's name prefix is reserved: apply, undo, readback and verify-clean take every Conditional Access and Intune policy
+    # that starts with it as the stamp's own. One that isn't the stamp's is refused by display name before anything changes: left
+    # there it stops apply, and stops undo after everything has been made (first live apply, 2026-12-22).
+    param([Parameter(Mandatory)] $Graph)
+    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
+    $ours = @(Get-StampDisplayNames)
+    $held = @()
+    $held += @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ kind = 'conditional-access-policy'; name = [string] (Get-ReadbackField -Object $_ -Name 'displayName') } })
+    $held += @($Graph.ListCompliancePolicies() | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ kind = 'intune-compliance'; name = [string] (Get-ReadbackField -Object $_ -Name 'displayName') } })
+    $held += @($Graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ kind = 'intune-catalog'; name = [string] (Get-ReadbackField -Object $_ -Name 'name') } })
+    $foreign = @($held | Where-Object { $h = $_; $h.name.StartsWith($prefix, [System.StringComparison]::Ordinal) -and @($ours | Where-Object { $_.kind -eq $h.kind -and $_.name -ceq $h.name }).Count -eq 0 })
+    if ($foreign.Count -gt 0) { throw (New-Refusal 'reserved-name' "refused: $($foreign.Count) existing polic$(if ($foreign.Count -eq 1) { 'y starts' } else { 'ies start' }) with '$prefix' and the stamp did not make $(if ($foreign.Count -eq 1) { 'it' } else { 'them' }): $(@($foreign | ForEach-Object { "$($_.kind) '$($_.name)'" }) -join '; '). The stamp treats every policy with that start as its own. Rename $(if ($foreign.Count -eq 1) { 'it' } else { 'them' }) (what a policy does isn't changed by its name) and run this again. Nothing was changed. If an older version of the stamp made it, undo with that version") }
+}
+
 function Assert-NoNameConflicts {
     # Design 3.5: before the first apply, an existing object carrying a stamp name is a named refusal (never imported).
     param([Parameter(Mandatory)] $Graph, [AllowNull()] $Current)
@@ -158,13 +173,14 @@ function Assert-StateOutsideStamp {
 
 function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
-    # operator, name conflicts. Each refuses by name.
+    # operator, reserved names, name conflicts. Each refuses by name.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
     Assert-StateOutsideStamp -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null
     Assert-OperatorInStampAdminGroup -Graph $Clients.graph -V $V
+    Assert-NoReservedNames -Graph $Clients.graph
     Assert-NoNameConflicts -Graph $Clients.graph -Current $Current
     $Readback.counts.gates_passed = 6
 }
