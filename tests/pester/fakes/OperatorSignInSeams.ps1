@@ -57,7 +57,8 @@ $script:FakeBrowserScript = {
             'second-post' {
                 $null = $Shared.lines.Add((Send-Raw '127.0.0.1' $port (& $post $valid)))
                 Start-Sleep -Milliseconds 300
-                try { $null = $Shared.lines.Add((Send-Raw '127.0.0.1' $port (& $post $valid))) } catch { $null = $Shared.lines.Add("second: $($_.Exception.GetType().Name)") }
+                try { $null = $Shared.lines.Add((Send-Raw '127.0.0.1' $port (& $post $valid))) }
+                catch { $e = $_.Exception; while ($null -ne $e.InnerException -and $e -isnot [System.Net.Sockets.SocketException]) { $e = $e.InnerException }; $null = $Shared.lines.Add("second: $($e.GetType().Name)") }
             }
             'silent' { }
         }

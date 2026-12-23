@@ -435,8 +435,9 @@ Describe 'check 9: s3-spike/Test-S3OperatorSignIn.ps1 offline, through the same 
     It 'signs in with Policy.Read.All only, prints the scope names, the tid and appid results and the policy COUNT, PASS per step, exit 0; never a token' {
         $w = New-TestWorld
         $pwsh = (Get-Process -Id $PID).Path
-        $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 's3-spike' 'Test-S3OperatorSignIn.ps1') -Values $w.values -Seams (Join-Path $PSScriptRoot 'fakes' 'OperatorSignInSeams.ps1') 2>&1 | ForEach-Object { "$_" }
-        $code = $LASTEXITCODE
+        $saved = $env:STAMP_FAKE_CLIENTS
+        try { $env:STAMP_FAKE_CLIENTS = $null; $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 's3-spike' 'Test-S3OperatorSignIn.ps1') -Values $w.values -Seams (Join-Path $PSScriptRoot 'fakes' 'OperatorSignInSeams.ps1') 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE }
+        finally { $env:STAMP_FAKE_CLIENTS = $saved }
         $text = $out -join "`n"
         $code | Should -Be 0 -Because $text
         $text | Should -Match 'S3 PASS scopes .*Policy\.Read\.All'
@@ -452,9 +453,16 @@ Describe 'check 9: s3-spike/Test-S3OperatorSignIn.ps1 offline, through the same 
     It 'twin: a seams file outside tests/pester/fakes is refused by name and exits non-zero; a missing values file exits non-zero' {
         $w = New-TestWorld
         $pwsh = (Get-Process -Id $PID).Path
-        $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 's3-spike' 'Test-S3OperatorSignIn.ps1') -Values $w.values -Seams (Join-Path $w.root 'seams.ps1') 2>&1 | ForEach-Object { "$_" }
-        $LASTEXITCODE | Should -Not -Be 0
-        ($out -join "`n") | Should -Match 'seams-outside-fakes'
+        $saved = $env:STAMP_FAKE_CLIENTS
+        try {
+            $env:STAMP_FAKE_CLIENTS = $null
+            $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 's3-spike' 'Test-S3OperatorSignIn.ps1') -Values $w.values -Seams (Join-Path $w.root 'seams.ps1') 2>&1 | ForEach-Object { "$_" }
+            $LASTEXITCODE | Should -Not -Be 0
+            ($out -join "`n") | Should -Match 'seams-outside-fakes'
+        } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+        $out2 = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 's3-spike' 'Test-S3OperatorSignIn.ps1') -Values $w.values -Seams (Join-Path $PSScriptRoot 'fakes' 'OperatorSignInSeams.ps1') 2>&1 | ForEach-Object { "$_" }
+        $LASTEXITCODE | Should -Not -Be 0 -Because 'with STAMP_FAKE_CLIENTS set the spike refuses by name: it runs the live seam only'
+        ($out2 -join "`n") | Should -Match 'fakes-set'
     }
 }
 

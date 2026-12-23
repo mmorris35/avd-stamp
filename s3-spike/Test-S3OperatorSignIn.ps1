@@ -30,6 +30,7 @@ $script:failures = 0
 function Write-Step { param([string] $Name, [bool] $Ok, [string] $Detail) if (-not $Ok) { $script:failures++ }; Write-Host ("S3 {0,-4} {1,-9} {2}" -f $(if ($Ok) { 'PASS' } else { 'FAIL' }), $Name, $Detail) }
 
 try {
+    if ($env:STAMP_FAKE_CLIENTS) { throw (New-Refusal 'fakes-set' 'refused: STAMP_FAKE_CLIENTS is set; the S3 spike runs the LIVE client set (with -Seams scripted, or against the tenant), never the fakes') }
     $v = Get-StampValues -Path $Values
     $tenant = [string] $v['tenant_id']
     Write-Step 'values' (-not [string]::IsNullOrWhiteSpace($tenant)) "tenant_id $tenant"
