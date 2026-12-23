@@ -52,7 +52,7 @@ function New-FakeState {
         # @odata.type values /users/{id}/authentication/methods returns; the password a POST /users carried is NEVER
         # stored, only its length. ca_policies: /identity/conditionalAccess/policies rows (id, displayName, state,
         # conditions.users.excludeGroups). auth_strengths: /policies/authenticationStrengthPolicies rows (id, displayName,
-        # allowedCombinations). operator_scopes: the scp claim of the operator's delegated token.
+        # allowedCombinations). az_scopes and the signin_* fields: the operator token scopes (J12, below).
         groups              = @()
         # devices: /devices rows (id, deviceId, displayName, trustType, operatingSystem); the fake apply registers the stamp VM's device (J9).
         devices             = @()
@@ -64,7 +64,21 @@ function New-FakeState {
         # rows (id, name, settings[].settingInstance{settingDefinitionId, choiceSettingValue.value | simpleSettingValue.value}, assignments).
         compliance_policies = @()
         configuration_policies = @()
-        operator_scopes     = @('Group.Read.All', 'User.Create', 'Group.ReadWrite.All', 'GroupMember.ReadWrite.All', 'UserAuthenticationMethod.Read.All', 'RoleManagement.ReadWrite.Directory', 'RoleAssignmentSchedule.Read.Directory', 'RoleEligibilitySchedule.Read.Directory')
+        # J12: the fakes tell the truth about scopes. az_scopes is the Azure CLI's FIXED Graph scope set (the fixture; published,
+        # not read from our tenant): the token the CLI gives (graph) carries exactly it. The operator's OWN Graph sign-in
+        # (graph_operator) grants what the verb declared (signin_requested, set by stamp.ps1 through the signin client), minus
+        # signin_consent_denied, plus signin_extra_scopes (an earlier consent), plus openid and profile; it happens lazily, on
+        # the first call that needs it (signin_count). signin_mode 'az' is the OLD wiring twin: every operator call gets the CLI's
+        # scopes. signin_force_requested stands in for the declaration (the lazy-choice twin).
+        az_scopes           = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'fixtures' 'live-clients' 'az-cli-graph-scopes.json') -Raw | ConvertFrom-Json).scopes)
+        signin_mode         = 'browser'
+        signin_verb         = $null
+        signin_requested    = $null
+        signin_force_requested = $null
+        signin_consent_denied = @()
+        signin_extra_scopes = @()
+        signin_count        = 0
+        token_calls         = @()
         operator_object_id  = '77777777-7777-7777-7777-777777777777'
         # role_assignments: /roleManagement/directory/roleAssignmentScheduleInstances rows (principalId, roleDefinitionId,
         # directoryScopeId, assignmentType Assigned|Activated, endDateTime or null). The operator holds GA, permanent.
@@ -212,7 +226,7 @@ function New-FakeClients {
 
     # The operator's DELEGATED Graph client (break-glass). It has no delete method at all: the stamp never deletes these.
     $operator = [pscustomobject]@{ kind = 'fake'; name = 'OperatorGraph' }
-    $operator | Add-Member ScriptMethod GetScopes { @((Read-FakeState).operator_scopes) }
+    $operator | Add-Member ScriptMethod GetScopes { @(Get-FakeSignInScopes) }
     $operator | Add-Member ScriptMethod GetDefaultDomain { (Read-FakeState).organization.default_domain }
     $operator | Add-Member ScriptMethod FindGroupByDisplayName { param($name) @((Read-FakeState).groups | Where-Object { $_.displayName -eq $name }) }
     # GET /groups/{id}/members : directoryObject rows (id).
@@ -401,6 +415,15 @@ function New-FakeClients {
     $bootstrap | Add-Member ScriptMethod Invoke { param([string] $Method, [string] $Url, [string] $BodyJson) Invoke-FakeBootstrapRequest -Method $Method -Url $Url -BodyJson $BodyJson }
     $bootstrap | Add-Member ScriptMethod List { param([string] $Url) @((Invoke-FakeBootstrapRequest -Method 'GET' -Url $Url -BodyJson $null).value) }
     $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
+    $bootstrap | Add-Member ScriptMethod GetScopes { param([string] $Url)
+        # J12: the scopes of the token that would serve this URL, by the same data prefix rule as the live client.
+        if ((Resolve-FakeBootstrapResource -Url $Url) -ceq [string] (Get-StampData 'live-clients').operator.signin_resource) { return @(Get-FakeSignInScopes) }
+        return @((Read-FakeState).az_scopes) }
+    # J12: the operator's own Graph sign-in, the surface of lib/clients/OperatorSignIn.ps1 New-OperatorGraphSignInProvider:
+    # Request(verb, scopes) declares what the run asks for; Count() is the number of browser sign-ins so far.
+    $signin = [pscustomobject]@{ kind = 'fake'; name = 'OperatorSignIn' }
+    $signin | Add-Member ScriptMethod Request { param([string] $Verb, [string[]] $Scopes) $s = Read-FakeState; $s.signin_verb = $Verb; $s.signin_requested = @($Scopes); Save-FakeState $s }
+    $signin | Add-Member ScriptMethod Count { [int] (Read-FakeState).signin_count }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
     # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
@@ -410,7 +433,42 @@ function New-FakeClients {
         if ($held) { return (Find-FakeSignerPair -AnyOf $held) }
         if ($create) { return (New-FakeSignerPair) }
         throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key' }
-    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock }
+    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; signin = $signin }
+}
+
+function Resolve-FakeBootstrapResource {
+    # The live rule (lib/identity/BootstrapClient.ps1 Resolve-BootstrapResource) over data/bootstrap-client.json, so the fake
+    # and the live client can never disagree about which token a URL uses.
+    param([Parameter(Mandatory)][string] $Url)
+    return [string] (Resolve-BootstrapResource -Url $Url -Rules (Get-StampData 'bootstrap-client'))
+}
+
+function Get-FakeSignInScopes {
+    # What the operator's token carries. Old wiring twin (signin_mode az): the CLI's fixed set. Otherwise the browser sign-in:
+    # refused by name if the verb declared nothing; the first call counts as the one browser sign-in; granted = declared minus
+    # denied plus extra plus openid and profile. Callers wrap in @().
+    $s = Read-FakeState
+    if ([string] $s.signin_mode -eq 'az') { return @($s.az_scopes) }
+    $requested = if ($null -ne $s.signin_force_requested) { @($s.signin_force_requested) } else { $s.signin_requested }
+    if ($null -eq $requested -or @($requested).Count -eq 0) { throw (New-Refusal 'signin-scopes-undeclared' 'refused: the verb did not declare the delegated scopes this run needs before its first Graph call; no sign-in is started') }
+    if ([int] $s.signin_count -eq 0) {
+        $s.signin_count = 1
+        $s.calls += @("browser sign-in: $($s.signin_verb) $(@($requested) -join ' ')")
+        Save-FakeState $s
+    }
+    $granted = @(@($requested) | Where-Object { $_ -cnotin @($s.signin_consent_denied) }) + @($s.signin_extra_scopes) + @((Get-StampData 'operator-signin').openid_scopes)
+    return @($granted | Select-Object -Unique)
+}
+
+function Register-FakeBootstrapCall {
+    # J12 check 6: every bootstrap request's token resource is recorded (token_calls), and a request that needs the operator's
+    # own sign-in triggers it lazily, as the live transport does when it asks the provider for the token.
+    param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url)
+    $resource = Resolve-FakeBootstrapResource -Url $Url
+    $s = Read-FakeState
+    $s.token_calls += @("$resource $Method $(($Url -split '\?')[0])")
+    Save-FakeState $s
+    if ($resource -ceq [string] (Get-StampData 'live-clients').operator.signin_resource) { $null = Get-FakeSignInScopes }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }
@@ -482,6 +540,7 @@ function Invoke-FakeBootstrapRequest {
     # Graph and ARM, the subset stamp bootstrap and the plan-time identity check use (lib/identity/Bootstrap.ps1, BootstrapPlan.ps1).
     # Responses are pscustomobjects as the live client returns them; anything unexpected throws by URL.
     param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url, [AllowNull()][AllowEmptyString()][string] $BodyJson)
+    Register-FakeBootstrapCall -Method $Method -Url $Url
     $s = Read-FakeState
     $body = if ($BodyJson) { $BodyJson | ConvertFrom-Json -AsHashtable -Depth 20 } else { $null }
     $path = ($Url -split '\?')[0]

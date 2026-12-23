@@ -199,32 +199,33 @@ function New-OperatorGraphRequest {
     $call = Get-LiveField $rules.operator_calls $Name
     if ($null -eq $call) { throw (New-Refusal 'graph-call-unknown' "refused: no operator Graph call named '$Name' in data/live-clients.json") }
     $what = "OperatorGraph $Name"
+    $res = [string] (Get-LiveClientRules).operator.signin_resource   # J12: the operator's own Graph sign-in (graph_operator), decided in data
     switch ($Name) {
-        { $_ -in 'GetDefaultDomain', 'GetMyObjectId' } { return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $call.path) -Resource 'graph' -What $what }
+        { $_ -in 'GetDefaultDomain', 'GetMyObjectId' } { return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $call.path) -Resource $res -What $what }
         'FindGroupByDisplayName' {
             $path = ([string] $call.path).Replace('{name}', (ConvertTo-ODataLiteral ([string] $Arguments.name))).Replace(' ', '%20')
-            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $path) -Resource 'graph' -What $what
+            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version $path) -Resource $res -What $what
         }
         'ListGroupMembers' {
             $id = Test-GraphId ([string] $Arguments.id) 'group id'
-            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id))) -Resource 'graph' -What "$what $id"
+            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id))) -Resource $res -What "$what $id"
         }
         { $_ -in 'CreateGroup', 'CreateUser', 'AssignDirectoryRole' } {
-            return New-LiveRequest -Method 'POST' -Url (New-GraphUrl $call.api_version $call.path) -Body (ConvertTo-GraphBody $Arguments.body) -Resource 'graph' -What $what
+            return New-LiveRequest -Method 'POST' -Url (New-GraphUrl $call.api_version $call.path) -Body (ConvertTo-GraphBody $Arguments.body) -Resource $res -What $what
         }
         'AddGroupMember' {
             $group = Test-GraphId ([string] $Arguments.groupId) 'group id'
             $user = Test-GraphId ([string] $Arguments.userId) 'user id'
             $body = @{ '@odata.id' = ([string] $rules.directory_object_template).Replace('{id}', $user) }
-            return New-LiveRequest -Method 'POST' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $group))) -Body (ConvertTo-GraphBody $body) -Resource 'graph' -What "$what $group"
+            return New-LiveRequest -Method 'POST' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $group))) -Body (ConvertTo-GraphBody $body) -Resource $res -What "$what $group"
         }
         'ListUserAuthenticationMethods' {
             $id = Test-GraphId ([string] $Arguments.id) 'user id'
-            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id))) -Resource 'graph' -What "$what $id"
+            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id))) -Resource $res -What "$what $id"
         }
         { $_ -in 'ListRoleAssignmentScheduleInstances', 'ListRoleEligibility' } {
             $id = Test-GraphId ([string] $Arguments.id) 'principal id'
-            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id).Replace(' ', '%20'))) -Resource 'graph' -What "$what $id"
+            return New-LiveRequest -Method 'GET' -Url (New-GraphUrl $call.api_version (([string] $call.path).Replace('{id}', $id).Replace(' ', '%20'))) -Resource $res -What "$what $id"
         }
         default { throw (New-Refusal 'graph-call-unknown' "refused: '$Name' is listed in data but New-OperatorGraphRequest does not build it") }
     }
@@ -234,7 +235,7 @@ function New-LiveOperatorGraphClient {
     param([Parameter(Mandatory)] $Transport)
     $op = [pscustomobject]@{ kind = 'live'; name = 'OperatorGraph'; Transport = $Transport }
     $op | Add-Member ScriptMethod GetScopes {
-        $token = $this.Transport.TokenProvider.Get('graph')
+        $token = $this.Transport.TokenProvider.Get([string] (Get-LiveClientRules).operator.signin_resource)
         try { @(Get-TokenScopes -Token ([string] $token)) } finally { $token = $null } }
     $op | Add-Member ScriptMethod GetDefaultDomain {
         $rows = @(Invoke-LivePagedList -Client $this.Transport -Request (New-OperatorGraphRequest -Name 'GetDefaultDomain'))

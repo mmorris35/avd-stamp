@@ -82,6 +82,12 @@ function Invoke-StampVerb {
     $account = [string] $V.state_storage_account
     $current = Get-CurrentStampRecord -StateDir $stateDir
 
+    # J12: the verbs that run on the operator's OWN Graph sign-in declare, from data and before their first call, exactly the
+    # delegated scopes this run may need (lib/clients/OperatorSignIn.ps1 Get-OperatorSignInScopes). The browser opens lazily,
+    # on the first call that needs the token; a run that never needs it opens none.
+    if ($Verb -eq 'breakglass') { $Clients.signin.Request($Verb, @(Get-OperatorSignInScopes -Verb 'breakglass' -Create:$CreateBreakGlass)) }
+    if ($Verb -eq 'bootstrap') { $Clients.signin.Request($Verb, @(Get-OperatorSignInScopes -Verb 'bootstrap')) }
+
     switch ($Verb) {
         'plan' {
             # J10 check 2: client_id resolves to exactly one app registration carrying the data display name and this signer's
@@ -253,5 +259,9 @@ try {
         if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed'; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 1
     }
+}
+# J12 check 8: a run that signed the operator in says, in words from data, that the consent stays in the tenant and where to remove it.
+if ($null -ne $clients -and $clients.ContainsKey('signin') -and [int] $clients.signin.Count() -gt 0) {
+    foreach ($line in @(Get-OperatorSignInAfterText)) { Write-Information -MessageData "[stamp] $line" -InformationAction Continue }
 }
 exit $exit

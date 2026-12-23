@@ -1,0 +1,14 @@
+{
+  "comment": "The Azure CLI's (client id 04b07795-8ddb-461a-bbee-02f9e1bf7b46) FIXED delegated scope set on a Microsoft Graph token, as published, not read from our tenant. Source: https://chuvash.eu/2025/azure-cli-token (2025). J12 check 5: the fake az token carries exactly this set, so the fakes tell the truth about what the CLI's token can and cannot do: no UserAuthenticationMethod.Read.All, no RoleManagement.ReadWrite.Directory, no PIM schedule reads, no Policy.* scope.",
+  "source": "published, not read from our tenant: https://chuvash.eu/2025/azure-cli-token (2025)",
+  "client_id": "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+  "scopes": [
+    "AuditLog.Read.All",
+    "Directory.AccessAsUser.All",
+    "email",
+    "Group.ReadWrite.All",
+    "openid",
+    "profile",
+    "User.ReadWrite.All"
+  ]
+}

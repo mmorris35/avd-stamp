@@ -210,6 +210,17 @@ function New-FencePolicyBody {
     }
 }
 
+function Assert-FenceScopes {
+    # J12 check 4: the operator's own sign-in must carry the data scopes for what is about to happen (read or write), by exact
+    # name against scp; a missing one is the named refusal scope-missing, before the call. A token may carry more.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][ValidateSet('read', 'write')][string] $Mode)
+    $rules = Get-FenceRules
+    $required = @($rules.delegated_scopes.$Mode | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'scope') })
+    $have = @($Client.GetScopes("$script:BootstrapGraph$($rules.graph.policies.path)"))
+    $missing = @($required | Where-Object { $_ -cnotin $have })
+    if ($missing.Count -gt 0) { throw (New-Refusal 'scope-missing' "refused: the operator's Graph sign-in lacks delegated scope(s) $($missing -join ', ') (data/identity-fence.json delegated_scopes.$Mode); the fence is not $(if ($Mode -eq 'read') { 'read' } else { 'written' })") }
+}
+
 function Read-IdentityFence {
     <#
       .SYNOPSIS
@@ -221,6 +232,13 @@ function Read-IdentityFence {
     $rules = Get-FenceRules
     $skus = @($Client.List("$script:BootstrapGraph/subscribedSkus") | Where-Object { $null -ne $_ })
     $licensed = Test-WorkloadIdentityLicence -Skus $skus
+    if (-not $licensed) {
+        # J12: the Conditional Access reads need the operator's own sign-in; a tenant without the licence gets no fence, so
+        # nothing is read and no browser opens (B1: NOT AVAILABLE, the exception recorded by Complete-IdentityFence).
+        Write-StampLog "fence: workload-identity CA licence ABSENT ($($skus.Count) SKU(s) read; data/fleet-identity.json workload_identity_licence); the fence is not read and nothing is created; $($Ranges.Count) allowed range(s) in the values file"
+        return [ordered]@{ licensed = $false; ranges = $Ranges; state = $null; skus = $skus.Count }
+    }
+    Assert-FenceScopes -Client $Client -Mode 'read'
     $locations = @($Client.List("$script:BootstrapGraph$($rules.graph.named_locations.path)") | Where-Object { $null -ne $_ })
     $policies = @($Client.List("$script:BootstrapGraph$($rules.graph.policies.path)") | Where-Object { $null -ne $_ })
     $state = Get-FenceState -Policies $policies -Locations $locations -ServicePrincipalId $ServicePrincipalId -AllowedRanges $Ranges
@@ -242,14 +260,12 @@ function Complete-IdentityFence {
     $exceptions = @()
     $state = $Snapshot.state
     if (-not $Snapshot.licensed) {
-        if ($state.status -eq 'missing') {
-            $exceptions += [string] $rules.licence.exception
-            Write-StampLog "fence: workload-identity CA: NOT AVAILABLE (licence); nothing created for the fence (Learn: Workload Identities Premium is required to create or modify Conditional Access policies scoped to service principals). EXCEPTION $($rules.licence.exception)"
-        }
-        else { Write-StampLog "fence: workload-identity CA licence ABSENT but a fence exists ('$($state.status)'); left as it is (existing policies continue to function; nothing is modified)" }
+        $exceptions += [string] $rules.licence.exception
+        Write-StampLog "fence: workload-identity CA: NOT AVAILABLE (licence); nothing created for the fence (Learn: Workload Identities Premium is required to create or modify Conditional Access policies scoped to service principals). EXCEPTION $($rules.licence.exception)"
     }
     else {
         $location = $state.location
+        if ($null -eq $location -or $null -eq $state.policy) { Assert-FenceScopes -Client $Client -Mode 'write' }   # J12 check 4: before the first write
         if ($null -eq $location) {
             $location = $Client.Invoke('POST', "$script:BootstrapGraph$($rules.graph.named_locations.path)", ((New-FenceLocationBody -Ranges @($Snapshot.ranges)) | ConvertTo-Json -Depth 6 -Compress))
             $writes++
@@ -276,7 +292,7 @@ function Complete-IdentityFence {
         Write-StampLog "fence: read-back: policy $($state.status) (switch-on is a separate typed step: stamp bootstrap -EnableFence, after a sign-in from inside the range is proven); $writes write(s)"
     }
     $Readback.counts.fence_writes_sent = $writes
-    return [ordered]@{ writes = $writes; status = $state.status; exceptions = @($exceptions) }
+    return [ordered]@{ writes = $writes; status = $(if ($null -ne $state) { $state.status } else { 'not-read' }); exceptions = @($exceptions) }
 }
 
 function Invoke-BootstrapFence {
@@ -301,14 +317,15 @@ function Enable-IdentityFence {
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Network, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][string] $ServicePrincipalId, [Parameter(Mandatory)] $Readback, [scriptblock] $Reader)
     $rules = Get-FenceRules
     $snap = Read-IdentityFence -Client $Client -Ranges @(Get-FenceAllowedRanges -V $V) -ServicePrincipalId $ServicePrincipalId
+    if (-not $snap.licensed) { throw (New-Refusal 'fence-not-available-licence' 'refused: Workload Identities Premium is required to modify a Conditional Access policy scoped to a service principal (Learn); the fence stays report-only') }
     $state = $snap.state
     if ($state.status -eq 'missing') { throw (New-Refusal 'fence-missing' 'refused: no identity location fence exists to switch on; run stamp bootstrap first (with the Workload ID Premium licence present)') }
     if ($state.status -eq 'on') { Write-StampLog 'fence: already enabled; no change'; $Readback.counts.fence_writes_sent = 0; return [ordered]@{ writes = 0; status = 'on' } }
     if ($state.status -ne 'report-only') { throw (New-Refusal "fence-$($state.status)" "refused: the fence policy reads '$($state.state)', not report-only; -EnableFence switches report-only to enabled only") }
-    if (-not $snap.licensed) { throw (New-Refusal 'fence-not-available-licence' 'refused: Workload Identities Premium is required to modify a Conditional Access policy scoped to a service principal (Learn); the fence stays report-only') }
     $egress = [string] $Network.GetEgressAddress()
     if (-not (Test-AddressInRanges -Address $egress -Ranges @($snap.ranges))) { throw (New-Refusal 'fence-would-lock-out' "refused: this machine's egress address $egress is outside $($rules.values_key); switching the fence on would block the stamp from here. Fix the ranges or run from the install site") }
     Confirm-TypedPhrase -Name ([string] $rules.enable.phrase_name) -Reader $Reader | Out-Null
+    Assert-FenceScopes -Client $Client -Mode 'write'   # J12 check 4: before the PATCH
     $id = [string] (Get-ReadbackField -Object $state.policy -Name 'id')
     $null = $Client.Invoke('PATCH', "$script:BootstrapGraph$($rules.graph.policies.path)/$id", ([ordered]@{ state = [string] $rules.states.enabled } | ConvertTo-Json -Compress))
     $after = $Client.Invoke('GET', "$script:BootstrapGraph$($rules.graph.policies.path)/$id", $null)

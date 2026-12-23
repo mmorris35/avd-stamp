@@ -18,12 +18,25 @@ function Get-BootstrapClientRules {
 }
 
 function Resolve-BootstrapResource {
-    # The token resource for a URL, by its data-listed endpoint prefix. Anything else is refused before any request is built.
+    # The token resource for a URL, by its data-listed endpoint prefix: the URL's PARSED scheme, host and port must equal the
+    # prefix's (J12 check 11: a host such as graph.microsoft.com.evil.example, or a string prefix trick, refuses), then its
+    # path must start with the prefix's path; the LONGEST matching prefix wins (the Conditional Access paths go to the
+    # operator's own sign-in, the rest of Graph to the CLI's token). Anything else is refused before any request is built.
     param([Parameter(Mandatory)][string] $Url, [Parameter(Mandatory)] $Rules)
+    $target = $null
+    if (-not [uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref] $target)) { throw (New-Refusal 'bootstrap-url' "refused: '$(($Url -split '\?')[0])' is not an absolute URL") }
+    $best = $null
+    $bestLength = -1
     foreach ($prefix in @($Rules.endpoints.Keys)) {
-        if ($Url.StartsWith([string] $prefix, [System.StringComparison]::Ordinal)) { return [string] $Rules.endpoints[$prefix] }
+        $p = $null
+        if (-not [uri]::TryCreate([string] $prefix, [System.UriKind]::Absolute, [ref] $p)) { continue }
+        if ($target.Scheme -ne $p.Scheme -or $target.Port -ne $p.Port) { continue }
+        if (-not [string]::Equals($target.DnsSafeHost, $p.DnsSafeHost, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        if (-not $target.AbsolutePath.StartsWith($p.AbsolutePath, [System.StringComparison]::Ordinal)) { continue }
+        if ($p.AbsolutePath.Length -gt $bestLength) { $bestLength = $p.AbsolutePath.Length; $best = [string] $Rules.endpoints[$prefix] }
     }
-    throw (New-Refusal 'bootstrap-url' "refused: '$(($Url -split '\?')[0])' is not under an allowed endpoint (data/bootstrap-client.json endpoints)")
+    if ($null -ne $best) { return $best }
+    throw (New-Refusal 'bootstrap-url' "refused: '$(($Url -split '\?')[0])' is not under an allowed endpoint (data/bootstrap-client.json endpoints: scheme, host and port must equal, then the path prefix)")
 }
 
 function New-BootstrapRequest {
@@ -75,8 +88,10 @@ function New-BootstrapClient {
       as the transport sends it and answers {status; headers; body}; an invoker receives the az argument list and returns
       exit, stdout, stderr); the defaults are the live wire, the az process and Start-Sleep.
     #>
-    param([scriptblock] $Transport, [scriptblock] $AzInvoker, [scriptblock] $Sleeper)
-    $provider = New-OperatorTokenProvider -AzInvoker $AzInvoker -Resources @((Get-LiveClientRules).operator.bootstrap_resources)
+    param([scriptblock] $Transport, [scriptblock] $AzInvoker, [scriptblock] $Sleeper, $TokenProvider)
+    # J12: -TokenProvider is the shared operator provider (CLI token for graph and arm; the operator's own Graph sign-in for
+    # graph_operator); without one, a CLI-only provider is built as before.
+    $provider = if ($null -ne $TokenProvider) { $TokenProvider } else { New-OperatorTokenProvider -AzInvoker $AzInvoker -Resources @((Get-LiveClientRules).operator.bootstrap_resources) }
     $client = [pscustomobject]@{
         Kind      = 'bootstrap'
         Rules     = (Get-BootstrapClientRules)
@@ -94,6 +109,13 @@ function New-BootstrapClient {
     }
     $client | Add-Member -MemberType ScriptMethod -Name AccountShow -Value {
         return (Invoke-AzAccountShow -AzInvoker $this.AzInvoker)
+    }
+    $client | Add-Member -MemberType ScriptMethod -Name GetScopes -Value {
+        # J12: the scp claim of the token that would serve this URL (the resource by data prefix), read in memory and not kept.
+        # Callers wrap the result in @(). For the operator's own sign-in this is the first call that opens the browser.
+        param([string] $Url)
+        $token = $this.Transport.TokenProvider.Get((Resolve-BootstrapResource -Url $Url -Rules $this.Rules))
+        try { return @(Get-TokenScopes -Token ([string] $token)) } finally { $token = $null }
     }
     return $client
 }

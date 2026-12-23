@@ -28,15 +28,17 @@
     "refresh_skew_seconds": 300
   },
   "operator": {
-    "comment": "Design v1m section 1: 'az login (browser, with --use-device-code as the fallback) is used only by stamp bootstrap and for the operator's own reads'; section 18.4 NB3/NB5: break-glass creation runs under the operator's own delegated sign-in. The OperatorGraph client and the identity bootstrap client (lib/identity/BootstrapClient.ps1) therefore run on the Azure CLI's sign-in: one `az account get-access-token --resource-type <type>` per resource and run (the token stays in memory; GetScopes reads its scp claim), then the same REST transport as the stamp identity. stamp_resources: the resources the stamp's OperatorGraph client may ask for (Graph only; ARM or blob under the operator is the named refusal token-resource). bootstrap_resources: the identity bootstrap and the fleet identity tools, which create the resource group and the role assignments under the operator, need Graph and ARM. account_show_arguments: the account guard's one CLI read. No sign-in is started by the stamp: a missing CLI sign-in is the named refusal operator-not-signed-in.",
+    "comment": "Design v1m section 1: 'az login (browser, with --use-device-code as the fallback) is used only by stamp bootstrap and for the operator's own reads'; section 18.4 NB3/NB5: break-glass creation runs under the operator's own delegated sign-in. The OperatorGraph client and the identity bootstrap client (lib/identity/BootstrapClient.ps1) therefore run on the Azure CLI's sign-in: one `az account get-access-token --resource-type <type>` per resource and run (the token stays in memory; GetScopes reads its scp claim), then the same REST transport as the stamp identity. stamp_resources: the resources the stamp's OperatorGraph client may ask for (Graph only; ARM or blob under the operator is the named refusal token-resource). bootstrap_resources: the identity bootstrap and the fleet identity tools, which create the resource group and the role assignments under the operator, need Graph and ARM. account_show_arguments: the account guard's one CLI read. No sign-in is started by the stamp: a missing CLI sign-in is the named refusal operator-not-signed-in. J12: graph_operator is the operator's OWN interactive Graph sign-in (data/operator-signin.json; lib/clients/OperatorSignIn.ps1), not the CLI: the OperatorGraph client uses it for everything (stamp_resources), the bootstrap client only where data/bootstrap-client.json endpoints map a URL prefix to it (the Conditional Access paths). The sign-in is lazy: the browser opens on the first call that needs it, and a run that never needs it never opens one.",
     "learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token",
     "resource_type_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-get-access-token-optional-parameters (--resource-type accepted values include arm and ms-graph)",
     "token_arguments": {
       "graph": ["account", "get-access-token", "--resource-type", "ms-graph", "--output", "json"],
       "arm": ["account", "get-access-token", "--resource-type", "arm", "--output", "json"]
     },
-    "stamp_resources": ["graph"],
-    "bootstrap_resources": ["graph", "arm"],
+    "stamp_resources": ["graph_operator"],
+    "bootstrap_resources": ["graph", "arm", "graph_operator"],
+    "signin_resource": "graph_operator",
+    "signin_data": "data/operator-signin.json",
     "account_show_arguments": ["account", "show", "--output", "json"],
     "account_show_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-show",
     "token_fields": { "access_token": "accessToken", "expires_on_epoch": "expires_on" }

@@ -43,6 +43,16 @@
     "phrase_name": "enable_identity_fence",
     "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-update?view=graph-rest-1.0"
   },
+  "delegated_scopes": {
+    "comment": "J12: the scopes the OPERATOR's own Graph sign-in (data/operator-signin.json) asks for, chosen by what the verb may do in this run, before the first call: a read-only run (s3-spike/Test-S3OperatorSignIn.ps1) asks for read only; stamp bootstrap, which may create the fence, and stamp bootstrap -EnableFence, which changes a policy, ask for read and write. Least-privileged rows from each Learn page's 'Delegated (work or school account)' column, read 2026-12-23.",
+    "read": [
+      { "scope": "Policy.Read.All", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0#permissions (least privileged delegated: Policy.Read.All; conditionalaccessroot-list-namedlocations lists the same)" }
+    ],
+    "write": [
+      { "scope": "Policy.Read.All", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-post-policies?view=graph-rest-1.0#permissions (Delegated (work or school account), least privileged: 'Policy.Read.All and Policy.ReadWrite.ConditionalAccess')" },
+      { "scope": "Policy.ReadWrite.ConditionalAccess", "learn": "https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-post-namedlocations?view=graph-rest-1.0#permissions (Delegated (work or school account), least privileged: 'Policy.Read.All and Policy.ReadWrite.ConditionalAccess'; conditionalaccesspolicy-update lists the same pair)" }
+    ]
+  },
   "graph": {
     "named_locations": {
       "path": "/identity/conditionalAccess/namedLocations",
