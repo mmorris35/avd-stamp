@@ -39,7 +39,7 @@
       "",
       "{verb} needs a Microsoft Graph sign-in of your own, because the Azure CLI's Graph token cannot carry these permissions.",
       "Tenant: {tenant}",
-      "Permissions asked for (delegated, this run only):",
+      "Permissions asked for (delegated). The token is held for this run only; the consent you give stays in the tenant until you remove it, and the end of the run says how:",
       "{scopes}",
       "A browser window opens. The page will say \"{client}\" is asking: that is Microsoft's own public client, and nothing was registered for this.",
       "Pick the account your az login uses; another account is refused by name.",
@@ -48,7 +48,7 @@
       "{url}",
       ""
     ],
-    "timeout": "no answer from the browser within {seconds} s. If the page asked for admin approval, this account can't consent to these permissions: sign in as one that can (Conditional Access Administrator or above for the fence; Privileged Role Administrator or above for break-glass).",
+    "timeout": "no answer from the browser within {seconds} s. If the page asked for admin approval, this account can't consent to these permissions. az login as an account that can both consent (Application Administrator, Cloud Application Administrator, Privileged Role Administrator or Global Administrator) and do the work (Conditional Access Administrator for the fence, Privileged Role Administrator for break-glass; Global Administrator covers all of it), then run again and pick the same account in the browser.",
     "after": [
       "The consent you gave to \"{client}\" stays in the tenant after this run: any later use of this client by the same person can get the same permissions without a new prompt.",
       "To remove it: Entra admin center > Enterprise apps > {client} > Permissions > User consent (Learn: {remove_learn}); the token this run held was in memory only and is gone."

@@ -57,12 +57,17 @@ Set-StrictMode -Version Latest
             if (-not $cert) { throw "refused: tpm-signer-cert-missing: none of the $($AnyOf.Count) certificate(s) the app registration carries is in $storePath and unexpired" }
         }
         elseif ($Create) {
-            $cert = $Provider.Create((New-TpmKeyParameters -Settings $settings -Subject $subject -StorePath $storePath -LifetimeDays $LifetimeDays -Now $now))
+            $cert = $Provider.Create((New-TpmKeyParameters -Settings $settings -Subject $subject -StorePath $storePath -LifetimeDays $LifetimeDays))
             if (-not $cert) { throw 'refused: tpm-signer-create-failed: the provider returned no certificate' }
         }
         else { throw 'refused: tpm-signer-cert-unspecified: give -Thumbprint, or -Create to make a new TPM key' }
 
         try {
+            # One made here that isn't valid now does not stay behind (the catch below), and never reaches the app registration.
+            if ($Create -and -not $Thumbprint -and -not $AnyOf) {
+                $problem = Get-SignerCertificateDateProblem -Certificate $cert
+                if ($problem) { throw "refused: tpm-signer-cert-dates: the new $problem. It was removed again" }
+            }
             $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
             if ($null -eq $key) { throw "refused: tpm-signer-no-private-key: $($cert.Thumbprint) has no usable RSA private key" }
             # What came back is asserted, never assumed: a CNG key in the data provider whose export policy is None. The test seam's

@@ -23,16 +23,17 @@ BeforeAll {
 
     function New-TestKeyProvider {
         # The provider seam for the TPM signer (signers/tpm.ps1 -Provider): records the creation parameters it is handed and
-        # answers with an in-memory key and certificate; -Unavailable models a host without the Platform Crypto Provider.
-        param([switch] $Unavailable)
-        $p = [pscustomobject]@{ Kind = 'test-seam'; Available = (-not $Unavailable); Calls = [System.Collections.Generic.List[string]]::new(); CreateParameters = $null; Certificate = $null }
+        # answers with an in-memory key and certificate; -Unavailable models a host without the Platform Crypto Provider;
+        # -LateHours one whose certificates start that much later than asked.
+        param([switch] $Unavailable, [int] $LateHours = 0)
+        $p = [pscustomobject]@{ Kind = 'test-seam'; Available = (-not $Unavailable); Calls = [System.Collections.Generic.List[string]]::new(); CreateParameters = $null; Certificate = $null; LateHours = $LateHours }
         $p | Add-Member -MemberType ScriptMethod -Name IsAvailable -Value { $this.Calls.Add('IsAvailable'); return [bool] $this.Available }
         $p | Add-Member -MemberType ScriptMethod -Name Create -Value {
             param([hashtable] $Parameters)
             $this.Calls.Add('Create'); $this.CreateParameters = $Parameters
             $rsa = [System.Security.Cryptography.RSA]::Create([int] $Parameters.KeyLength)
             $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new([string] $Parameters.Subject, $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
-            $this.Certificate = $request.CreateSelfSigned([datetime] $Parameters.NotBefore, [datetime] $Parameters.NotAfter)
+            $this.Certificate = $request.CreateSelfSigned(([datetime] $Parameters.NotBefore).AddHours($this.LateHours), [datetime] $Parameters.NotAfter)
             return $this.Certificate
         }
         $p | Add-Member -MemberType ScriptMethod -Name Open -Value { param([string] $StorePath, [string] $Thumbprint) $this.Calls.Add("Open $StorePath $Thumbprint"); if ($this.Certificate -and $this.Certificate.Thumbprint -eq $Thumbprint) { return $this.Certificate }; return $null }
@@ -92,6 +93,17 @@ Describe 'J11 check 1: the TPM signer against a provider seam (unit, twins)' {
         $p.CertStoreLocation | Should -Be "Cert:\$($TpmSettings.store_location)\$($TpmSettings.store_name)"
         $p.Subject | Should -Be "$($TpmSettings.subject_prefix) $($script:TestClientId)"
         ([datetime] $p.NotAfter - [datetime] $p.NotBefore).TotalDays | Should -BeGreaterThan ([int] $TpmSettings.certificate_lifetime_days - 1)
+        # New-SelfSignedCertificate reads these as local wall time; a UTC value starts the certificate late by the PC's offset.
+        ([datetime] $p.NotBefore).Kind | Should -Be 'Local'
+        ([datetime] $p.NotAfter).Kind | Should -Be 'Local'
+    }
+    It 'twin: a new certificate that is not valid now is refused by name, removed again, and never returned' {
+        $seam = New-TestKeyProvider -LateHours 8
+        $e = { Get-SignerInfo -Signer (Get-Signer tpm) -Options @{ Create = $true; ClientId = $script:TestClientId; Provider = $seam } } | Should -Throw -PassThru
+        $e.Exception.Message | Should -Match 'tpm-signer-cert-dates'
+        $e.Exception.Message | Should -Match 'is not valid until'
+        @($seam.Calls)[-1] | Should -Match '^Remove [0-9A-F]{40}$'
+        $seam.Certificate | Should -BeNullOrEmpty
     }
     It 'twin: a host without the Platform Crypto Provider refuses by name (tpm-signer-unavailable) and never falls back to the software signer' {
         $seam = New-TestKeyProvider -Unavailable

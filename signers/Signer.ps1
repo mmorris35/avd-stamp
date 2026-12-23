@@ -60,7 +60,8 @@ function New-PlatformKeyProvider {
 function New-TpmKeyParameters {
     # The creation parameters, every one from data (asserted by the offline tests: export policy, provider, algorithm, length,
     # protection). Returned as the hashtable New-SelfSignedCertificate receives, so the seam records exactly what the live call gets.
-    param([Parameter(Mandatory)] $Settings, [Parameter(Mandatory)][string] $Subject, [Parameter(Mandatory)][string] $StorePath, [Parameter(Mandatory)][int] $LifetimeDays, [Parameter(Mandatory)][datetime] $Now)
+    param([Parameter(Mandatory)] $Settings, [Parameter(Mandatory)][string] $Subject, [Parameter(Mandatory)][string] $StorePath, [Parameter(Mandatory)][int] $LifetimeDays)
+    $dates = Get-SignerCertificateDates -LifetimeDays $LifetimeDays   # local times, as New-SelfSignedCertificate reads them
     $ui = $Settings.ui_protection
     $protection = if ([string] $ui.decision -ceq 'ui-protected') { [string] $ui.key_protection_when_decided } else { [string] $ui.key_protection_argument }
     return @{
@@ -73,8 +74,8 @@ function New-TpmKeyParameters {
         Provider          = [string] $Settings.provider
         KeyUsage          = [string] $Settings.key_usage
         KeyProtection     = $protection
-        NotBefore         = $Now.AddMinutes(-5)
-        NotAfter          = $Now.AddDays($LifetimeDays)
+        NotBefore         = $dates.NotBefore
+        NotAfter          = $dates.NotAfter
     }
 }
 

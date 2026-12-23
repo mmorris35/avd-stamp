@@ -181,7 +181,7 @@ Describe 'check 2 (end-to-end on loopback): the listener and the browser''s answ
         $r = Invoke-SignIn -S $s
         $r.refusal.Reason | Should -Be 'signin-timeout'
         $r.refusal.Message | Should -Match 'admin approval'
-        $r.refusal.Message | Should -Match 'sign in as one that can'
+        $r.refusal.Message | Should -Match 'az login as an account that can both consent' -Because 'another account in the browser alone is signin-account-mismatch'
         $port = ([uri] $s.shared.redirect_uri).Port
         $c = [System.Net.Sockets.TcpClient]::new()
         try { { $c.Connect('127.0.0.1', $port) } | Should -Throw } finally { $c.Dispose() }
@@ -411,6 +411,7 @@ Describe 'check 8: the operator is told first, in words from data, and the end o
         $text | Should -Match '    Policy\.ReadWrite\.ConditionalAccess'
         $text | Should -Match 'Microsoft Graph Command Line Tools'
         $text | Should -Match "Do NOT tick 'Consent on behalf of your organization'"
+        $text | Should -Match 'the consent you give stays in the tenant until you remove it' -Because 'it is said before the operator consents, not only after'
         $text | Should -Match 'paste this address'
         $text.Contains($s.shared.url) | Should -BeTrue
         $idx = $text.IndexOf('needs a Microsoft Graph sign-in'); $idx | Should -BeLessThan ($text.IndexOf('operator sign-in: accepted'))
