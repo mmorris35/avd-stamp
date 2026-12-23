@@ -44,12 +44,19 @@ Set-StrictMode -Version Latest
                     if (-not $cert) { throw "refused: software-signer-cert-missing: none of the $($AnyOf.Count) certificate(s) the app registration carries is in $storePath and unexpired" }
                 }
                 elseif ($Create) {
+                    $dates = Get-SignerCertificateDates -LifetimeDays $LifetimeDays
                     $cert = New-SelfSignedCertificate -Subject $subject -CertStoreLocation $storePath `
                         -KeyAlgorithm RSA -KeyLength ([int] $settings.key_length) -HashAlgorithm SHA256 `
                         -KeyExportPolicy NonExportable -Provider ([string] $settings.provider) `
                         -KeyUsage DigitalSignature `
-                        -NotBefore $now.AddMinutes(-5) -NotAfter $now.AddDays($LifetimeDays)
+                        -NotBefore $dates.NotBefore -NotAfter $dates.NotAfter
                     $cert = Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Select-Object -First 1
+                    # One made here that isn't valid now does not stay behind, and never reaches the app registration.
+                    $problem = Get-SignerCertificateDateProblem -Certificate $cert
+                    if ($problem) {
+                        Remove-Item -LiteralPath "$storePath\$($cert.Thumbprint)" -Force
+                        throw "refused: software-signer-cert-dates: the new $problem. It was removed again"
+                    }
                 }
                 else {
                     throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key'

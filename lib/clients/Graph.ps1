@@ -146,12 +146,14 @@ function New-LiveGraphClient {
     $graph | Add-Member ScriptMethod ListStampObjects {
         $rules = (Get-LiveClientRules).graph.stamp_object_types
         $prefix = "$((Get-StampData 'gates').name_conflicts.policy_prefix): "
+        $strength = [string] (Get-StampData 'auth-strength').display_name   # the one stamp object named without the prefix
         $out = @()
         foreach ($listing in @($rules.Keys | Sort-Object)) {
             $rows = @($this.PSObject.Methods[$listing].Invoke() | Where-Object { $null -ne $_ })
             $field = [string] $rules[$listing].name_field
             foreach ($row in $rows) {
-                if (([string] (Get-LiveField $row $field)).StartsWith($prefix, [System.StringComparison]::Ordinal)) {
+                $name = [string] (Get-LiveField $row $field)
+                if ($name.StartsWith($prefix, [System.StringComparison]::Ordinal) -or $name -ceq $strength) {
                     $out += , ([ordered]@{ id = [string] (Get-LiveField $row 'id'); type = [string] $rules[$listing].type })
                 }
             }

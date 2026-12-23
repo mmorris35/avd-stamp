@@ -270,6 +270,22 @@ Describe 'software signer, test-only in-memory key (unit)' {
         $short = Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'test-in-memory'; LifetimeDays = 3 }
         ($short.NotAfter - [datetime]::UtcNow).TotalDays | Should -BeLessThan 4
     }
+    It 'a new certificate''s dates are local times: the cmdlet reads them as wall time' {
+        $d = Get-SignerCertificateDates -LifetimeDays 30
+        $d.NotBefore.Kind | Should -Be 'Local'
+        $d.NotAfter.Kind | Should -Be 'Local'
+        ([datetime]::UtcNow - $d.NotBefore.ToUniversalTime()).TotalMinutes | Should -BeGreaterThan 4.9
+        ([datetime]::UtcNow - $d.NotBefore.ToUniversalTime()).TotalMinutes | Should -BeLessThan 6
+        ($d.NotAfter - $d.NotBefore).TotalMinutes | Should -BeGreaterThan (30 * 1440)
+    }
+    It 'a certificate that is not valid yet, or no longer, is named with both times; a valid one is not' {
+        $c = (New-TestSignerPair).Info.Certificate
+        Get-SignerCertificateDateProblem -Certificate $c | Should -BeNullOrEmpty
+        $early = Get-SignerCertificateDateProblem -Certificate $c -Now ([datetime]::UtcNow.AddHours(-8))
+        $early | Should -Match "not valid until $($c.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss'))Z"
+        $early | Should -Not -Match 'expired'
+        Get-SignerCertificateDateProblem -Certificate $c -Now ([datetime]::UtcNow.AddDays(31)) | Should -Match 'expired at'
+    }
     It 'refuses an unknown key source by name' {
         { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'usb' } } | Should -Throw "*software-signer-key-source*'usb'*"
     }
@@ -308,6 +324,20 @@ Describe 'software signer, certificate store (Windows only)' -Skip:(-not $IsWind
         finally {
             Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -Force
         }
+    }
+    It 'a new certificate is valid now on a PC that is not on UTC (CI only: the runner''s time zone is changed for a child process and put back)' -Skip:(-not $env:CI) {
+        # The first live sign-in (2026-12-22, Pacific time): the certificate started 8 hours in the future, and Entra called it expired.
+        $before = (& tzutil /g | Out-String).Trim()
+        try {
+            & tzutil /s 'Pacific Standard Time'
+            $entry = Join-Path (Get-RepoRoot) 'signers' 'Signer.ps1'
+            $script = ". '$entry'; `$i = Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; Create = `$true; LifetimeDays = 1 }; `$c = `$i.Certificate; `$n = [datetime]::UtcNow; 'zone ' + [TimeZoneInfo]::Local.BaseUtcOffset.TotalHours; 'start ' + [math]::Round((`$c.NotBefore.ToUniversalTime() - `$n).TotalMinutes); 'end ' + [math]::Round((`$c.NotAfter.ToUniversalTime() - `$n).TotalMinutes); Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq `$c.Thumbprint | Remove-Item -Force"
+            $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $script 2>&1 | Out-String
+        }
+        finally { & tzutil /s $before }
+        $out | Should -Match 'zone -8' -Because 'otherwise this proves nothing'
+        $out | Should -Match '(?m)^start -[4-6]\r?$' -Because $out
+        $out | Should -Match '(?m)^end (1439|1440)\r?$' -Because $out
     }
     It 'refuses a thumbprint that is not in the store' {
         { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; Thumbprint = ('0' * 40) } } | Should -Throw '*software-signer-cert-missing*'

@@ -8,7 +8,8 @@
     "enforce_without_signin_evidence": "enforce without sign-in evidence",
     "undo_customer_enclave": "destroy customer enclave",
     "undo_leaves_no_mfa": "leave this tenant without MFA",
-    "enable_identity_fence": "enable the identity location fence"
+    "enable_identity_fence": "enable the identity location fence",
+    "record_setting_as_found": "it was off before the stamp"
   },
   "prompts": {
     "apply": "This applies the plan shown above to the tenant named above.",
@@ -19,6 +20,7 @@
     "undo_customer_enclave": "This tenant is a customer enclave. Undo destroys it.",
     "undo_leaves_no_mfa": "After this undo, nothing in this tenant will require a second sign-in step (MFA).",
     "enable_identity_fence": "This turns the workload-identity location fence on in the tenant named above: sign-ins by the stamp's own identity from outside the allowed locations will be blocked, not just reported.",
+    "record_setting_as_found": "Security Defaults, Microsoft's basic sign-in protection, is already off in this tenant. That is normal when a tenant has its own sign-in rules. Type the line below only if it was off before the stamp first ran here: the stamp keeps that as the value to leave behind, so undo will leave it off. If you don't know, stop, because an earlier run may have turned it off.",
     "cycle": [
       "This runs one full test cycle in the tenant above, in five steps:",
       "  1. plan          works out what it would make; changes nothing",

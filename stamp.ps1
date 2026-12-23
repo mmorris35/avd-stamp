@@ -99,6 +99,7 @@ function Invoke-StampVerb {
             }
             $identity = Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current -Identity $identity
+            Write-SingletonPlanNotes -Graph $Clients.graph -FirstApply:($null -eq $current)
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
                 $plan = $Clients.terraform.Plan($V, (Get-CaEnforcedTerraformVariables -Enforced (Test-StampEnforced -Current $current)))
@@ -153,7 +154,7 @@ function Invoke-StampVerb {
                 $singletonIds = @()
                 foreach ($key in @($singletons.singletons.Keys)) {
                     $def = $singletons.singletons[$key]
-                    $held = Assert-SingletonRecorded -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $def -Readback $Readback
+                    $held = Assert-SingletonRecorded -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $def -Readback $Readback -FirstApply:($null -eq $current)
                     foreach ($kv in (Get-SingletonTerraformVariables -Def $def -Held $held -Enforced $enforced).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
                     $singletonIds += [string] $def.object_id
                 }

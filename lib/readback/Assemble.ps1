@@ -69,6 +69,27 @@ function Test-MfaGrant {
     return ($null -ne (Get-ReadbackField -Object $grant -Name 'authenticationStrength'))
 }
 
+function Get-MfaPoliciesOutsideStamp {
+    # Enabled Conditional Access policies that require MFA and are not the stamp's. Callers wrap the result in @().
+    param([Parameter(Mandatory)] $Graph)
+    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
+    $enabled = [string] (Get-GateRules).enforce.ca_enabled_state
+    return @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and -not ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) -and [string] (Get-ReadbackField -Object $_ -Name 'state') -eq $enabled -and (Test-MfaGrant -Policy $_) })
+}
+
+function Get-CycleExtraPhrases {
+    # The phrases a live cycle's apply and undo will ask for beyond their own, so cycle.ps1 can ask before it starts: with
+    # Security Defaults already off, apply asks that it was so before the stamp, and undo asks for the no-MFA phrase when no
+    # enabled MFA policy outside the stamp remains. Names of phrases in data/confirmations.json, in the order they are asked.
+    param([Parameter(Mandatory)] $Graph)
+    $singletons = Get-StampData 'singletons'
+    $extra = [ordered]@{ apply = @(); undo = @() }
+    if (Get-SingletonCurrentValue -Graph $Graph -Def $singletons.singletons.securityDefaults) { return $extra }
+    $extra.apply = @([string] $singletons.record.confirm_phrase)
+    if (@(Get-MfaPoliciesOutsideStamp -Graph $Graph).Count -eq 0) { $extra.undo = @([string] (Get-GateRules).undo.protection.no_mfa_phrase) }
+    return $extra
+}
+
 function Get-ProtectionRemaining {
     # Check 6 / W4: what protection remains, from reads, never a guess. Before undo, Security Defaults is the value the record
     # will restore (a missing record refuses here, before anything changes); after undo it is the current value.
@@ -84,9 +105,7 @@ function Get-ProtectionRemaining {
         $sd = $record.prior_value
         $sdSource = 'restored from the record'
     }
-    $prefix = "$((Get-GateRules).name_conflicts.policy_prefix): "
-    $enabled = [string] (Get-GateRules).enforce.ca_enabled_state
-    $outside = @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and -not ([string] (Get-ReadbackField -Object $_ -Name 'displayName')).StartsWith($prefix, [System.StringComparison]::Ordinal) -and [string] (Get-ReadbackField -Object $_ -Name 'state') -eq $enabled -and (Test-MfaGrant -Policy $_) })
+    $outside = @(Get-MfaPoliciesOutsideStamp -Graph $Graph)
     $bg = Get-StampData 'breakglass'
     $groups = @($Graph.FindGroupByDisplayName([string] $bg.group_display_name) | Where-Object { $null -ne $_ })
     $members = if ($groups.Count -eq 1) { @($Graph.ListGroupMembers([string] (Get-ReadbackField -Object $groups[0] -Name 'id')) | Where-Object { $null -ne $_ }).Count } else { 0 }

@@ -4,8 +4,9 @@ output "emergency_group_id" {
 }
 
 output "policy_ids" {
-  description = "Conditional Access policy ids, keyed by template name."
-  value       = { for k, p in azuread_conditional_access_policy.this : k => p.id }
+  # object_id, not id: azuread 3.10.0 sets id to the whole path (/identity/conditionalAccess/policies/<guid>), object_id to the GUID.
+  description = "Conditional Access policy object ids (GUIDs, as Graph names them), keyed by template name."
+  value       = { for k, p in azuread_conditional_access_policy.this : k => p.object_id }
 }
 
 output "policy_states" {

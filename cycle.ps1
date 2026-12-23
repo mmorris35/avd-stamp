@@ -62,6 +62,13 @@ if ($Live) {
     Show-PhraseRequest -Name 'undo' -Data $confirm -About 'cycle'
     $typedUndo = (Read-TypedLine -Prompt ([string] $confirm.prompts.entry)).Trim()
     if ($typedUndo -cne [string] $confirm.phrases.undo) { Write-Error -Message 'refused: live-undo-phrase-mismatch: the typed phrase is not the undo phrase (data/confirmations.json)' -ErrorAction Continue; exit 2 }
+    # With Security Defaults already off, apply and maybe undo ask one more phrase each: ask now, or the cycle would stop on it
+    # half way. If the setting can't be read here, the plan step fails on the same cause and says it.
+    $extra = [ordered]@{ apply = @(); undo = @() }
+    try { $extra = Get-CycleExtraPhrases -Graph (New-StampClients -Values $v).graph }
+    catch { Write-Information -MessageData "[cycle] Security Defaults could not be read before the start: $($_.Exception.Message)" }
+    try { foreach ($name in @($extra.apply) + @($extra.undo)) { Confirm-TypedPhrase -Name $name | Out-Null } }
+    catch { Write-Error -Message "refused: live-extra-phrase-mismatch: $($_.Exception.Message)" -ErrorAction Continue; exit 2 }
     $liveStateDir = Resolve-PriorRecordsDir -Dir ([string] $v.state_dir)
     if (-not $BundleDir) { $BundleDir = Join-Path $liveStateDir 'cycle-bundles' ((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
     New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null
@@ -69,9 +76,9 @@ if ($Live) {
     $steps = [System.Collections.Generic.List[object]]::new()
     $plan = @(
         [ordered]@{ name = 'plan'; verb = 'plan'; typed = @() },
-        [ordered]@{ name = 'apply'; verb = 'apply'; typed = @([string] $confirm.phrases.apply) },
+        [ordered]@{ name = 'apply'; verb = 'apply'; typed = @([string] $confirm.phrases.apply) + @($extra.apply | ForEach-Object { [string] $confirm.phrases[$_] }) },
         [ordered]@{ name = 'readback'; verb = 'readback'; typed = @() },
-        [ordered]@{ name = 'undo'; verb = 'undo'; typed = @($typedUndo) },
+        [ordered]@{ name = 'undo'; verb = 'undo'; typed = @($extra.undo | ForEach-Object { [string] $confirm.phrases[$_] }) + @($typedUndo) },
         [ordered]@{ name = 'verify-clean'; verb = 'verify-clean'; typed = @() }
     )
     $stopped = 0

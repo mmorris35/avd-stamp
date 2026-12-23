@@ -321,7 +321,7 @@ function Invoke-StampBootstrap {
     # The key, after every read that can refuse: the one an existing app already carries, or a new one when there is no app.
     $pair = Get-BootstrapSignerPair -Signer $Clients.signer -V $V -Application $bootstrapExistingState.application
     $thumbprint = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
-    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
+    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, valid from $($pair.Info.Certificate.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm'))Z, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
     if ($pair.Info.PSObject.Properties['Algorithm']) { Write-StampLog "signer: assertion algorithm $($pair.Info.Algorithm) (the first in the data order the key accepts)" }
     if ($pair.Info.PSObject.Properties['UiProtected']) { Write-StampLog "signer: key UI protection $(if ($pair.Info.UiProtected) { 'ON' } else { "OFF: decided in data, deferred (data/signers.json tpm.ui_protection; data/live-seam.json deferred tpm-ui-protection)" })" }
 

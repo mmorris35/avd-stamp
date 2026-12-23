@@ -134,7 +134,7 @@
     "minimum_services": 2,
     "timeout_seconds": 10,
     "services": [
-      { "name": "cloudflare-trace", "owner": "Cloudflare, Inc.", "url": "https://one.one.one.one/cdn-cgi/trace", "format": "key=value lines; the ip= line", "citation": "https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/ (the /cdn-cgi/trace endpoint)" },
+      { "name": "cloudflare-trace", "owner": "Cloudflare, Inc.", "url": "https://1.1.1.1/cdn-cgi/trace", "format": "key=value lines; the ip= line", "citation": "https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/ (the /cdn-cgi/trace endpoint), by its IPv4 address: the name also has AAAA records, so a PC with IPv6 answered an IPv6 address" },
       { "name": "amazon-checkip", "owner": "Amazon Web Services, Inc.", "url": "https://checkip.amazonaws.com/", "format": "one line, the address", "citation": "https://docs.aws.amazon.com/vpc/latest/userguide/work-with-security-group-rules.html (the documented way to find your public IPv4 address: checkip.amazonaws.com)" }
     ]
   }

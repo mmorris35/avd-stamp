@@ -78,6 +78,24 @@ function New-TpmKeyParameters {
     }
 }
 
+function Get-SignerCertificateDates {
+    # NotBefore (five minutes back, for clock differences) and NotAfter for a new certificate, as LOCAL times: New-SelfSignedCertificate
+    # reads -NotBefore and -NotAfter as local wall time whatever the value's Kind, so a UTC value started the first live
+    # certificate 8 hours in the future on a PC in Pacific time.
+    param([Parameter(Mandatory)][int] $LifetimeDays)
+    $now = [datetime]::Now
+    return [ordered]@{ NotBefore = $now.AddMinutes(-5); NotAfter = $now.AddDays($LifetimeDays) }
+}
+
+function Get-SignerCertificateDateProblem {
+    # Why a certificate can't sign in now, in UTC, or $null. Microsoft's answer says "expired" for both cases.
+    param([Parameter(Mandatory)][System.Security.Cryptography.X509Certificates.X509Certificate2] $Certificate, [datetime] $Now = [datetime]::UtcNow)
+    $from = $Certificate.NotBefore.ToUniversalTime(); $to = $Certificate.NotAfter.ToUniversalTime(); $at = $Now.ToUniversalTime()
+    if ($from -gt $at) { return "certificate $($Certificate.Thumbprint) is not valid until $($from.ToString('yyyy-MM-dd HH:mm:ss'))Z; it is $($at.ToString('yyyy-MM-dd HH:mm:ss'))Z now. It works by itself from then: make no new one" }
+    if ($to -le $at) { return "certificate $($Certificate.Thumbprint) expired at $($to.ToString('yyyy-MM-dd HH:mm:ss'))Z; it is $($at.ToString('yyyy-MM-dd HH:mm:ss'))Z now" }
+    return $null
+}
+
 function Get-Signer {
     param([Parameter(Mandatory)][string] $Name)
     if ($Name -cnotmatch '^[a-z]+$') { throw "refused: signer-unknown: '$Name' is not a signer name" }
