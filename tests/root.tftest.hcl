@@ -42,6 +42,12 @@ variables {
 run "root_plans" {
   command = plan
 
+  # C1: the session host's name has one source, data/avd.json session_host.vm_name; the root passes it to the module.
+  assert {
+    condition     = module.avd.session_host_name == jsondecode(file("data/avd.json")).session_host.vm_name
+    error_message = "the root must pass data/avd.json session_host.vm_name to module avd as vm_name"
+  }
+
   assert {
     condition     = module.avd.creates_resource_group == false
     error_message = "the stamp's resource group is bootstrap's: the identity's roles are scoped to it before the first plan"
