@@ -720,7 +720,6 @@ function Add-FakeStampDeviceObjects {
 
 function Remove-FakeStampDeviceObjects {
     param([Parameter(Mandatory)] $State)
-    $names = Get-FakeStampNames
     $State.compliance_policies = @($State.compliance_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-compliance' -Name $_.displayName) })
     $State.configuration_policies = @($State.configuration_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-catalog' -Name $_.name) })
     $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('deviceCompliancePolicy', 'configurationPolicy') })
