@@ -78,7 +78,7 @@
     }
   },
   "settings_catalog": {
-    "comment": "settingDefinitionId is the OMA-URI below ./Device/Vendor/MSFT/, lowercased, with '/' as '_' (the convention every settings-catalog example uses, read from the microsoft365wp provider docs through Context7 on 2026-12-21); a choice value is '<settingDefinitionId>_<n>' where n is the CSP value. The ids are confirmed against the live settingDefinitions endpoint at L1, before the first live apply.",
+    "comment": "settingDefinitionId is the OMA-URI below ./Device/Vendor/MSFT/, lowercased, with '/' as '_' (the convention every settings-catalog example uses, read from the microsoft365wp provider docs through Context7 on 2026-12-21); a choice value is '<settingDefinitionId>_<n>' where n is the CSP value. The convention is not always enough: Intune replaced the choice definition ..._interactivelogon_machineinactivitylimit (now marked deprecated) with the integer definition ..._interactivelogon_machineinactivitylimit_v2 (0-599940), so an integer value must use _v2. The three ids and their types were compared on 2026-12-23 with published copies of the live definitions (github.com/pl4nty/intune-change-tracking DCv2/Settings for the integer one, intunesettings.app for all three); only a live apply proves them.",
     "policies": {
       "local-administrator-disabled": {
         "name": "Local administrator disabled",
@@ -95,7 +95,7 @@
         "csp": "./Device/Vendor/MSFT/Policy/Config/LocalPoliciesSecurityOptions/InteractiveLogon_MachineInactivityLimit",
         "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#interactivelogon_machineinactivitylimit",
         "settings": [
-          { "kind": "integer", "setting_definition_id": "device_vendor_msft_policy_config_localpoliciessecurityoptions_interactivelogon_machineinactivitylimit", "value": 900 }
+          { "kind": "integer", "setting_definition_id": "device_vendor_msft_policy_config_localpoliciessecurityoptions_interactivelogon_machineinactivitylimit_v2", "value": 900 }
         ]
       },
       "block-microsoft-accounts": {
