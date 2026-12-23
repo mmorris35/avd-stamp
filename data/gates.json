@@ -104,6 +104,11 @@
     "comment": "Check 8: every run writes <state_dir>/bundles/<run_id>/ with the log lines and the read-back JSON (counts, ids, states only; never a password, token or certificate). cycle.ps1 collects every step there.",
     "dir": "bundles",
     "log_file": "log.txt",
-    "forbidden_patterns": ["(?i)password", "(?i)\\bbearer\\b", "eyJ[A-Za-z0-9_-]{8,}\\.", "BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)", "(?i)client_secret"]
+    "forbidden_patterns": ["(?i)password", "(?i)\\bbearer\\b", "eyJ[A-Za-z0-9_-]{8,}\\.", "BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)", "(?i)client_secret"],
+    "allowed_lines_comment": "Whole log lines the scan leaves out, because a resource's Terraform NAME holds a forbidden word (live run, 2026-12-23: the plan's list of changes names module.avd.random_password.admin). Each pattern matches one complete line that ends after the action, so the same name with anything added to it (a value, an attribute) is still a hit. Only the address and the action are ever on such a line (data/terraform.json summary.change_line and not_in_plan_line). A new resource with such a name fails a test until its line is listed here.",
+    "allowed_lines": [
+      "(?m)^(?:\\[stamp \\d{2}:\\d{2}:\\d{2}Z\\] )?(?:plan summary \\(run [0-9a-f]{12}\\): )?plan \\([a-z_]+\\): module\\.avd\\.random_password\\.admin: (?:create|update|delete|replace)\\r?$",
+      "(?m)^(?:\\[stamp \\d{2}:\\d{2}:\\d{2}Z\\] )?changed but not in the plan: module\\.avd\\.random_password\\.admin \\((?:create|update|delete|replace), stage [a-z_]+\\)\\r?$"
+    ]
   }
 }

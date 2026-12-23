@@ -765,6 +765,7 @@ function Get-FakeTerraformAddresses {
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
         vm         = 'module.avd.azurerm_windows_virtual_machine.session_host'
         join       = 'module.avd.azurerm_virtual_machine_extension.entra_join[0]'
+        password   = 'module.avd.random_password.admin'   # its NAME holds a word the bundle scan forbids
         roles      = [ordered]@{
             application_group = 'module.avd.azurerm_role_assignment.desktop_user_application_group[0]'
             virtual_machine   = 'module.avd.azurerm_role_assignment.desktop_user_vm_login[0]'
@@ -822,7 +823,7 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
+    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
     $rows = @(foreach ($address in $want) { if ($address -notin $have) { [ordered]@{ stage = $Label; address = [string] $address; action = 'create' } } })
     # A6: the VM that exists is updated when encryption at host differs from what this run sends. A3 (N2): the user's
     # assignment is replaced when the VM's unique id is not the one it last ran for (a VM rebuilt under the same name).
