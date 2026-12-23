@@ -46,6 +46,7 @@ module "avd" {
   resource_group_name   = var.resource_group_name
   create_resource_group = false
   location              = var.location
+  vm_name               = jsondecode(file("${path.module}/data/avd.json")).session_host.vm_name
   tags                  = { (local.gates.verify_clean.tag_key) = var.resource_group_name }
 }
 

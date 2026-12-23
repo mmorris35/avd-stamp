@@ -302,6 +302,16 @@
         "state_kept": {
           "type": "integer",
           "minimum": 0
+        },
+        "changes_not_in_plan": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "apply: addresses this apply changed that the recorded plan did not list (each once); each is named in the log"
+        },
+        "leftover_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "verify-clean: Entra devices still carrying the session host's name; named as kept (type leftover-device), not counted in objects_left"
         }
       }
     },

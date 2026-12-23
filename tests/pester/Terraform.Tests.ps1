@@ -409,3 +409,61 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         ($out -join "`n") | Should -Match 'twin \(b\): ok \(the check failed by name: an unlisted ''Stub:'' in lib/Common.ps1, 1 finding\)'
     }
 }
+
+Describe 'D2 and D4: the live client names each resource a plan changes by address and action, never by value (unit and seam, over a show -json fixture)' {
+    BeforeAll { $script:Planted = 'PLANTED-SECRET-9d1f47c2-do-not-log' }
+    It 'the fixture holds a create, an update, a delete, a replace, a no-op and a read, and the planted value in before and after' {
+        $rows = @((Get-TfFixture 'plan-all-actions.json' | ConvertFrom-Json -AsHashtable -Depth 32).resource_changes)
+        @($rows | ForEach-Object { @($_.change.actions) -join ',' }) | Should -Be @('create', 'update', 'delete', 'delete,create', 'no-op', 'read')
+        @([regex]::Matches((Get-TfFixture 'plan-all-actions.json'), [regex]::Escape($script:Planted))).Count | Should -BeGreaterThan 6
+    }
+    It 'unit: four rows, each an address and an action; no-op and read are left out, as in the count' {
+        $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-all-actions.json')
+        $s.resources_planned | Should -Be 4
+        @($s.changes | ForEach-Object { "$($_.address) $($_.action)" }) | Should -Be @(
+            'module.authstrength.msgraph_resource.strength create',
+            'module.tenant_singletons.msgraph_update_resource.security_defaults[0] update',
+            'module.intune.msgraph_resource.compliance delete',
+            'module.avd.azurerm_windows_virtual_machine.session_host replace')
+        @($s.changes | ForEach-Object { @($_.Keys | Sort-Object) -join ',' } | Sort-Object -Unique) | Should -Be @('action,address')
+    }
+    It 'unit: the address list holds no attribute values: a value planted in before and after is nowhere in the summary or its lines (owner''s check)' {
+        $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-all-actions.json')
+        ($s | ConvertTo-Json -Depth 16) | Should -Not -Match ([regex]::Escape($script:Planted))
+        $lines = @(Get-TerraformChangeLines -Changes @($s.changes | ForEach-Object { [ordered]@{ stage = 'plan'; address = $_.address; action = $_.action } }))
+        $lines.Count | Should -Be 4
+        ($lines -join "`n") | Should -Not -Match ([regex]::Escape($script:Planted))
+        $lines[3] | Should -Be 'plan (plan): module.avd.azurerm_windows_virtual_machine.session_host: replace'
+    }
+    It 'through the seam: Plan logs one line per changed resource and returns the rows with their stage; the planted value reaches no log line' {
+        $tf = New-ScriptedTerraform -PlanFixture 'plan-all-actions.json'
+        $set = New-TfSet -Terraform $tf
+        Start-StampLogCapture
+        $r = $set.clients.terraform.Plan($set.values, [ordered]@{ TF_VAR_ca_enforced = 'false' })
+        $r.resources_planned | Should -Be 4
+        @($r.changes | ForEach-Object { "$($_.stage) $($_.action)" }) | Should -Be @('plan create', 'plan update', 'plan delete', 'plan replace')
+        $lines = @(Get-StampLogLines)
+        @($lines | Where-Object { $_ -match 'plan \(plan\): module\.\S+: (create|update|delete|replace)$' }).Count | Should -Be 4
+        @($lines | Where-Object { $_ -match [regex]::Escape($script:Planted) }).Count | Should -Be 0
+    }
+    It 'Apply and Destroy return the rows of every stage (the fake''s surface)' {
+        $tf = New-ScriptedTerraform -PlanFixture 'plan-all-actions.json'
+        $set = New-TfSet -Terraform $tf
+        $stages = @(Get-TerraformApplyStages)
+        $r = $set.clients.terraform.Apply('p1', $stages, [ordered]@{ TF_VAR_ca_enforced = 'false' })
+        $r.resources_changed | Should -Be 8
+        @($r.changes | ForEach-Object { $_.stage } | Sort-Object -Unique) | Should -Be @('all', 'ca')
+        @($r.changes).Count | Should -Be 8
+    }
+    It 'B: a destroy stage that fails is marked with its name, so undo can say which stage stopped' {
+        $tf = New-ScriptedTerraform -Exit @{ plan = 1 } -ErrorText 'Error: boom'
+        $set = New-TfSet -Terraform $tf
+        $gates = Get-StampData 'gates'
+        $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }) } })
+        $caught = $null
+        try { $null = $set.clients.terraform.Destroy($stages) } catch { $caught = $_.Exception }
+        $caught | Should -Not -BeNullOrEmpty
+        Get-FailedStageName -Exception $caught | Should -Be ([string] $stages[0].name)
+        Get-FailedStageName -Exception ([System.Exception]::new('plain')) | Should -Be '(not named)'
+    }
+}

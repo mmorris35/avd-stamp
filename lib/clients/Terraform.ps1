@@ -135,7 +135,8 @@ function Get-TerraformPlanSummary {
       .SYNOPSIS
       The plan summary from `terraform show -json <planfile>` (JSON output format, plan representation): resources_planned
       (rows whose actions are not exactly [no-op]) and ca_state_changes, one row per Conditional Access policy whose state
-      differs between before and after (id, display_name, from, to). Callers wrap ca_state_changes in @().
+      differs between before and after (id, display_name, from, to), and changes, one row per counted resource (address,
+      action: create, update, delete or replace, data summary.action_names). Callers wrap the two lists in @().
     #>
     param([Parameter(Mandatory)][AllowEmptyString()][string] $ShowJson)
     $rules = (Get-TerraformRules).summary
@@ -144,12 +145,17 @@ function Get-TerraformPlanSummary {
     $noOp = [string] $rules.no_op_action
     $count = 0
     $ca = [System.Collections.Generic.List[object]]::new()
+    $changes = [System.Collections.Generic.List[object]]::new()
     foreach ($rc in @(Get-LiveField $plan 'resource_changes' | Where-Object { $null -ne $_ })) {
         $change = Get-LiveField $rc 'change'
         $actions = @(Get-LiveField $change 'actions' | Where-Object { $null -ne $_ } | ForEach-Object { [string] $_ })
         if ($actions.Count -eq 0 -or ($actions.Count -eq 1 -and $actions[0] -eq $noOp)) { continue }
-        if ($actions.Count -eq 1 -and $actions[0] -eq 'read') { continue }
+        if ($actions.Count -eq 1 -and $actions[0] -eq [string] $rules.read_action) { continue }
         $count++
+        # D2: the address and the action only. change.before and change.after are never copied into a row, so no attribute
+        # value (and so no secret) can reach a log line or the plan record through this list.
+        $actionKey = $actions -join ','
+        $changes.Add([ordered]@{ address = [string] (Get-LiveField $rc 'address'); action = $(if ($rules.action_names.ContainsKey($actionKey)) { [string] $rules.action_names[$actionKey] } else { [string] $rules.action_names.other }) })
         if ([string] (Get-LiveField $rc 'type') -ne [string] $rules.ca_policy_resource_type) { continue }
         $before = Get-LiveField $change 'before'
         $after = Get-LiveField $change 'after'
@@ -166,7 +172,7 @@ function Get-TerraformPlanSummary {
         if (-not $name) { $name = [string] (Get-LiveField $before ([string] $rules.name_field)) }
         $ca.Add([ordered]@{ id = [string] (Get-LiveField $before ([string] $rules.id_field)); display_name = $name; from = $from; to = $to })
     }
-    return [ordered]@{ resources_planned = $count; ca_state_changes = @($ca.ToArray()) }
+    return [ordered]@{ resources_planned = $count; ca_state_changes = @($ca.ToArray()); changes = @($changes.ToArray()) }
 }
 
 function Remove-TerraformSecret {
@@ -324,6 +330,8 @@ function Invoke-TerraformStage {
         $shown = Invoke-TerraformRun -Client $Client -Arguments (@($c.show_arguments | ForEach-Object { [string] $_ }) + @($planFile)) -Environment $Environment -What "show ($StageName)" -Secrets $Secrets
         $summary = Get-TerraformPlanSummary -ShowJson ([string] $shown.stdout)
         Write-StampLog "terraform plan ($StageName): $($summary.resources_planned) resource change(s); $(@(Get-CaStateChangeLines -Changes @($summary.ca_state_changes)) -join '; ')"
+        $summary.changes = @(foreach ($c in @($summary.changes)) { [ordered]@{ stage = $StageName; address = [string] $c.address; action = [string] $c.action } })
+        foreach ($line in @(Get-TerraformChangeLines -Changes @($summary.changes))) { Write-StampLog $line }
         if ($ApplyIt) {
             $null = Invoke-TerraformRun -Client $Client -Arguments (ConvertTo-TerraformStageArguments -StageArguments $StageArguments -PlanFile $planFile -For apply) -Environment $Environment -What "apply ($StageName)" -Secrets $Secrets
         }
@@ -334,8 +342,9 @@ function Invoke-TerraformStage {
 function New-LiveTerraformClient {
     <#
       .SYNOPSIS
-      The live Terraform client. Plan($values, $variables) -> @{ resources_planned; ca_state_changes }; Apply($planId, $stages,
-      $variables) -> @{ resources_changed }; Destroy($stages) -> @{ resources_changed }: the fake's surface. Construction touches
+      The live Terraform client. Plan($values, $variables) -> @{ resources_planned; ca_state_changes; changes }; Apply($planId, $stages,
+      $variables) -> @{ resources_changed; changes }; Destroy($stages) -> @{ resources_changed; changes }: the fake's surface. changes
+      is one row @{ stage; address; action } per resource a stage changes. Construction touches
       nothing (no binary lookup, no process), so the harness can inspect the surface offline.
     #>
     param([hashtable] $Values, [scriptblock] $Runner, [scriptblock] $SignerSource, [string] $RootDir)
@@ -357,7 +366,7 @@ function New-LiveTerraformClient {
             foreach ($k in @($rootVars.Keys)) { $e[[string] $k] = $rootVars[$k] }
             if ($null -ne $perCall) { foreach ($k in @($perCall.Keys)) { $e[[string] $k] = [string] $perCall[$k] } }
             $summary = Invoke-TerraformStage -Client $self -StageName 'plan' -StageArguments $full -Environment $e -Secrets $Secrets -RunDir $RunDir
-            return [ordered]@{ resources_planned = [int] $summary.resources_planned; ca_state_changes = @($summary.ca_state_changes) }
+            return [ordered]@{ resources_planned = [int] $summary.resources_planned; ca_state_changes = @($summary.ca_state_changes); changes = @($summary.changes) }
         })
     }
     $client | Add-Member -MemberType ScriptMethod -Name Apply -Value {
@@ -375,12 +384,14 @@ function New-LiveTerraformClient {
             foreach ($k in @($rootVars.Keys)) { $e[[string] $k] = $rootVars[$k] }
             if ($null -ne $perCall) { foreach ($k in @($perCall.Keys)) { $e[[string] $k] = [string] $perCall[$k] } }
             $changed = 0
+            $changes = @()
             foreach ($st in $list) {
                 $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt
                 $changed += [int] $summary.resources_planned
+                $changes += @($summary.changes)
             }
             Write-StampLog "terraform apply (plan $planName): $($list.Count) stage(s), $changed resource change(s)"
-            return [ordered]@{ resources_changed = $changed }
+            return [ordered]@{ resources_changed = $changed; changes = @($changes) }
         })
     }
     $client | Add-Member -MemberType ScriptMethod -Name Destroy -Value {
@@ -395,12 +406,16 @@ function New-LiveTerraformClient {
             foreach ($k in @($Environment.Keys)) { $e[[string] $k] = $Environment[$k] }
             foreach ($k in @($rootVars.Keys)) { $e[[string] $k] = $rootVars[$k] }
             $changed = 0
+            $changes = @()
             foreach ($st in $list) {
-                $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt
+                # B: an error is marked with the stage it stopped in, so undo can say which one without reading the text.
+                try { $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt }
+                catch { Set-FailedStageName -Exception $_.Exception -Stage ([string] $st.name); throw }
                 $changed += [int] $summary.resources_planned
+                $changes += @($summary.changes)
             }
             Write-StampLog "terraform destroy: $($list.Count) stage(s), $changed resource change(s)"
-            return [ordered]@{ resources_changed = $changed }
+            return [ordered]@{ resources_changed = $changed; changes = @($changes) }
         })
     }
     return $client

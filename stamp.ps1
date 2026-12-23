@@ -89,9 +89,17 @@ function Invoke-StampVerb {
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
             Write-SingletonPlanNotes -Graph $Clients.graph -FirstApply:($null -eq $current)
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
-                # Review B1: the plan carries the recorded CA flag, as apply does, so it shows no CA change after enforce.
-                $plan = $Clients.terraform.Plan($V, (Get-CaEnforcedTerraformVariables -Enforced (Test-StampEnforced -Current $current)))
+                # D1 (and review B1): the plan carries EXACTLY the variables apply will pass, from the one builder
+                # (Get-StampTerraformVariables): the recorded CA flag and each singleton's held and current values. The held
+                # value is read, never recorded: plan writes no record and asks for no phrase.
+                $held = [ordered]@{}
+                $singletons = (Get-StampData 'singletons').singletons
+                foreach ($key in @($singletons.Keys)) { $held[$key] = Get-SingletonHeldReadOnly -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $singletons[$key] }
+                $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held))
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
+                # D2: every resource the plan changes, by address and action (the client has logged one line each); kept in the
+                # plan record, printed again by stamp apply before the typed confirmation.
+                $changes = @($(if ($plan.Contains('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ stage = [string] $_.stage; address = [string] $_.address; action = [string] $_.action } })
                 # J7 owner N1: the plan summary names every Conditional Access policy whose state this plan would change; it is
                 # recorded with the plan and printed again by stamp apply BEFORE the typed confirmation.
                 $caChanges = @($(if ($plan.Contains('ca_state_changes')) { $plan.ca_state_changes } else { @() }) | Where-Object { $null -ne $_ })
@@ -105,7 +113,7 @@ function Invoke-StampVerb {
                     $Readback.mode_change = [ordered]@{ from = $from; to = [string] $V.mode }
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
                 }
-                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
+                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
         }
@@ -119,6 +127,12 @@ function Invoke-StampVerb {
             if ($plan.Contains('ca_state_changes')) {
                 foreach ($line in @(Get-CaStateChangeLines -Changes @($plan.ca_state_changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
             } else { Write-StampLog "plan summary (run $($plan.run_id)): the plan record carries no Conditional Access summary; run stamp plan again to see one" }
+            # D2: and every resource the plan changes, by address and action. A plan record from before the list says so.
+            $summaryRules = (Get-StampData 'terraform').summary
+            if ($plan.Contains('changes')) {
+                Write-StampLog "plan summary (run $($plan.run_id)): $(@($plan.changes).Count) resource change(s)"
+                foreach ($line in @(Get-TerraformChangeLines -Changes @($plan.changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
+            } else { Write-StampLog "plan summary (run $($plan.run_id)): $([string] $summaryRules.no_change_list_line)" }
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
             Confirm-TypedPhrase -Name 'apply' | Out-Null
@@ -135,20 +149,20 @@ function Invoke-StampVerb {
                 # back before any change; a re-apply finds it (sha verified) and leaves it alone. apply never changes the value:
                 # the module holds what was recorded (both TF_VAR_ values equal); the switch is enforce's (J7).
                 $singletons = Get-StampData 'singletons'
-                $tfVars = [ordered]@{}
                 # Review B1 (fix round): Terraform is the only writer of Conditional Access state. The recorded flag (set by
                 # enforce, carried forward here, cleared by undo) is passed on every run; a record that says report-only while
                 # a stamped policy reads enabled refuses, so no apply silently reverts the policies.
                 $enforced = Test-StampEnforced -Current $current
                 Assert-ApplyKeepsCaState -Graph $Clients.graph -Enforced $enforced
-                foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $enforced).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
                 $singletonIds = @()
+                $held = [ordered]@{}
                 foreach ($key in @($singletons.singletons.Keys)) {
                     $def = $singletons.singletons[$key]
-                    $held = Assert-SingletonRecorded -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $def -Readback $Readback -FirstApply:($null -eq $current)
-                    foreach ($kv in (Get-SingletonTerraformVariables -Def $def -Held $held -Enforced $enforced).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }
+                    $held[$key] = Assert-SingletonRecorded -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $def -Readback $Readback -FirstApply:($null -eq $current)
                     $singletonIds += [string] $def.object_id
                 }
+                # D1: the one builder plan used too, so the plan the operator confirmed was made from these same variables.
+                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
                 $stages = @(Get-TerraformApplyStages)
                 # The record is written BEFORE the first stage (state 'applying'), so an apply that fails part way leaves something
@@ -159,6 +173,14 @@ function Invoke-StampVerb {
                 try { $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars) }
                 catch { Write-StampLog 'apply stopped part way: what it made is still there and is recorded (state applying). Next: stamp undo to remove it, or stamp plan and stamp apply to finish it'; throw }
                 $Readback.counts.resources_changed = [int] $applied.resources_changed
+                # D3: every address this apply changed that the recorded plan did not list is named. A line and a count, not a
+                # refusal: the stages have already run. An address in two stages counts once.
+                if ($plan.Contains('changes')) {
+                    $notInPlan = @(Get-ChangesNotInPlan -Applied @($(if ($applied.Contains('changes')) { $applied.changes } else { @() })) -Planned @($plan.changes))
+                    foreach ($c in $notInPlan) { Write-StampLog ([string] $summaryRules.not_in_plan_line).Replace('{address}', [string] $c.address).Replace('{action}', [string] $c.action).Replace('{stage}', [string] $c.stage) }
+                    $Readback.counts.changes_not_in_plan = $notInPlan.Count
+                    Write-StampLog "apply: $($notInPlan.Count) change(s) not in the plan (run $($plan.run_id))"
+                } else { Write-StampLog ([string] $summaryRules.not_compared_line) }
                 $record.state = 'applied'
                 $record.applied_at = (Get-Date).ToUniversalTime().ToString('o')
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record

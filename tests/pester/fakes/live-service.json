@@ -1,0 +1,34 @@
+{
+  "comment": "What the live service does, one entry per fact, each with its source: a Learn URL, or the live error text and the date it was seen. The offline fakes (tests/pester/fakes/Clients.ps1) read every limit and refusal from this file and NEVER from data/*.json, so a wrong value in data can't move the fake's limit with it: the test then fails where the live service would. Changing a fact here needs a new source.",
+  "schema_version": 1,
+  "facts": {
+    "strength_description_max": {
+      "fact": "An authentication strength's description is at most 120 characters; a longer one is refused at create.",
+      "limit": 120,
+      "status": 400,
+      "error": "400 badRequest: Policy Description length cannot be longer than 120 characters",
+      "source": "live error text, 2026-12-23: 400 badRequest, 'Policy Description length cannot be longer than 120 characters'"
+    },
+    "strength_combinations_no_patch": {
+      "fact": "allowedCombinations can't be changed with PATCH on the policy, and Graph returns the combinations in its own order, not the order sent.",
+      "status": 405,
+      "error": "405: Combinations can only be updated using updateAllowedCombinations action",
+      "returned_order": "not the order sent",
+      "source": "live error text, 2026-12-23: 405, 'Combinations can only be updated using updateAllowedCombinations action'"
+    },
+    "strength_delete_referenced": {
+      "fact": "An authentication strength that a Conditional Access policy references can't be deleted.",
+      "error": "the authentication strength is referenced by a Conditional Access policy and can't be deleted",
+      "source": "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-strength-advanced-options (custom authentication strengths: \"If a Conditional Access policy references that authentication strength, you can't delete it\")"
+    },
+    "strength_and_policies_one_stage": {
+      "fact": "The strength and the policies that reference it can be deleted in ONE destroy stage: Terraform deletes the policies first (module.ca depends on module.authstrength), then the strength, and Graph accepts it.",
+      "source": "live run, 2026-12-23: undo deleted the strength in the same stage as the policies, with no refusal"
+    },
+    "vm_join_duplicate_hostname": {
+      "fact": "A VM can't join Microsoft Entra while a device object already has its name. Deleting a VM does not delete its device object.",
+      "error": "the device fails to join Microsoft Entra with a hostname duplication error",
+      "source": "https://learn.microsoft.com/en-us/entra/identity/devices/howto-vm-sign-in-azure-ad-windows (\"the device fails to join Microsoft Entra with a hostname duplication error\")"
+    }
+  }
+}

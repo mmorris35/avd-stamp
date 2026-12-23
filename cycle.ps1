@@ -5,7 +5,9 @@
   (-Live, MVP-PLAN row L1; job J8b check 4).
 .DESCRIPTION
   cycle.ps1 -Offline [-BundleDir <path>]
-  Runs, as separate stamp.ps1 processes: plan, apply, readback, undo, verify-clean, re-apply (plan + apply), ONE REFUSED
+  Runs, as separate stamp.ps1 processes: plan, apply, readback, undo, verify-clean, ONE REFUSED re-plan (the deleted VM's
+  Entra device is still there; exit 2 asserted, then the device is removed from the fake tenant as the operator would),
+  re-apply (plan + apply; after every apply the read-back's changes_not_in_plan must be 0), ONE REFUSED
   enforce (the fake reports reportOnlyFailure for one policy; the refusal exit code 2 is asserted), a passing enforce, readback,
   a plain plan + apply AFTER enforce (review B1: the policies must stay enabled and Security Defaults off, with no CA state
   write), undo, verify-clean; then collects every step's bundle (logs and read-back JSON, counts only) under -BundleDir and scans it
@@ -147,13 +149,37 @@ function Invoke-CycleStep {
     return $code
 }
 
+function Assert-CycleApplyInPlan {
+    # D3 (owner's check): after an apply step, its read-back must count 0 changes that were not in the recorded plan. Read
+    # from the read-back JSON, never from text.
+    param([Parameter(Mandatory)][string] $Name)
+    $latest = Join-Path $stateDir 'readback' 'readback-latest.json'
+    $rb = if (Test-Path -LiteralPath $latest) { Read-JsonFile $latest } else { $null }
+    $n = if ($null -ne $rb -and $rb.verb -eq 'apply' -and $rb.counts.Contains('changes_not_in_plan')) { [int] $rb.counts.changes_not_in_plan } else { -1 }
+    Write-Information -MessageData "[cycle] after $Name`: changes_not_in_plan = $n (must be 0; -1 means the apply read-back was not found)"
+    if ($n -ne 0) { $script:failed++ }
+}
+
 Invoke-CycleStep -Name 'plan' -Verb plan -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'apply' -Verb apply -Typed $applyTyped -ExpectExit 0 | Out-Null
+Assert-CycleApplyInPlan -Name 'apply'
 Invoke-CycleStep -Name 'readback' -Verb readback -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'undo' -Verb undo -Typed @([string] $confirm.phrases.undo) -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 'verify-clean' -Verb verify-clean -ExpectExit 0 | Out-Null
+# C5: undo deleted the VM, and its Entra device is still there (the fake leaves it, as the service does). A second stamp
+# could not join, so the plan must refuse (exit 2) until the operator has deleted the device. The cycle asserts the
+# refusal, does the operator's step on the fake tenant, and plans again.
+Invoke-CycleStep -Name 're-plan (refused)' -Verb plan -ExpectExit 2 | Out-Null
+$vmName = [string] (Get-StampData 'avd').session_host.vm_name
+$s = Read-FakeState
+$leftoverDevices = @($s.devices | Where-Object { $_.displayName -eq $vmName }).Count
+$s.devices = @($s.devices | Where-Object { $_.displayName -ne $vmName })
+Save-FakeState $s
+Write-Information -MessageData "[cycle] the operator's step: $leftoverDevices leftover device(s) with the session host's name removed from the fake tenant (must be 1)"
+if ($leftoverDevices -ne 1) { $failed++ }
 Invoke-CycleStep -Name 're-plan' -Verb plan -ExpectExit 0 | Out-Null
 Invoke-CycleStep -Name 're-apply' -Verb apply -Typed $applyTyped -ExpectExit 0 | Out-Null
+Assert-CycleApplyInPlan -Name 're-apply'
 # Review N2: ONE refused enforce inside the cycle. The fake sign-in log shows reportOnlyFailure for one stamped policy
 # (the operator would have been prompted): enforce must refuse (exit 2) and change nothing.
 $s = Read-FakeState
@@ -179,6 +205,7 @@ Invoke-CycleStep -Name 'readback (enforced)' -Verb readback -ExpectExit 0 | Out-
 Invoke-CycleStep -Name 're-plan (enforced)' -Verb plan -ExpectExit 0 | Out-Null
 $callsBeforeReapply = @((Read-FakeState).calls).Count
 Invoke-CycleStep -Name 're-apply (enforced)' -Verb apply -Typed $applyTyped -ExpectExit 0 | Out-Null
+Assert-CycleApplyInPlan -Name 're-apply (enforced)'
 $afterReapply = Read-FakeState
 $sdStillOff = -not [bool] $afterReapply.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled
 $stamped = @($afterReapply.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') })

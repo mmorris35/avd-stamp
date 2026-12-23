@@ -84,9 +84,8 @@ variable "application_group_name" {
 }
 
 variable "vm_name" {
-  description = "Name of the session host VM and its computer name (15 characters or fewer)."
+  description = "Name of the session host VM and its computer name (15 characters or fewer). No default: the root passes data/avd.json session_host.vm_name, the one source the plan gate and verify-clean also read; the rehearsal passes its own."
   type        = string
-  default     = "stamp-sh-0"
 
   validation {
     condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9-]{0,13}[A-Za-z0-9]$", var.vm_name))

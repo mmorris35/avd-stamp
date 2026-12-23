@@ -372,7 +372,7 @@ Describe 'J9: vm_device_ids is optional until enforce, then must equal the devic
         (Get-LatestReadback $w).refusal | Should -Be 'enforce-vm-device-mismatch'
         $r.output | Should -Match '99999999-9999-9999-9999-999999999999'
         $r.output | Should -Match '55555555-5555-5555-5555-555555555555'
-        $r.output | Should -Match 'vm-stamp-01'
+        $r.output | Should -Match ([regex]::Escape((Get-FakeVmName)))   # the fake VM carries the data name now (data/avd.json session_host.vm_name), not vm-stamp-01
         (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
     }
     It 'twin: a second id next to the right one is a mismatch too (the sets must be equal)' {

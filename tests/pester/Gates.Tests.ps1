@@ -6,10 +6,10 @@ BeforeAll {
 
 Describe 'stamp plan gates (end-to-end, named refusals)' {
     BeforeEach { $script:w = New-TestWorld }
-    It 'a tenant that passes every gate plans (exit 0) and the read-back counts 6 gates passed (J10b adds the state-group gate)' {
+    It 'a tenant that passes every gate plans (exit 0) and the read-back counts 7 gates passed (J10b added the state-group gate; C2 the leftover-device gate)' {
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 0 -Because $r.output
-        (Get-LatestReadback $w).counts.gates_passed | Should -Be 6
+        (Get-LatestReadback $w).counts.gates_passed | Should -Be 7
         $r.output | Should -Match 'tenant id and subscription id both equal'
     }
     It 'twin (J-carry, design 18.1 D1): a signed-in tenant that differs from the values file refuses naming both ids, before any plan' {
