@@ -26,17 +26,26 @@ function Resolve-AzCliStart {
     return [pscustomobject]@{ file = $python; prefix = @('-IBm', 'azure.cli'); env = @{ AZ_INSTALLER = 'MSI' } }
 }
 
+function New-AzProcessStartInfo {
+    # The one place an az process is described: the entry point (Resolve-AzCliStart), the argument list, and the environment:
+    # what az.cmd sets before it starts python, then data/live-clients.json operator.az_environment, for every az call.
+    param([Parameter(Mandatory)] $Start, [Parameter(Mandatory)][string[]] $Arguments)
+    $psi = [System.Diagnostics.ProcessStartInfo]::new([string] $Start.file)
+    foreach ($a in @($Start.prefix) + $Arguments) { $psi.ArgumentList.Add([string] $a) }
+    foreach ($k in @($Start.env.Keys)) { $psi.Environment[[string] $k] = [string] $Start.env[$k] }
+    $values = (Get-LiveClientRules).operator.az_environment.values
+    foreach ($k in @($values.Keys)) { $psi.Environment[[string] $k] = [string] $values[$k] }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    return $psi
+}
+
 function Invoke-AzCliProcess {
     # The default invoker: runs az with an argument list (no shell on any OS; see Resolve-AzCliStart) and returns exit code,
     # stdout and stderr.
     param([Parameter(Mandatory)][string[]] $Arguments)
-    $start = Resolve-AzCliStart
-    $psi = [System.Diagnostics.ProcessStartInfo]::new([string] $start.file)
-    foreach ($a in @($start.prefix) + $Arguments) { $psi.ArgumentList.Add([string] $a) }
-    foreach ($k in @($start.env.Keys)) { $psi.Environment[[string] $k] = [string] $start.env[$k] }   # what az.cmd sets before it starts python
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
+    $psi = New-AzProcessStartInfo -Start (Resolve-AzCliStart) -Arguments $Arguments
     try { $proc = [System.Diagnostics.Process]::Start($psi) }
     catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). Install it, then run stamp signin (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
     $errTask = $proc.StandardError.ReadToEndAsync()
