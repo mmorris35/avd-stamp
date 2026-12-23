@@ -105,6 +105,7 @@ Describe 'enforce twins: deny by default (review B2) and the gates (end-to-end)'
         $r.exit | Should -Be 0 -Because $r.output
         # undo the enforce for the AfterEach invariant: this case is a pass, so restore the world by hand
         Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $true; foreach ($p in $s.ca_policies) { if ($p.state -eq 'enabled') { $p.state = 'enabledForReportingButNotEnforced' } }; foreach ($p in $s.compliance_policies) { $p.assignments = @() } }
+        $script:CallsAfterApply = @((Read-FakeState).calls).Count   # its assignments are a passing enforce's own: the invariant is about refusals
     }
     It 'twin: a policy with ZERO sign-ins in the window refuses: no evidence is not a pass' {
         $id = (Get-StampPolicyIds)[0]
