@@ -44,8 +44,9 @@ Describe 'no tenant values or secrets in the tree' {
         $text = (Get-ChildItem (Join-Path $RepoRoot 'data'), (Join-Path $RepoRoot 'tests' 'pester') -Recurse -File | Get-Content -Raw) -join "`n"
         $text | Should -Not -Match '(?i)bearer [a-z0-9]'
         $text | Should -Not -Match 'BEGIN [A-Z ]*PRIVATE KEY'
-        # Line by line, so the one exception stays narrow: the all-zeros bind-any address is allowed ONLY on the bind-refusal
-        # list line of AssertionEndpoint.Tests.ps1, where it is a refused bind address. Anywhere else it fails.
+        # Line by line, so the two exceptions stay narrow: the all-zeros bind-any address is allowed ONLY on the bind-refusal
+        # list line of AssertionEndpoint.Tests.ps1, where it is a refused bind address, and a public egress service's own
+        # address ONLY as the host of that service's url in data/live-clients.json. Anywhere else they fail.
         foreach ($file in Get-ChildItem (Join-Path $RepoRoot 'data'), (Join-Path $RepoRoot 'tests' 'pester') -Recurse -File) {
             $n = 0
             foreach ($line in Get-Content -LiteralPath $file.FullName) {
@@ -53,7 +54,8 @@ Describe 'no tenant values or secrets in the tree' {
                 foreach ($ip in ([regex]::Matches($line, '\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b') | ForEach-Object Value)) {
                     $anyAddr = (@('0') * 4) -join '.'   # built, not written, so this file passes its own scan
                     $bindRefusal = ($ip -eq $anyAddr) -and ($file.Name -ceq 'AssertionEndpoint.Tests.ps1') -and ($line -match '^\s*foreach \(\$addr in ')
-                    if ($bindRefusal) { continue }
+                    $egressHost = ($file.Name -ceq 'live-clients.json') -and ($line -match '"owner": "[^"]+", "url": "https://([0-9.]+)/') -and ($ip -eq $Matches[1])
+                    if ($bindRefusal -or $egressHost) { continue }
                     $ip | Should -Match '^(203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|127\.0\.0\.)' -Because "$ip at $($file.Name):$n must be a documentation or loopback address"
                 }
             }
