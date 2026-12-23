@@ -4,6 +4,7 @@
 BeforeAll {
     $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     . (Join-Path $repo 'lib' 'Common.ps1')
+    . (Join-Path $repo 'lib' 'clients' 'Http.ps1')   # Get-LiveClientRules
     . (Join-Path $repo 'lib' 'clients' 'AzCli.ps1')
     function New-Cli2 {
         # The MSI layout: CLI2\wbin\az.cmd and CLI2\python.exe; az.cmd's body as the installer writes it.
@@ -44,5 +45,31 @@ Describe 'Resolve-AzCliStart' {
         $text = Get-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'lib' 'clients' 'AzCli.ps1') -Raw
         $text | Should -Not -Match 'az-cli-platform'
         $text | Should -Not -Match 'if \(\$IsWindows\) \{ throw'
+    }
+}
+
+Describe 'New-AzProcessStartInfo: every az process carries the data environment' {
+    It 'the browser sign-in setting is on every call, beside what az.cmd sets, with the arguments as a list' {
+        foreach ($call in @('login', '--tenant', 'x y'), @('account', 'show'), @('account', 'get-access-token', '--resource-type', 'ms-graph')) {
+            $start = [pscustomobject]@{ file = 'python-for-test'; prefix = @('-IBm', 'azure.cli'); env = @{ AZ_INSTALLER = 'MSI' } }
+            $psi = New-AzProcessStartInfo -Start $start -Arguments $call
+            $psi.Environment['AZURE_CORE_ENABLE_BROKER_ON_WINDOWS'] | Should -Be 'false' -Because ($call -join ' ')
+            $psi.Environment['AZ_INSTALLER'] | Should -Be 'MSI'
+            @($psi.ArgumentList) | Should -Be (@('-IBm', 'azure.cli') + $call)
+            $psi.UseShellExecute | Should -BeFalse
+        }
+    }
+    It 'the stamp''s own process is not changed' {
+        $before = [Environment]::GetEnvironmentVariable('AZURE_CORE_ENABLE_BROKER_ON_WINDOWS')
+        $null = New-AzProcessStartInfo -Start ([pscustomobject]@{ file = 'az'; prefix = @(); env = @{} }) -Arguments @('version')
+        [Environment]::GetEnvironmentVariable('AZURE_CORE_ENABLE_BROKER_ON_WINDOWS') | Should -Be $before
+    }
+    It 'the setting names its Learn page' {
+        [string] (Get-LiveClientRules).operator.az_environment.learn | Should -Match '^https://learn\.microsoft\.com/'
+    }
+    It 'no other place in lib starts a process for az' {
+        $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+        $text = Get-Content -LiteralPath (Join-Path $root 'lib' 'clients' 'AzCli.ps1') -Raw
+        ([regex]::Matches($text, 'ProcessStartInfo\]::new')).Count | Should -Be 1
     }
 }

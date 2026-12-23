@@ -1,6 +1,6 @@
 # The first connection (the live proof)
 
-Nobody has connected to a stamped desktop yet. Until every line below has a result, nothing in the `connect` change counts
+A stamped desktop was first opened on 2026-12-23. The lines below are not all filled in yet. Until every line below has a result, nothing in the `connect` change counts
 as working: the offline tests prove the stamp's own logic, not what the service does. Run it once, in order, and write
 **pass** or **fail** and the **exact error text** beside each line. Times go in where a line asks for them.
 

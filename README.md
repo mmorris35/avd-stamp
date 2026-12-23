@@ -1,10 +1,46 @@
 # avd-stamp
 
-> **Status: design, not yet built.** This README describes the agreed design. Nothing here is released code yet. Items marked *(planned)* are agreed but not yet in the reviewed design.
+> **Status: in development, no release yet.** On 2026-12-23 the first stamped desktop was built in a test tenant and opened, with the Windows App and in the browser. The sign-in rules were in report-only mode. Parts of the design below are not built yet. Items marked *(planned)* are agreed but not yet in the reviewed design.
 
 avd-stamp builds, or "stamps", a secure Azure Virtual Desktop (AVD) admin environment into a fresh Microsoft Entra tenant. It is configured to **CMMC Level 2 practices** from day one, using the operator's private mapping. Everything is infrastructure as code, so the whole stamp can be undone on demand.
 
 It never claims a tenant is "compliant" or "certified". The organisation's policies, attestations and assessment decide compliance. avd-stamp produces a configuration *aligned to CMMC Level 2 practices*.
+
+## How it works, in pictures
+
+You run the stamp on your own Windows PC, which does not have to belong to the tenant. The stamp builds a Windows desktop inside the tenant, and you do the tenant's admin work from that desktop.
+
+*These are generic Microsoft screenshots with sample names, not pictures of a stamped tenant. They show where each piece appears.*
+
+**1. Azure: the desktop is built.** You read the plan and type `yes`. The stamp makes the network, the virtual machine and the Azure Virtual Desktop host pool. The first live build took about 14 minutes.
+
+<img src="docs/images/1-azure-deployment.png" width="700" alt="Azure portal: a finished Azure Virtual Desktop deployment">
+
+**2. Entra: the sign-in rules.** The stamp makes Conditional Access policies, such as MFA with a set authentication strength. They start as report-only: they record what they would do and block nobody until you enforce them. Today, enforcing them also blocks connecting from a PC outside the tenant. The rule that allows it is not built yet.
+
+<img src="docs/images/2-entra-mfa-rule.png" width="480" alt="Microsoft Entra admin center: a new Conditional Access policy that requires an authentication strength, set to Report-only">
+
+**3. Entra: the desktop is a device in the tenant.** The new machine joins Microsoft Entra, so it shows up in the device list. Your own PC does not have to.
+
+<img src="docs/images/3-entra-devices.png" width="700" alt="Microsoft Entra admin center: the All devices list">
+
+**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock. They are not assigned yet: they reach the desktop when you enforce. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
+
+<img src="docs/images/4-intune-settings.png" width="560" alt="Microsoft Intune admin center: a settings catalog profile with screen capture protection">
+
+**5. Connect.** `stamp connect` opens the desktop in the Windows App, or in your browser with `-Web`.
+
+<img src="docs/images/5-windows-app.png" width="700" alt="Windows App in the browser: a desktop with a Connect button">
+
+**6. Sign in.** You sign in with your account in the tenant. The first time, Microsoft asks whether to allow the remote desktop connection.
+
+<img src="docs/images/6-allow-connection.png" width="300" alt="Microsoft sign-in window: Allow remote desktop connection? No or Yes">
+
+**7. You are at a Windows desktop inside the tenant.** The faint QR codes in this picture are Microsoft's optional watermark, which the stamp does not turn on.
+
+<img src="docs/images/7-desktop.png" width="700" alt="A Windows 11 desktop in an Azure Virtual Desktop session window">
+
+Screenshots: Microsoft, from the Microsoft Learn documentation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), resized and one cropped. Sources: [docs/images/SOURCES.md](docs/images/SOURCES.md).
 
 ## What it stamps
 
@@ -199,7 +235,7 @@ Single sign-on to the desktop needs Windows Cloud Login turned on for the tenant
 
 **Encryption at host** is on from the first desktop, when the subscription feature `Microsoft.Compute/EncryptionAtHost` is registered. `stamp bootstrap` registers it under the operator's sign-in (a registration, not a purchase) and waits; if it is not registered in time, bootstrap says so and ends well, and `stamp plan` builds the desktop without it and says: "Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop." Once a desktop has it, no plan ever sends "off". The value a plan decided is kept in the plan record, and `stamp apply` passes that one.
 
-Nobody has connected to a stamped desktop yet: [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
+The first stamped desktop was opened on 2026-12-23. [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
 
 ## Who can connect
 
