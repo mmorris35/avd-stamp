@@ -132,6 +132,7 @@ Describe 'the password never reaches a log, the verbose stream or a transcript (
         $w = New-TestWorld
         Add-FakeEmergencyGroup -Members @($MemberA)
         $c = New-FakeClients
+        $c.signin.Request('stamp breakglass', @(Get-OperatorSignInScopes -Verb 'breakglass' -Create))   # J12: what stamp.ps1 declares before the verb runs
         $rb = New-Readback -Verb breakglass -RunId 'abcdef012345' -Clients fake
         $display = [System.IO.StringWriter]::new()
         $script:BreakGlassSecretWriter = $display

@@ -60,8 +60,8 @@ Describe 'Get-FenceState judges the fence from Graph rows (unit)' {
         (Get-FenceState -Policies @(($p | ConvertTo-Json -Depth 10 | ConvertFrom-Json)) -Locations @((New-Loc)) -ServicePrincipalId $Sp -AllowedRanges @('203.0.113.0/24')).status | Should -Be 'on'
     }
     It 'W2: a range wider than Learn allows refuses by name' {
-        foreach ($c in '0.0.0.0/0', '10.0.0.0/8') { ({ Get-FenceAllowedRanges -V @{ allowed_ip_ranges = @($c) } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'fence-range-too-wide' }
-        Get-FenceAllowedRanges -V @{ allowed_ip_ranges = @('10.128.0.0/9') } | Should -Be @('10.128.0.0/9')
+        foreach ($c in '203.0.113.0/0', '198.51.100.0/8') { ({ Get-FenceAllowedRanges -V @{ allowed_ip_ranges = @($c) } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'fence-range-too-wide' }   # documentation addresses only (Hygiene.Tests)
+        Get-FenceAllowedRanges -V @{ allowed_ip_ranges = @('198.51.100.0/9') } | Should -Be @('198.51.100.0/9')
     }
     It 'Test-AddressInRanges: inside, the edges, and outside' {
         Test-AddressInRanges -Address '203.0.113.255' -Ranges @('198.51.100.7/32', '203.0.113.0/24') | Should -BeTrue

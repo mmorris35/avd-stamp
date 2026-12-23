@@ -164,7 +164,7 @@ try {
     }
     $seam = Join-Path $copy 'lib' 'Clients.ps1'
     $text = Get-Content -LiteralPath $seam -Raw
-    $liveArm = 'bootstrap = New-BootstrapClient -Transport $Transport -AzInvoker $AzInvoker -Sleeper $Sleeper'
+    $liveArm = 'bootstrap = New-BootstrapClient -Transport $Transport -AzInvoker $AzInvoker -Sleeper $Sleeper -TokenProvider $az'   # J12: the shared operator provider
     if (-not $text.Contains($liveArm)) { Write-Host "live-seam twin: lib/Clients.ps1 no longer builds the bootstrap client as expected; update ci/live-seam.ps1"; exit 1 }
     $helper = @"
 function $marker {

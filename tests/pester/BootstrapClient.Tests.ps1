@@ -86,11 +86,18 @@ Describe 'the request (unit)' {
         $set.transport.Calls.Count | Should -Be 0
         $set.az.Calls.Count | Should -Be 0
     }
-    It 'the data endpoints are exactly Graph v1.0 and ARM, mapped to the graph and arm token resources' {
-        @($Rules.endpoints.Keys | Sort-Object) | Should -Be @('https://graph.microsoft.com/v1.0/', 'https://management.azure.com/')
+    It 'the data endpoints are exactly Graph v1.0, its Conditional Access paths and ARM, mapped to the graph, graph_operator and arm token resources (J12)' {
+        @($Rules.endpoints.Keys | Sort-Object) | Should -Be @('https://graph.microsoft.com/v1.0/', 'https://graph.microsoft.com/v1.0/identity/conditionalAccess/', 'https://management.azure.com/')
         $Rules.endpoints['https://graph.microsoft.com/v1.0/'] | Should -Be 'graph'
+        $Rules.endpoints['https://graph.microsoft.com/v1.0/identity/conditionalAccess/'] | Should -Be 'graph_operator'
         $Rules.endpoints['https://management.azure.com/'] | Should -Be 'arm'
-        @($Operator.bootstrap_resources | Sort-Object) | Should -Be @('arm', 'graph')
+        @($Operator.bootstrap_resources | Sort-Object) | Should -Be @('arm', 'graph', 'graph_operator')
+        $Operator.signin_resource | Should -Be 'graph_operator'
+    }
+    It 'J12: a client built without the operator sign-in refuses a Conditional Access URL by name (signin-unwired) before any request; the az token never serves it' {
+        $set = New-Set
+        Get-RefusalReason { $set.client.Invoke('GET', "$G/identity/conditionalAccess/policies", $null) } | Should -Be 'signin-unwired'
+        $set.transport.Calls.Count | Should -Be 0
     }
 }
 
@@ -122,9 +129,9 @@ Describe 'the client (unit, scripted transport and az)' {
         $set.transport.Calls[0].body | Should -BeNullOrEmpty
     }
     It 'a non-2xx answer is the transport''s named refusal carrying the error code and never the token' {
-        $set = New-Set -Routes @(@{ match = "POST $G/identity/conditionalAccess/namedLocations*"; reply = (Get-Status 403 '{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges"}}') })
-        Get-RefusalReason { $set.client.Invoke('POST', "$G/identity/conditionalAccess/namedLocations", '{}') } | Should -Be 'forbidden'
-        $msg = Get-ThrownMessage { $set.client.Invoke('POST', "$G/identity/conditionalAccess/namedLocations", '{}') }
+        $set = New-Set -Routes @(@{ match = "POST $G/applications*"; reply = (Get-Status 403 '{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges"}}') })
+        Get-RefusalReason { $set.client.Invoke('POST', "$G/applications", '{}') } | Should -Be 'forbidden'
+        $msg = Get-ThrownMessage { $set.client.Invoke('POST', "$G/applications", '{}') }
         $msg | Should -Match 'Authorization_RequestDenied'
         $msg | Should -Not -Match ([regex]::Escape($GraphToken))
     }

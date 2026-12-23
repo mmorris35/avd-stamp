@@ -17,8 +17,12 @@ BeforeAll {
         $p = ConvertTo-Base64Url ([Text.Encoding]::UTF8.GetBytes(($Claims | ConvertTo-Json -Compress)))
         return "$h.$p.$(ConvertTo-Base64Url ([Text.Encoding]::UTF8.GetBytes('signature-' + [guid]::NewGuid().ToString('N'))))"
     }
+    . (Join-Path $PSScriptRoot 'fakes' 'OperatorSignInSeams.ps1')   # J12: the fake browser and the sign-in token shapes
     $script:StampToken = New-Jwt -Claims @{ aud = 'https://graph.microsoft.com'; roles = @('Policy.Read.All') }
-    $script:OperatorToken = New-Jwt
+    # J12: the Azure CLI's Graph token is a USER token with the CLI's fixed scope set (the fixture) and the operator's oid; the
+    # operator's own sign-in token (SignInToken, minted per set by the token route) is what the OperatorGraph client sends.
+    $script:AzScopes = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures' 'live-clients' 'az-cli-graph-scopes.json') -Raw | ConvertFrom-Json).scopes)
+    $script:OperatorToken = New-Jwt -Claims @{ aud = 'https://graph.microsoft.com'; tid = $script:T; oid = '77777777-7777-7777-7777-777777777777'; appid = '04b07795-8ddb-461a-bbee-02f9e1bf7b46'; scp = ($script:AzScopes -join ' ') }
     $script:Assertion = New-Jwt -Claims @{ aud = "https://login.microsoftonline.com/$script:T/oauth2/v2.0/token"; iss = $script:C }
     function Get-Ok { param([string] $Body = '{}', [hashtable] $Headers = @{}) [ordered]@{ status = 200; headers = $Headers; body = $Body } }
     function Get-Status { param([int] $Status, [string] $Body = '', [hashtable] $Headers = @{}) [ordered]@{ status = $Status; headers = $Headers; body = $Body } }
@@ -38,7 +42,7 @@ BeforeAll {
                     if ($key -like ([string] $r.match).Replace('?', '[?]')) {   # '?' in a URL is literal, not the -like wildcard
                         $n = if ($self.Hits.ContainsKey($r.match)) { $self.Hits[$r.match] + 1 } else { 1 }
                         $self.Hits[$r.match] = $n
-                        if ($r.reply -is [scriptblock]) { return (& $r.reply $n) }
+                        if ($r.reply -is [scriptblock]) { return (& $r.reply $n $Request) }   # J12: a reply may read the request (the token route answers by grant_type)
                         return $r.reply
                     }
                 }
@@ -51,7 +55,27 @@ BeforeAll {
         }
         return $rec
     }
-    $script:TokenRoute = @{ match = "POST https://login.microsoftonline.com/$script:T/oauth2/v2.0/token"; reply = (Get-Ok ([ordered]@{ token_type = 'Bearer'; expires_in = 3599; access_token = $script:StampToken } | ConvertTo-Json -Compress)) }
+    $script:StampTokenReply = Get-Ok ([ordered]@{ token_type = 'Bearer'; expires_in = 3599; access_token = $script:StampToken } | ConvertTo-Json -Compress)
+    function New-TokenRoute {
+        # One token endpoint: client_credentials answers the stamp token; authorization_code (J12, the operator's own sign-in)
+        # answers an access token whose scp is what was asked for, and an id token carrying the nonce the fake browser saw.
+        param([Parameter(Mandatory)][hashtable] $Shared)
+        $rules = Get-StampData 'operator-signin'
+        $jwt = ${function:New-FakeSignInJwt}
+        $ok = ${function:Get-Ok}
+        $stamp = $script:StampTokenReply
+        $tenant = $script:T
+        return @{ match = "POST https://login.microsoftonline.com/$script:T/oauth2/v2.0/token"; reply = {
+                param($n, $req)
+                if ([string] $req.body -notmatch 'grant_type=authorization_code') { return $stamp }
+                $form = @{}; foreach ($pair in (([string] $req.body) -split '&')) { $i = $pair.IndexOf('='); $form[[System.Net.WebUtility]::UrlDecode($pair.Substring(0, $i))] = [System.Net.WebUtility]::UrlDecode($pair.Substring($i + 1)) }
+                $asked = @(([string] $form['scope']) -split ' ' | Where-Object { $_ })
+                $short = @($asked | ForEach-Object { if ($_.StartsWith([string] $rules.scope_prefix)) { $_.Substring(([string] $rules.scope_prefix).Length) } else { $_ } })
+                $Shared.access_token = & $jwt -Claims @{ aud = 'https://graph.microsoft.com'; tid = $tenant; oid = '77777777-7777-7777-7777-777777777777'; appid = [string] $form['client_id']; scp = ($short -join ' '); ver = '1.0' }
+                $Shared.id_token = & $jwt -Claims @{ aud = [string] $form['client_id']; nonce = [string] $Shared.nonce; tid = $tenant; oid = '77777777-7777-7777-7777-777777777777' }
+                return (& $ok ([ordered]@{ token_type = 'Bearer'; expires_in = 3599; scope = ($asked -join ' '); access_token = $Shared.access_token; id_token = $Shared.id_token } | ConvertTo-Json -Compress))
+            }.GetNewClosure() }
+    }
     function New-ScriptedAz {
         param([int] $Exit = 0, [string] $Stdout = (([ordered]@{ accessToken = $script:OperatorToken; expires_on = 4102444800; tokenType = 'Bearer' }) | ConvertTo-Json -Compress), [string] $Stderr = '')
         $rec = [pscustomobject]@{ Calls = [System.Collections.Generic.List[object]]::new(); Reply = [pscustomobject]@{ exit = $Exit; stdout = $Stdout; stderr = $Stderr } }
@@ -62,16 +86,20 @@ BeforeAll {
         return $rec
     }
     function New-LiveSet {
-        # The live client set through New-StampClients with the fake switch OFF and every seam scripted.
-        param([object[]] $Routes = @(), [hashtable] $Values = $script:LiveValues, $Az = (New-ScriptedAz), $AssertionSource)
-        $t = New-ScriptedTransport -Routes (@($script:TokenRoute) + @($Routes))
+        # The live client set through New-StampClients with the fake switch OFF and every seam scripted: the wire, the signer,
+        # the az process and (J12) the browser, which answers the loopback listener from another thread. The set declares the
+        # break-glass scopes, as stamp.ps1 does before the verb runs; -NoRequest leaves that out.
+        param([object[]] $Routes = @(), [hashtable] $Values = $script:LiveValues, $Az = (New-ScriptedAz), $AssertionSource, [switch] $NoRequest)
+        $shared = New-FakeSignInShared
+        $t = New-ScriptedTransport -Routes (@((New-TokenRoute -Shared $shared)) + @($Routes))
         if (-not $AssertionSource) { $AssertionSource = { $script:Assertion } }
         $saved = $env:STAMP_FAKE_CLIENTS
         try {
             $env:STAMP_FAKE_CLIENTS = $null
-            $clients = New-StampClients -Values $Values -Transport $t.Transport -AssertionSource $AssertionSource -AzInvoker $Az.Invoker -Sleeper $t.Sleeper
+            $clients = New-StampClients -Values $Values -Transport $t.Transport -AssertionSource $AssertionSource -AzInvoker $Az.Invoker -Sleeper $t.Sleeper -Browser (New-FakeBrowser -Mode 'valid' -Shared $shared)
         } finally { $env:STAMP_FAKE_CLIENTS = $saved }
-        return [ordered]@{ clients = $clients; transport = $t; az = $Az }
+        if (-not $NoRequest) { $clients.signin.Request('stamp breakglass', @(Get-OperatorSignInScopes -Verb 'breakglass' -Create)) }
+        return [ordered]@{ clients = $clients; transport = $t; az = $Az; shared = $shared }
     }
     function Get-RefusalReason {
         # Runs the block; returns the StampRefusal reason it threw (walking MethodInvocationException wrappers), or 'NO-THROW'.
@@ -387,22 +415,35 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         @(Get-AssertionSelfCheck -Assertion $jwt -AssertionSource ([pscustomobject]@{ Info = $other }) -Response $r -ClientId $C -TenantId $T)[0] | Should -Match 'verifies on this machine: False'
         ($lines -join ' ') | Should -Not -Match 'eyJ'
     }
-    It 'the operator client signs in through the operator''s own az login: az account get-access-token for Graph, the scp claim as GetScopes, never a login' {
+    It 'J12: the operator client signs in through the operator''s OWN browser sign-in: az is asked once for its Graph token (the same arguments as before, for the oid), the scp of the sign-in token is GetScopes, one browser, one code-for-token POST on the one transport, never an az login' {
         $set = New-LiveSet -Routes @(@{ match = "GET $G/me?`$select=id"; reply = (Get-Ok (Get-Fixture 'me.json')) })
-        @($set.clients.operator.GetScopes()) | Should -Be @('Group.Read.All', 'User.Read')
+        $asked = @(Get-OperatorSignInScopes -Verb 'breakglass' -Create)
+        @($set.clients.operator.GetScopes()) | Should -Be @($asked + @('openid', 'profile'))
         $set.clients.operator.GetMyObjectId() | Should -Be '77777777-7777-7777-7777-777777777777'
-        $set.az.Calls.Count | Should -Be 1 -Because 'one token read, cached for the run'
+        $set.az.Calls.Count | Should -Be 1 -Because 'one CLI token read (who is signed in), cached for the run'
         @($set.az.Calls[0]) | Should -Be @('account', 'get-access-token', '--resource-type', 'ms-graph', '--output', 'json')
         @($set.az.Calls | Where-Object { @($_) -contains 'login' }).Count | Should -Be 0
+        $set.shared.opened | Should -BeTrue
+        $set.clients.signin.Count() | Should -Be 1
         $me = @($set.transport.Calls | Where-Object { $_.url -like "$G/me*" })
         $me.Count | Should -Be 1
-        $me[0].headers['Authorization'] | Should -Be ('Bearer ' + $OperatorToken)
-        @($set.transport.Calls | Where-Object { $_.url -like 'https://login.microsoftonline.com/*' }).Count | Should -Be 0 -Because 'the operator path never asks the token endpoint itself'
+        $me[0].headers['Authorization'] | Should -Be ('Bearer ' + $set.shared.access_token) -Because 'the sign-in token, never the CLI token'
+        $me[0].headers['Authorization'] | Should -Not -Be ('Bearer ' + $OperatorToken)
+        $redeem = @($set.transport.Calls | Where-Object { $_.url -like 'https://login.microsoftonline.com/*' -and $_.body -match 'grant_type=authorization_code' })
+        $redeem.Count | Should -Be 1 -Because 'the code-for-token POST goes through the same transport as the stamp''s own token request'
+        $set.clients.signin.Identity().oid | Should -Be '77777777-7777-7777-7777-777777777777'
     }
-    It 'twin: no az sign-in is a named refusal, and the operator token is never used for ARM or blob' {
+    It 'twin: no az sign-in is a named refusal BEFORE any browser opens, and the operator sign-in is never used for ARM or blob' {
         $set = New-LiveSet -Az (New-ScriptedAz -Exit 1 -Stderr "ERROR: Please run 'az login' to setup account.")
         Get-RefusalReason { $set.clients.operator.GetScopes() } | Should -Be 'operator-not-signed-in'
+        $set.shared.opened | Should -BeFalse
         Get-RefusalReason { $set.clients.operator.Transport.TokenProvider.Get('arm') } | Should -Be 'token-resource'
+        Get-RefusalReason { $set.clients.operator.Transport.TokenProvider.Get('graph') } | Should -Be 'token-resource'
+    }
+    It 'twin (J12): a verb that declared no scopes gets signin-scopes-undeclared and no browser' {
+        $set = New-LiveSet -NoRequest
+        Get-RefusalReason { $set.clients.operator.GetScopes() } | Should -Be 'signin-scopes-undeclared'
+        $set.shared.opened | Should -BeFalse
     }
     It 'tokens never reach the log, a thrown message, the request records (minus the header) or disk: the J7 bundle patterns stay at 0 hits with live-shaped tokens' {
         $w = New-TestWorld
@@ -419,7 +460,7 @@ Describe 'check 2: auth from the design (end-to-end through the seam, scripted w
         $logText | Should -Match 'waiting 2 s' -Because 'the throttle wait is logged'
         $records = @($set.transport.Calls | ForEach-Object { $h = @{}; foreach ($k in $_.headers.Keys) { if ($k -ne 'Authorization') { $h[$k] = $_.headers[$k] } }; [ordered]@{ method = $_.method; url = $_.url; headers = $h; body = $(if ($_.url -like 'https://login.microsoftonline.com/*') { '(token form omitted: carries the assertion by design)' } else { $_.body }) } } | ConvertTo-Json -Depth 8)
         $texts = @($logText, $thrown, ($records -join "`n"))
-        foreach ($secret in @($StampToken, $OperatorToken, $Assertion)) { foreach ($t in $texts) { $t | Should -Not -Match ([regex]::Escape($secret)) } }
+        foreach ($secret in @($StampToken, $OperatorToken, $Assertion, $set.shared.access_token, $set.shared.id_token, $set.shared.code)) { $secret | Should -Not -BeNullOrEmpty; foreach ($t in $texts) { $t | Should -Not -Match ([regex]::Escape($secret)) } }
         foreach ($pattern in @((Get-StampData 'gates').bundle.forbidden_patterns)) { foreach ($t in $texts) { @([regex]::Matches($t, $pattern)).Count | Should -Be 0 -Because "bundle pattern $pattern must not match" } }
         # Nothing was written under the test world or the repo by the clients.
         # fake-signer.json is the fake world's own key (tests/pester/fakes/Clients.ps1 Get-FakeSignerPair, J10), written with the fake state; not a token.
