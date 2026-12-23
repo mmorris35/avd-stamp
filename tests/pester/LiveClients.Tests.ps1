@@ -512,7 +512,8 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         $get = @($set.transport.Calls | Where-Object { $_.url -like "$G/auditLogs/*" })[0]
         $get.headers['Prefer'] | Should -Be 'include-unknown-enum-members'
     }
-    It 'ListStampObjects is the four listings filtered to the stamp prefix, typed as the fakes type them' {
+    It 'ListStampObjects is the four listings filtered to the stamp''s names (the prefix, and the strength''s own name), typed as the fakes type them' {
+        @((Get-Fixture 'auth-strengths.json' | ConvertFrom-Json).value)[0].displayName | Should -BeExactly (Get-StampData 'auth-strength').display_name -Because 'a fixture named otherwise hid that a leftover strength was never listed'
         $set = New-LiveSet -Routes @(
             @{ match = "GET $G/identity/conditionalAccess/policies"; reply = (Get-Ok (Get-Fixture 'ca-policies.json')) },
             @{ match = "GET $G/policies/authenticationStrengthPolicies"; reply = (Get-Ok (Get-Fixture 'auth-strengths.json')) },
@@ -685,6 +686,7 @@ Describe 'check 5: Network.GetEgressAddress (review N2): two independent service
     It 'data names at least two services, each with an owner and a citation, and the first is Cloudflare''s trace, the second Amazon''s checkip' {
         $svc.Count | Should -BeGreaterOrEqual 2
         $svc[0].name | Should -Be 'cloudflare-trace'; $svc[1].name | Should -Be 'amazon-checkip'
+        ([uri] $svc[0].url).HostNameType | Should -Be 'IPv4' -Because 'its name has AAAA records: a PC with IPv6 would get an IPv6 answer and refuse'
         foreach ($s in $svc) { $s.owner | Should -Not -BeNullOrEmpty; $s.citation | Should -Match '^https://'; $s.url | Should -Match '^https://' }
     }
     It 'both answer the same IPv4: that address, read with no token on the wire' {

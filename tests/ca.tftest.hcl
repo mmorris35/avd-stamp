@@ -488,3 +488,26 @@ run "ca_block_all_without_vm_ids_omits_the_deviceId_clause" {
     error_message = "the policy is still the exclude-mode block, report-only"
   }
 }
+
+# The ids this module hands on are GUIDs. azuread 3.10.0 sets a policy's id to its whole path and object_id to the GUID; the
+# singletons module builds .../policies/<id> from the output, so the path would be doubled and every later plan would fail.
+run "ca_policy_ids_are_object_ids_not_the_providers_path_ids" {
+  command = apply
+
+  module {
+    source = "./modules/ca"
+  }
+
+  override_resource {
+    target = azuread_conditional_access_policy.this
+    values = {
+      id        = "/identity/conditionalAccess/policies/cccccccc-0000-0000-0000-000000000001"
+      object_id = "cccccccc-0000-0000-0000-000000000001"
+    }
+  }
+
+  assert {
+    condition     = length(output.policy_ids) == 8 && alltrue([for k, id in output.policy_ids : id == "cccccccc-0000-0000-0000-000000000001"])
+    error_message = "policy_ids must carry object_id (the GUID), never the provider's path-shaped id"
+  }
+}

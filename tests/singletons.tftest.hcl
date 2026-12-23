@@ -26,13 +26,10 @@ run "singleton_holds_the_recorded_value" {
     security_defaults_is_enabled = true
   }
 
+  # Already on and to stay on: nothing is written. Graph refuses isEnabled=true while any Conditional Access policy exists.
   assert {
-    condition     = length(msgraph_update_resource.security_defaults) == 1 && msgraph_update_resource.security_defaults[0].url == "/policies/identitySecurityDefaultsEnforcementPolicy" && msgraph_update_resource.security_defaults[0].api_version == "v1.0"
-    error_message = "Security Defaults is held through msgraph_update_resource at the data URL"
-  }
-  assert {
-    condition     = msgraph_update_resource.security_defaults[0].body.isEnabled == true && output.security_defaults_is_enabled == true
-    error_message = "the held isEnabled equals the recorded (current) value: J6 changes nothing"
+    condition     = length(msgraph_update_resource.security_defaults) == 0 && output.security_defaults_is_enabled == true
+    error_message = "Security Defaults that already reads on is held without a write"
   }
   assert {
     condition     = length(output.skipped_singletons) == 0 && output.security_defaults_object_id == "securityDefaults"
@@ -55,6 +52,10 @@ run "singleton_holds_false_when_that_is_what_was_recorded" {
   assert {
     condition     = msgraph_update_resource.security_defaults[0].body.isEnabled == false
     error_message = "a tenant recorded with Security Defaults off is held off, never switched on by apply"
+  }
+  assert {
+    condition     = msgraph_update_resource.security_defaults[0].url == "/policies/identitySecurityDefaultsEnforcementPolicy" && msgraph_update_resource.security_defaults[0].api_version == "v1.0"
+    error_message = "Security Defaults is held through msgraph_update_resource at the data URL"
   }
 }
 
@@ -246,7 +247,7 @@ run "c1_enforced_holding_security_defaults_on_needs_no_mfa_policy" {
   }
 
   assert {
-    condition     = msgraph_update_resource.security_defaults[0].body.isEnabled == true
-    error_message = "holding Security Defaults on never needs the MFA policy"
+    condition     = length(msgraph_update_resource.security_defaults) == 0 && output.security_defaults_is_enabled == true
+    error_message = "holding Security Defaults on never needs the MFA policy, and writes nothing"
   }
 }

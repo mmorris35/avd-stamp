@@ -1,5 +1,5 @@
 output "security_defaults_is_enabled" {
-  description = "The isEnabled value held in state (null when the singleton was skipped)."
+  description = "The isEnabled value held (null when the singleton was skipped)."
   value       = local.sd_present ? var.security_defaults_is_enabled : null
 }
 
