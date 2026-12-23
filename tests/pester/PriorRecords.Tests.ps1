@@ -79,7 +79,9 @@ Describe 'singleton prior record (state storage account, J6)' {
         $rbu = Get-LatestReadback $w
         @($rbu.objects | Where-Object { $_.id -eq 'securityDefaults' })[0].state | Should -Be 'restored'
         $rbu.counts.prior_records_verified | Should -Be 1
-        Invoke-Stamp -Verb plan -Values $w.values | Out-Null
+        # C2: undo deleted the VM and its Entra device is still there, so a second stamp needs the operator's step first.
+        Remove-FakeLeftoverDevice | Should -Be 1
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
         (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
 
         Edit-FakeState { param($s) $s.storage['ststampexample'].blobs = [ordered]@{} }

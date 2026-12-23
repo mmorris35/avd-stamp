@@ -26,8 +26,12 @@ BeforeAll {
         $applyVars = @(Get-VariableSet -Calls (Get-CallsSince $n) -Prefix 'tfvar ')
         return [ordered]@{ plan = $p; apply = $a; planVars = $planVars; applyVars = $applyVars }
     }
-    function Add-FakeDevice { param([string] $Name, [string] $Id = 'de02de02-0000-4000-8000-000000000002') Edit-FakeState { param($s) $s.devices = @($s.devices) + @([ordered]@{ id = $Id; deviceId = '56565656-5656-5656-5656-565656565656'; displayName = $Name; trustType = 'AzureAd'; operatingSystem = 'Windows' }) } }
-    function Remove-FakeDevice { param([string] $Name) Edit-FakeState { param($s) $s.devices = @($s.devices | Where-Object { $_.displayName -ne $Name }) } }
+    function Add-FakeDevice {
+        param([string] $Name, [string] $Id = 'de02de02-0000-4000-8000-000000000002')
+        $s = Read-FakeState
+        $s.devices = @($s.devices) + @([ordered]@{ id = $Id; deviceId = '56565656-5656-5656-5656-565656565656'; displayName = $Name; trustType = 'AzureAd'; operatingSystem = 'Windows' })
+        Save-FakeState $s
+    }
 }
 
 Describe 'D1: plan passes the variables apply passes, from the one builder' {
@@ -295,10 +299,9 @@ Describe 'A6: the fake Destroy leaves the VM''s Entra device, and the fake Apply
         @((Read-FakeState).devices | Where-Object { $_.displayName -eq $VmName }).Count | Should -Be 1
         @((Read-FakeState).azure_resources).Count | Should -Be 0
         # The plan gate (C2) would stop here; to reach the service's own refusal the device appears after the plan.
-        $device = @((Read-FakeState).devices | Where-Object { $_.displayName -eq $VmName })[0]
-        Remove-FakeDevice -Name $VmName
+        Remove-FakeLeftoverDevice | Should -Be 1
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        Edit-FakeState { param($s) $s.devices = @($s.devices) + @($device) }.GetNewClosure()
+        Add-FakeDevice -Name $VmName -Id 'de01de01-0000-4000-8000-000000000001'
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $a.exit | Should -Be 2 -Because $a.output
         (Get-LatestReadback $w).refusal | Should -Be 'terraform-failed'
@@ -394,9 +397,9 @@ Describe 'C2: the plan gate for a leftover Entra device' {
     }
     It 'unit: a profile without Device.Read.All (fleet-test) skips the check, says "not checked", and reads no device' {
         $graph = [pscustomobject]@{}
-        $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name) throw 'the device read must not be attempted' }
+        $graph | Add-Member ScriptMethod FindDevicesByDisplayName { throw 'the device read must not be attempted' }
         $arm = [pscustomobject]@{}
-        $arm | Add-Member ScriptMethod ListStampResources { param($rg, $tag) throw 'the resource read must not be attempted' }
+        $arm | Add-Member ScriptMethod ListStampResources { throw 'the resource read must not be attempted' }
         Start-StampLogCapture
         Assert-VmNameDeviceFree -Graph $graph -Arm $arm -V @{ resource_group_name = 'rg-stamp-example' } -PermissionProfile 'fleet-test' | Should -BeFalse
         @(Get-StampLogLines | Where-Object { $_ -match 'leftover device: not checked' -and $_ -match 'fleet-test' -and $_ -match 'Device\.Read\.All' }).Count | Should -Be 1

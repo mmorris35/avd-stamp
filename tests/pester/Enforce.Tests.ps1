@@ -277,8 +277,14 @@ Describe 'review B1: a plain apply after enforce keeps Conditional Access enable
     It 'twin (review C1, a): the record says enforced but the MFA policy was set back to report-only by hand: apply refuses by name before any terraform run and changes nothing' {
         $mfaName = "stamp: $((Get-StampData 'ca-templates').templates['mfa-all-users'].display_name)"
         Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabledForReportingButNotEnforced' } } }
+        # D1: the plan now carries the variables apply passes, so the module's own C1 rule stops the PLAN here (before this change
+        # the plan passed and only the apply refused). The plan fails naming C1 and writes no new plan record.
+        $plansBefore = @(Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json').Count
         $p = Invoke-Stamp -Verb plan -Values $w.values
-        $p.exit | Should -Be 0 -Because $p.output
+        $p.exit | Should -Be 1 -Because $p.output
+        $p.output | Should -Match 'the stamp says enforced \(ca_enforced\) and holds isEnabled off'
+        @(Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json').Count | Should -Be $plansBefore
+        # The apply, on the plan made before the hand change, still refuses by name before any terraform run.
         $n = @((Read-FakeState).calls).Count
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $a.exit | Should -Be 2
