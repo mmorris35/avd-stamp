@@ -232,6 +232,47 @@ function Get-BootstrapSignerPair {
     throw (New-Refusal 'bootstrap-certificate-missing' "refused: the app registration carrying the stamp identity's display name cannot be used from this machine: $why. Run bootstrap on the machine and account that made it. A second certificate is never added quietly (design section 14: rotation is its own confirmed step)")
 }
 
+function Get-OperatorDesktopUser {
+    # A1: the signed-in operator as the desktop's user (GET /me?$select=id,userPrincipalName), read only when one of the two
+    # values keys is blank. A guest (the data marker in userPrincipalName) is refused by name: a guest cannot be the
+    # desktop's assigned user. Returns the two keys to write, or an empty set when both are already filled.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][hashtable] $V)
+    $rules = (Get-StampData 'avd').connect_access.desktop_user
+    $idKey = [string] $rules.object_id_values_key; $upnKey = [string] $rules.upn_values_key
+    $blank = { param($k) -not $V.ContainsKey($k) -or [string]::IsNullOrWhiteSpace([string] $V[$k]) }
+    $out = [ordered]@{}
+    if (-not ((& $blank $idKey) -or (& $blank $upnKey))) { return $out }
+    $me = $Client.Invoke('GET', "$script:BootstrapGraph/me?`$select=id,userPrincipalName", $null)
+    $id = [string] (Get-LiveField $me 'id'); $upn = [string] (Get-LiveField $me 'userPrincipalName')
+    if (-not (Test-Guid $id) -or [string]::IsNullOrWhiteSpace($upn)) { throw (New-Refusal 'bootstrap-operator-unreadable' 'refused: GET /me returned no object id or no user name for the signed-in operator') }
+    if ($upn.ToUpperInvariant().Contains(([string] $rules.guest_marker).ToUpperInvariant())) {
+        throw (New-Refusal 'desktop-user-guest' "refused: the signed-in operator is a guest in this tenant, and a guest cannot be the desktop's user. Put a member user's object id and user name into the values file as $idKey and $upnKey, then run stamp bootstrap again")
+    }
+    if (& $blank $idKey) { $out[$idKey] = $id }
+    if (& $blank $upnKey) { $out[$upnKey] = $upn }
+    return $out
+}
+
+function Find-AvdServicePrincipal {
+    # A1: the Azure Virtual Desktop service principal, by the app id in data/avd.json. It appears in the tenant after the
+    # Microsoft.DesktopVirtualization provider is registered, so none is polled for to the data cap. Exactly one, or a named refusal.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Clock)
+    $rules = (Get-StampData 'avd').connect_access.avd_service_principal
+    $url = "$script:BootstrapGraph/servicePrincipals?`$filter=appId eq '$(ConvertTo-ODataLiteral ([string] $rules.app_id))'&`$select=id,appId"
+    for ($i = 1; ; $i++) {
+        $sps = @($Client.List($url) | Where-Object { $null -ne $_ })
+        if ($sps.Count -gt 1) { throw (New-Refusal 'avd-service-principal-ambiguous' "refused: $($sps.Count) service principals carry the Azure Virtual Desktop app id; exactly one is expected") }
+        if ($sps.Count -eq 1) {
+            $id = [string] (Get-LiveField $sps[0] 'id')
+            if (-not (Test-Guid $id)) { throw (New-Refusal 'avd-service-principal-missing' 'refused: the Azure Virtual Desktop service principal was returned without an object id') }
+            return $id
+        }
+        if ($i -ge [int] $rules.poll.attempts) { throw (New-Refusal 'avd-service-principal-missing' "refused: the Azure Virtual Desktop service principal is not in this tenant after $i read(s). It appears after the Microsoft.DesktopVirtualization resource provider is registered; run stamp bootstrap again in a few minutes") }
+        Write-StampLog "Azure Virtual Desktop service principal: not in the tenant yet ($i of $($rules.poll.attempts))"
+        $Clock.Sleep([int] $rules.poll.wait_seconds)
+    }
+}
+
 function Invoke-StampBootstrap {
     <#
       .SYNOPSIS
@@ -271,6 +312,8 @@ function Invoke-StampBootstrap {
     $stateSnapshot = Read-StateLocation -Client $client -Rules $rules -V $V -SubscriptionId $subscriptionId
     $groupSnapshot = Find-StampGroups -Client $client -Rules $rules -OperatorId $operatorId
     $missingProviders = @(Read-ResourceProviders -Client $client -Rules $rules -SubscriptionId $subscriptionId)
+    # A1: the desktop's user (the signed-in operator, only when the keys are blank). A guest refuses here, before any write.
+    $desktopUser = Get-OperatorDesktopUser -Client $client -V $V
 
     # The key, after every read that can refuse: the one an existing app already carries, or a new one when there is no app.
     $pair = Get-BootstrapSignerPair -Signer $Clients.signer -V $V -Application $bootstrapExistingState.application
@@ -322,5 +365,15 @@ function Invoke-StampBootstrap {
     Write-StampLog "$($rules.groups.emergency_values_key): from $($rules.groups.emergency_from), not bootstrap"
     Write-StampLog "$($rules.state.values_keys.resource_group): $($state.resource_group) (as given); $($rules.state.values_keys.account): $($state.account) (as given)"
     Update-ValuesFile -V $V -Ids $ids
-    return [ordered]@{ client_id = $appId; writes_sent = $writes; steps_held = $kept; group_ids = $groups.ids; state = $state }
+    # A1: what a connection needs. The keys are named in the log, never their values (a user name is one of them).
+    $connectKeys = [ordered]@{}
+    foreach ($k in @($desktopUser.Keys)) { $connectKeys[$k] = [string] $desktopUser[$k] }
+    $avdKey = [string] (Get-StampData 'avd').connect_access.avd_service_principal.values_key
+    if (-not $V.ContainsKey($avdKey) -or [string]::IsNullOrWhiteSpace([string] $V[$avdKey])) { $connectKeys[$avdKey] = Find-AvdServicePrincipal -Client $client -Clock $Clients.clock }
+    if ($connectKeys.Count -gt 0) { Write-StampLog "values file: connect keys found: $(@($connectKeys.Keys) -join ', ') (values not shown)"; Update-ValuesFile -V $V -Ids $connectKeys }
+    else { Write-StampLog 'values file: the connect keys are already filled' }
+    # A6: encryption at host. Last, and never a reason to fail: the identity, the state location and the groups are done.
+    $feature = Complete-EncryptionAtHostFeature -Client $client -Clock $Clients.clock -Rules $rules -SubscriptionId $subscriptionId -StateDir (Resolve-PriorRecordsDir -Dir ([string] $V.state_dir))
+    $Readback.counts.bootstrap_writes_sent = $writes + [int] $feature.writes
+    return [ordered]@{ client_id = $appId; writes_sent = $writes + [int] $feature.writes; steps_held = $kept; group_ids = $groups.ids; state = $state; encryption_at_host_registered = [bool] $feature.registered }
 }

@@ -5,7 +5,7 @@ $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:StampScript = Join-Path $script:RepoRoot 'stamp.ps1'
 $script:FakeClients = Join-Path $PSScriptRoot 'fakes' 'Clients.ps1'
 
-foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
+foreach ($libFile in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'EncryptionAtHost', 'Connect', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
     $libPath = Join-Path $script:RepoRoot 'lib'
     foreach ($part in ($libFile -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
@@ -51,8 +51,14 @@ function New-TestWorld {
         client_id             = (Get-FakeStampClientId)
         signer                = 'software'
     }
-    # The key bootstrap recorded; a bare tenant has none, because its bootstrap has not run.
-    if (-not $Bare) { $values['signer_thumbprint'] = [string] (Get-FakeSignerPair).Info.Thumbprint }
+    # The key bootstrap recorded; a bare tenant has none, because its bootstrap has not run. The same goes for the three
+    # connect keys bootstrap finds (the desktop's user and the Azure Virtual Desktop service principal).
+    if (-not $Bare) {
+        $values['signer_thumbprint'] = [string] (Get-FakeSignerPair).Info.Thumbprint
+        $values['desktop_user_object_id'] = '77777777-7777-7777-7777-777777777777'
+        $values['desktop_user_upn'] = 'operator@example.onmicrosoft.com'
+        $values['avd_service_principal_object_id'] = '99999999-0000-4000-8000-000000000009'
+    }
     $valuesPath = Join-Path $root 'values.json'
     $values | ConvertTo-Json | Set-Content -LiteralPath $valuesPath -Encoding utf8
     return [ordered]@{ root = $root; fake = $fakeDir; values = $valuesPath; valuesObject = $values; freshness = $fresh; prior = $values.prior_records_dir; state = $values.state_dir }

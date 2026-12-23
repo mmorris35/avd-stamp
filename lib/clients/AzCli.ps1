@@ -1,4 +1,5 @@
-# The Azure CLI process helpers (J9). The CLI is used for exactly two things, both under the operator's own `az login`:
+# The Azure CLI process helpers (J9). Apart from stamp signin (Invoke-AzSignIn below, the one place a sign-in is started),
+# the CLI is used for exactly two things, both under the operator's own `az login`:
 # `az account get-access-token` (lib/clients/Tokens.ps1, the operator token provider) and `az account show` (the account
 # guard, data/gates.json account_guard). No REST request runs through the CLI: every Graph, ARM and blob call goes through
 # lib/clients/Http.ps1 Send-LiveRequest, the one transport. Every call here is an argument LIST (no shell), so nothing in
@@ -15,7 +16,7 @@ function Resolve-AzCliStart {
     if (-not $OnWindows) { return [pscustomobject]@{ file = 'az'; prefix = @(); env = @{} } }
     if (-not $AzCmdPath) {
         $cmd = @(Get-Command -Name 'az.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
-        if ($cmd.Count -lt 1) { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI (az.cmd) was not found on PATH. The operator installs it and signs in with az login first; the stamp never starts a sign-in") }
+        if ($cmd.Count -lt 1) { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI (az.cmd) was not found on PATH. Install it, then run stamp signin (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
         $AzCmdPath = [string] $cmd[0].Source
     }
     $text = Get-Content -LiteralPath $AzCmdPath -Raw -ErrorAction Stop
@@ -37,7 +38,7 @@ function Invoke-AzCliProcess {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     try { $proc = [System.Diagnostics.Process]::Start($psi) }
-    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). The operator installs it and signs in with az login first; the stamp never starts a sign-in") }
+    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). Install it, then run stamp signin (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
     $errTask = $proc.StandardError.ReadToEndAsync()
     $out = $proc.StandardOutput.ReadToEnd()
     $proc.WaitForExit()
@@ -61,6 +62,32 @@ function Invoke-AzAccountShow {
     # `az account show --output json` (Learn: az account): the signed-in tenantId, id and name. Nothing else is read from the CLI.
     param([Parameter(Mandatory)][scriptblock] $AzInvoker)
     $r = & $AzInvoker @([string[]] (Get-LiveClientRules).operator.account_show_arguments)
-    if ([int] $r.exit -ne 0) { throw (New-Refusal 'operator-not-signed-in' "refused: az account show exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). The operator signs in with az login first; the stamp never starts a sign-in") }
+    if ([int] $r.exit -ne 0) { throw (New-Refusal 'operator-not-signed-in' "refused: az account show exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). Run stamp signin first (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
     return (ConvertFrom-AzOutput -Text ([string] $r.stdout) -What 'az account show')
+}
+
+function Invoke-AzSignIn {
+    <#
+      .SYNOPSIS
+      stamp signin: the ONE place the stamp starts a sign-in (data/live-clients.json operator.signin). `az login --tenant <tenant>`
+      in the browser, then `az account set --subscription <subscription>`. Both ids are the values file's and are checked as
+      GUIDs first; each call is an argument list (no shell). az's output names the account and its subscriptions, so it is
+      dropped: only the exit code is read, and a failure is named by its step, never by az's text. The data environment
+      (the subscription selector switched off: it would wait for a key press) is set for the two az processes and put back.
+    #>
+    param([Parameter(Mandatory)][scriptblock] $AzInvoker, [Parameter(Mandatory)][string] $TenantId, [Parameter(Mandatory)][string] $SubscriptionId)
+    if (-not (Test-Guid $TenantId)) { throw (New-Refusal 'tenant-id-shape' 'refused: the values file''s tenant_id is not a GUID') }
+    if (-not (Test-Guid $SubscriptionId)) { throw (New-Refusal 'subscription-id-shape' 'refused: the values file''s subscription_id is not a GUID') }
+    $rules = (Get-LiveClientRules).operator.signin
+    $fill = { param($list) @($list | ForEach-Object { ([string] $_).Replace('{tenant_id}', $TenantId).Replace('{subscription_id}', $SubscriptionId) }) }
+    $saved = @{}
+    foreach ($k in @($rules.environment.Keys)) { $saved[$k] = [Environment]::GetEnvironmentVariable([string] $k); [Environment]::SetEnvironmentVariable([string] $k, [string] $rules.environment[$k]) }
+    try {
+        $login = & $AzInvoker @([string[]] (& $fill $rules.login_arguments))
+        if ([int] $login.exit -ne 0) { throw (New-Refusal 'signin-failed' "refused: az login exited $($login.exit); the sign-in did not finish. Its output is not shown: it can name accounts") }
+        $set = & $AzInvoker @([string[]] (& $fill $rules.set_arguments))
+        if ([int] $set.exit -ne 0) { throw (New-Refusal 'signin-subscription' "refused: az account set exited $($set.exit): the signed-in account cannot select the values file's subscription") }
+    } finally {
+        foreach ($k in @($saved.Keys)) { [Environment]::SetEnvironmentVariable([string] $k, $saved[$k]) }
+    }
 }

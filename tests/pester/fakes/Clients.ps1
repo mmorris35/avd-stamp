@@ -120,6 +120,34 @@ function New-FakeState {
         # resource_providers: namespace -> registrationState. A POST register reads Registering once, then Registered.
         resource_providers  = [ordered]@{ 'Microsoft.Storage' = 'Registered'; 'Microsoft.Network' = 'Registered'; 'Microsoft.Compute' = 'Registered'; 'Microsoft.DesktopVirtualization' = 'Registered'; 'Microsoft.OperationalInsights' = 'Registered' }
         probe_lag           = 0
+        # Connect (A1, A6, B). operator_upn: what GET /me returns as userPrincipalName. avd_service_principals: the rows a
+        # servicePrincipals filter on the Azure Virtual Desktop app id returns; avd_sp_lag_polls: that many reads answer none
+        # first (the principal appears after the provider is registered).
+        operator_upn        = 'operator@example.onmicrosoft.com'
+        avd_service_principals = @([ordered]@{ id = '99999999-0000-4000-8000-000000000009'; appId = '9cdead84-a844-4324-93f2-b2e6bb768d07' })
+        avd_sp_lag_polls    = 0
+        # features: '<namespace>/<name>' -> state, as Microsoft.Features answers. A POST register sets Registering; it then
+        # reads Registering for feature_registering_reads more reads (-1: for ever) and Registered after. feature_read_throws:
+        # the GET answers 403. remote_sign_in: $true | $false | 'refused' (the operator's read of Windows Cloud Login).
+        features            = [ordered]@{ 'Microsoft.Compute/EncryptionAtHost' = 'Registered' }
+        feature_registering_reads = 1
+        feature_read_throws = $false
+        remote_sign_in      = $true
+        # The desktop, as ARM answers for it. vm: { vm_id (the unique id, new for every VM made), power_state,
+        # encryption_at_host } or $null. vm_read_throws: GET VM answers 403. session_host: { status, last_heartbeat,
+        # assigned_user } or $null; session_host_never_registers: the agent never registers it. assigned_vm_id: the unique id
+        # of the VM the user assignment last ran for. tf_values: the values-file keys the fake plan saw (the live client
+        # keeps the values too). launcher_calls: what the fake launcher was asked to open; ms_avd_handler: whether a handler
+        # for the Windows App link is registered on this machine.
+        vm                  = $null
+        vm_read_throws      = $false
+        session_host        = $null
+        session_host_never_registers = $false
+        assigned_vm_id      = ''
+        tf_values           = [ordered]@{}
+        avd_role_assignments = @()
+        launcher_calls      = @()
+        ms_avd_handler      = $false
         storage_accounts    = @()
         blob_services       = [ordered]@{}
         containers          = [ordered]@{}
@@ -294,6 +322,8 @@ function New-FakeClients {
     # The singleton preconditions of modules/tenant-singletons fail a plan as they fail an apply.
     $terraform | Add-Member ScriptMethod Plan { param($values, $variables)
         $s = Read-FakeState; $s.calls += @("plan:$($values.mode)")
+        $s.tf_values = [ordered]@{}
+        foreach ($k in 'desktop_user_object_id', 'desktop_user_upn', 'avd_service_principal_object_id', 'subscription_id', 'resource_group_name') { if ($values.ContainsKey($k)) { $s.tf_values[$k] = [string] $values[$k] } }
         $vars = @{}
         if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("plan tfvar $k=$($variables[$k])"); $vars[[string] $k] = [string] $variables[$k] } }
         $gates = Get-StampData 'gates'
@@ -347,6 +377,15 @@ function New-FakeClients {
             $stageRows = @(Get-FakeTerraformStageChanges -State $s -Vars $vars -Stage $name -Label $name)
             if ($name -in @('ca', 'singletons', 'all')) { Add-FakeStampIdentityObjects -State $s }
             if ($name -eq 'all') { $joinRefused = Add-FakeStampDeviceObjects -State $s }
+            if ($name -eq 'all' -and $null -eq $joinRefused) {
+                # The session host with what a connection needs (A2, A3, A6); a refusal here stops the stage as Terraform would.
+                $desktopRefused = Add-FakeDesktop -State $s -Vars $vars
+                if ($null -ne $desktopRefused) {
+                    $s.tf_state = @(@($s.tf_state) + @($stageRows | Where-Object { $_.action -eq 'create' -and $_.address -notin @($desktopRefused.not_made) } | ForEach-Object { $_.address }) | Select-Object -Unique)
+                    Save-FakeState $s
+                    throw (New-Refusal 'terraform-failed' "refused: terraform apply (all) exited 1: $($desktopRefused.error) (fake)")
+                }
+            }
             if ($null -ne $joinRefused) { $stageRows = @($stageRows | Where-Object { $_.address -ne (Get-FakeTerraformAddresses).join }) }
             $s.tf_state = @(@($s.tf_state) + @($stageRows | Where-Object { $_.action -eq 'create' } | ForEach-Object { $_.address }) | Where-Object { $_ -notin @($stageRows | Where-Object { $_.action -eq 'delete' } | ForEach-Object { $_.address }) } | Select-Object -Unique)
             foreach ($line in @(Get-TerraformChangeLines -Changes $stageRows)) { Write-StampLog $line }
@@ -417,6 +456,19 @@ function New-FakeClients {
         if ($s.list_resources_throws) { throw 'fake: GET resources failed (429 TooManyRequests)' }
         @($s.azure_resources | Where-Object { $_.resourceGroup -eq $resourceGroup -and $null -ne $_.tags -and $_.tags.Contains($tagKey) }) }
 
+    # Status and the plan's encryption read (lib/clients/Arm.ps1): $null when the resource is not there.
+    $arm | Add-Member ScriptMethod GetVirtualMachine { param($vmId)
+        $s = Read-FakeState
+        if ($s.vm_read_throws) { throw (New-Refusal 'forbidden' 'refused: ARM GetVirtualMachine answered 403 AuthorizationFailed (fake)') }
+        if ($null -eq $s.vm -or @($s.azure_resources | Where-Object { $_.id -eq $vmId }).Count -eq 0) { return $null }
+        [ordered]@{ vm_id = [string] $s.vm.vm_id; power_state = [string] $s.vm.power_state; encryption_at_host = [bool] $s.vm.encryption_at_host } }
+    $arm | Add-Member ScriptMethod GetSessionHost { param($hostPoolId, $name)
+        $s = Read-FakeState
+        if ($null -eq $s.session_host) { return $null }
+        [ordered]@{ status = [string] $s.session_host.status; last_heartbeat = [string] $s.session_host.last_heartbeat; assigned_user = [string] $s.session_host.assigned_user } }
+    $arm | Add-Member ScriptMethod GetDesktopObjectId { param($applicationGroupId) 'd0d0d0d0-0000-4000-8000-00000000000d' }
+    $arm | Add-Member ScriptMethod GetWorkspaceObjectId { param($workspaceId) 'e0e0e0e0-0000-4000-8000-00000000000e' }
+
     # The clock: a fixed base plus clock_seconds, so polls and windows are deterministic. Sleep advances it and records the call.
     $clock = [pscustomobject]@{ kind = 'fake'; name = 'Clock' }
     $clock | Add-Member ScriptMethod Now { return (Get-FakeClockBase).AddSeconds([int] (Read-FakeState).clock_seconds) }
@@ -428,6 +480,12 @@ function New-FakeClients {
     $bootstrap | Add-Member ScriptMethod Invoke { param([string] $Method, [string] $Url, [string] $BodyJson) Invoke-FakeBootstrapRequest -Method $Method -Url $Url -BodyJson $BodyJson }
     $bootstrap | Add-Member ScriptMethod List { param([string] $Url) @((Invoke-FakeBootstrapRequest -Method 'GET' -Url $Url -BodyJson $null).value) }
     $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
+    # stamp signin: the two az calls are recorded; the fake account is what it already was.
+    $bootstrap | Add-Member ScriptMethod SignIn { param([string] $TenantId, [string] $SubscriptionId) $s = Read-FakeState; $s.calls += @("az login --tenant $TenantId", "az account set --subscription $SubscriptionId"); Save-FakeState $s }
+    # stamp connect: the launcher records what it was asked to open and opens nothing.
+    $launcher = [pscustomobject]@{ kind = 'fake'; name = 'Launcher' }
+    $launcher | Add-Member ScriptMethod HasHandler { param([string] $Scheme) [bool] (Read-FakeState).ms_avd_handler }
+    $launcher | Add-Member ScriptMethod Open { param([string] $Address) $s = Read-FakeState; $s.launcher_calls = @($s.launcher_calls) + @($Address); Save-FakeState $s }
     # J10: the signer entry (lib/clients/Tokens.ps1 New-StampSignerSource): Pair($values, $create, $held) -> @{ Signer; Info }, with
     # signers/software.ps1's rules: a named thumbprint, else one of the held ones, else EVERY create makes a new key, else a refusal.
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
@@ -437,7 +495,7 @@ function New-FakeClients {
         if ($held) { return (Find-FakeSignerPair -AnyOf $held) }
         if ($create) { return (New-FakeSignerPair) }
         throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key' }
-    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock }
+    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }
@@ -523,6 +581,11 @@ function Invoke-FakeBootstrapRequest {
         "^GET $G/organization$" { return (& $out @([ordered]@{ id = $s.organization.tenant_id; verifiedDomains = @([ordered]@{ name = $s.organization.default_domain; isDefault = $true }) })) }
         "^GET $G/servicePrincipals$" {
             if ($appIdFilter -eq '00000003-0000-0000-c000-000000000000') { return (& $out @([ordered]@{ id = (Get-FakeGraphServicePrincipalId); appId = $appIdFilter })) }
+            if ($appIdFilter -eq '9cdead84-a844-4324-93f2-b2e6bb768d07') {
+                # The Azure Virtual Desktop service principal: there after the provider is registered, which can lag.
+                if ([int] $s.avd_sp_lag_polls -gt 0) { $s.avd_sp_lag_polls = [int] $s.avd_sp_lag_polls - 1; Save-FakeState $s; return (& $out @()) }
+                return (& $out @($s.avd_service_principals))
+            }
             return (& $out @($s.sps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) }))
         }
         "^GET $G/applications$" { return (& $out @($s.apps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) })) }
@@ -573,7 +636,26 @@ function Invoke-FakeBootstrapRequest {
                 })
             return (& $out $rows)
         }
-        "^GET $G/me$" { return [pscustomobject]@{ id = [string] $s.operator_object_id } }
+        "^GET $G/me$" { return [pscustomobject]@{ id = [string] $s.operator_object_id; userPrincipalName = [string] $s.operator_upn } }
+        "^GET $G/servicePrincipals\(appId='([^']+)'\)/remoteDesktopSecurityConfiguration$" {
+            if ([string] $s.remote_sign_in -eq 'refused') { throw (New-Refusal 'forbidden' "refused: bootstrap GET $path answered 403 Authorization_RequestDenied") }
+            return [pscustomobject]@{ id = 'config'; isRemoteDesktopProtocolEnabled = [bool] $s.remote_sign_in }
+        }
+        '^GET https://management\.azure\.com/subscriptions/[^/]+/providers/Microsoft\.Features/providers/([^/]+)/features/([^/]+)$' {
+            $key = "$($Matches[1])/$($Matches[2])"
+            if ($s.feature_read_throws) { throw (New-Refusal 'forbidden' "refused: bootstrap GET $path answered 403 AuthorizationFailed") }
+            if (-not $s.features.Contains($key)) { throw (New-Refusal 'not-found' "refused: bootstrap GET $path answered 404 FeatureNotFound") }
+            $now = [string] $s.features[$key]
+            if ($now -eq 'Registering' -and [int] $s.feature_registering_reads -ge 0) {
+                if ([int] $s.feature_registering_reads -eq 0) { $s.features[$key] = 'Registered'; $now = 'Registered' } else { $s.feature_registering_reads = [int] $s.feature_registering_reads - 1 }
+                Save-FakeState $s
+            }
+            return [pscustomobject]@{ name = $key; properties = [pscustomobject]@{ state = $now } }
+        }
+        '^POST https://management\.azure\.com/subscriptions/[^/]+/providers/Microsoft\.Features/providers/([^/]+)/features/([^/]+)/register$' {
+            $key = "$($Matches[1])/$($Matches[2])"; $s.features[$key] = 'Registering'; & $write "POST feature register $key"
+            return [pscustomobject]@{ name = $key; properties = [pscustomobject]@{ state = 'Registering' } }
+        }
         "^GET $G/groups$" { return (& $out @($s.groups | Where-Object { $null -eq $nameFilter -or $_.displayName -ceq $nameFilter } | ForEach-Object { [ordered]@{ id = $_.id; displayName = $_.displayName; mailNickname = $_.mailNickname; securityEnabled = $_.securityEnabled; mailEnabled = $false } })) }
         "^POST $G/groups$" {
             $g = [ordered]@{ id = [guid]::NewGuid().ToString(); displayName = [string] $body.displayName; mailNickname = [string] $body.mailNickname; securityEnabled = [bool] $body.securityEnabled; members = @() }
@@ -682,6 +764,12 @@ function Get-FakeTerraformAddresses {
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
         vm         = 'module.avd.azurerm_windows_virtual_machine.session_host'
         join       = 'module.avd.azurerm_virtual_machine_extension.entra_join[0]'
+        roles      = [ordered]@{
+            application_group = 'module.avd.azurerm_role_assignment.desktop_user_application_group[0]'
+            virtual_machine   = 'module.avd.azurerm_role_assignment.desktop_user_vm_login[0]'
+            resource_group    = 'module.avd.azurerm_role_assignment.avd_power_on[0]'
+        }
+        assign     = 'module.avd.azapi_resource_action.assign_desktop_user[0]'
     }
 }
 
@@ -733,8 +821,15 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.host_pool, $a.vm, $a.join) }
+    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
     $rows = @(foreach ($address in $want) { if ($address -notin $have) { [ordered]@{ stage = $Label; address = [string] $address; action = 'create' } } })
+    # A6: the VM that exists is updated when encryption at host differs from what this run sends. A3 (N2): the user's
+    # assignment is replaced when the VM's unique id is not the one it last ran for (a VM rebuilt under the same name).
+    if ($Stage -eq 'all' -and $a.vm -in $have -and $null -ne $State.vm) {
+        $wantEncryption = $Vars.ContainsKey('TF_VAR_encryption_at_host_enabled') -and [string] $Vars['TF_VAR_encryption_at_host_enabled'] -eq 'true'
+        if ([bool] $State.vm.encryption_at_host -ne $wantEncryption) { $rows += [ordered]@{ stage = $Label; address = [string] $a.vm; action = 'update' } }
+        if ($a.assign -in $have -and [string] $State.assigned_vm_id -ne [string] $State.vm.vm_id) { $rows += [ordered]@{ stage = $Label; address = [string] $a.assign; action = 'replace' } }
+    }
     $gates = Get-StampData 'gates'
     $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
     $caState = if ($Vars.ContainsKey($enforcedVar) -and $Vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
@@ -857,7 +952,9 @@ function Add-FakeStampDeviceObjects {
     if (@($State.azure_resources).Count -eq 0) {
         $State.azure_resources = @(
             [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/hostPools/hp-stamp"; type = 'Microsoft.DesktopVirtualization/hostPools'; resourceGroup = $rg; tags = @{ $tag = 'true' } },
-            [ordered]@{ id = $vmId; type = 'Microsoft.Compute/virtualMachines'; resourceGroup = $rg; tags = @{ $tag = 'true' } }
+            [ordered]@{ id = $vmId; type = 'Microsoft.Compute/virtualMachines'; resourceGroup = $rg; tags = @{ $tag = 'true' } },
+            [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/applicationGroups/dag-stamp"; type = 'Microsoft.DesktopVirtualization/applicationGroups'; resourceGroup = $rg; tags = @{ $tag = 'true' } },
+            [ordered]@{ id = "/subscriptions/$($State.account.id)/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/workspaces/ws-stamp"; type = 'Microsoft.DesktopVirtualization/workspaces'; resourceGroup = $rg; tags = @{ $tag = 'true' } }
         )
     }
     # The VM joins Entra and registers a device named after it (J9): deviceId is the value the device filter compares.
@@ -873,8 +970,48 @@ function Add-FakeStampDeviceObjects {
     return $null
 }
 
+function Add-FakeDesktop {
+    <#
+      What modules/avd makes for a connection, as the live service would answer (tests/pester/fakes/live-service.json):
+      the VM (a NEW unique id for every VM made; encryption at host as TF_VAR_encryption_at_host_enabled says, refused while
+      the subscription feature is not registered), the session host the agent registers, the three role assignments, and the
+      user's assignment. The assignment runs when the VM's unique id is not the one it last ran for (modules/avd ties the
+      action to virtual_machine_id): refused until the host is registered, and refused for a host assigned to another user.
+      Returns $null, or @{ error; not_made } when the service refuses.
+    #>
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][hashtable] $Vars)
+    $facts = (Get-FakeLiveService).facts
+    $a = Get-FakeTerraformAddresses
+    $want = $Vars.ContainsKey('TF_VAR_encryption_at_host_enabled') -and [string] $Vars['TF_VAR_encryption_at_host_enabled'] -eq 'true'
+    $featureRegistered = [string] $State.features['Microsoft.Compute/EncryptionAtHost'] -eq 'Registered'
+    if ($want -and -not $featureRegistered -and -not ($null -ne $State.vm -and [bool] $State.vm.encryption_at_host)) {
+        return @{ error = [string] $facts.encryption_at_host_feature_required.error; not_made = @($a.vm, $a.join, $a.assign) + @($a.roles.Values) }
+    }
+    if ($null -eq $State.vm) {
+        $State.vm = [ordered]@{ vm_id = [guid]::NewGuid().ToString(); power_state = 'running'; encryption_at_host = $want }
+        $State.session_host = $(if ($State.session_host_never_registers) { $null } else { [ordered]@{ status = 'Available'; last_heartbeat = (Get-FakeClockBase).AddSeconds([int] $State.clock_seconds).ToString('o'); assigned_user = '' } })
+    } elseif ([bool] $State.vm.encryption_at_host -ne $want) { $State.vm.encryption_at_host = $want; $State.calls += @("terraform vm encryption_at_host=$want") }
+    $tf = $State.tf_values
+    $rgScope = "/subscriptions/$($tf.subscription_id)/resourceGroups/$($tf.resource_group_name)"
+    $State.avd_role_assignments = @(
+        [ordered]@{ role = 'Desktop Virtualization User'; principal = [string] $tf.desktop_user_object_id; scope = "$rgScope/providers/Microsoft.DesktopVirtualization/applicationGroups/dag-stamp" },
+        [ordered]@{ role = 'Virtual Machine User Login'; principal = [string] $tf.desktop_user_object_id; scope = "$rgScope/providers/Microsoft.Compute/virtualMachines/$(Get-FakeVmName)" },
+        [ordered]@{ role = 'Desktop Virtualization Power On Contributor'; principal = [string] $tf.avd_service_principal_object_id; scope = $rgScope }
+    )
+    if ([string] $State.assigned_vm_id -ne [string] $State.vm.vm_id) {
+        if ($null -eq $State.session_host) { return @{ error = [string] $facts.session_host_assign_before_registration.error; not_made = @($a.assign) } }
+        $held = [string] $State.session_host.assigned_user
+        if ($held -and $held -ine [string] $tf.desktop_user_upn) { return @{ error = [string] $facts.session_host_assigned_to_another.error; not_made = @($a.assign) } }
+        $State.session_host.assigned_user = [string] $tf.desktop_user_upn
+        $State.assigned_vm_id = [string] $State.vm.vm_id
+        $State.calls += @('PATCH sessionHosts assignedUser (terraform)')
+    }
+    return $null
+}
+
 function Remove-FakeStampDeviceObjects {
     param([Parameter(Mandatory)] $State)
+    $State.vm = $null; $State.session_host = $null; $State.assigned_vm_id = ''; $State.avd_role_assignments = @()
     $State.compliance_policies = @($State.compliance_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-compliance' -Name $_.displayName) })
     $State.configuration_policies = @($State.configuration_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-catalog' -Name $_.name) })
     $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('deviceCompliancePolicy', 'configurationPolicy') })

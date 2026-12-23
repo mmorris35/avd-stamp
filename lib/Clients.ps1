@@ -13,6 +13,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'clients' 'Storage.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Network.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Terraform.ps1')
+. (Join-Path $PSScriptRoot 'clients' 'Launcher.ps1')
 . (Join-Path $PSScriptRoot 'identity' 'BootstrapClient.ps1')
 
 function New-WallClock {
@@ -26,7 +27,8 @@ function New-WallClock {
 function New-StampClients {
     <#
       .SYNOPSIS
-      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; kind }. graph is the stamp identity;
+      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; launcher; kind }. launcher opens the
+      desktop's address on this machine (stamp connect, lib/clients/Launcher.ps1). graph is the stamp identity;
       operator is the signed-in operator's delegated Graph client (break-glass only, design section 3.1 / NB5); arm is the
       identity's resource listing (read-back and verify-clean); bootstrap is the operator's delegated Graph and ARM client for
       stamp bootstrap, the plan-time identity check, the account and tenant guards and the state account's network settings
@@ -60,5 +62,6 @@ function New-StampClients {
         bootstrap = $bootstrap
         signer    = New-StampSignerSource -SignerSource $SignerSource
         clock     = New-WallClock
+        launcher  = New-LiveLauncher
     }
 }

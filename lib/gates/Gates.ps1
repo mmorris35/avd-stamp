@@ -192,6 +192,18 @@ function Assert-VmNameDeviceFree {
     return $true
 }
 
+function Assert-DesktopUserPresent {
+    # A1: stamp plan needs the desktop's user (object id and user name) and the Azure Virtual Desktop service principal,
+    # which stamp bootstrap writes into the values file. One absent: refuse by name and say to run bootstrap again.
+    param([Parameter(Mandatory)][hashtable] $V)
+    $c = (Get-StampData 'avd').connect_access
+    $keys = @([string] $c.desktop_user.object_id_values_key, [string] $c.desktop_user.upn_values_key, [string] $c.avd_service_principal.values_key)
+    $missing = @($keys | Where-Object { -not $V.ContainsKey($_) -or [string]::IsNullOrWhiteSpace([string] $V[$_]) })
+    if ($missing.Count -gt 0) { throw (New-Refusal 'desktop-user-missing' "refused: the values file has no $($missing -join ', '): nobody could open the desktop. Run stamp bootstrap again; it finds and writes them") }
+    $upn = [string] $V[[string] $c.desktop_user.upn_values_key]
+    if ($upn.ToUpperInvariant().Contains(([string] $c.desktop_user.guest_marker).ToUpperInvariant())) { throw (New-Refusal 'desktop-user-guest' "refused: the values file's $($c.desktop_user.upn_values_key) is a guest's user name; the desktop's user must be a member of this tenant") }
+}
+
 function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
     # operator, name conflicts, the leftover device (C2). Each refuses by name.

@@ -15,6 +15,34 @@ function Test-ArmName {
     return $Value
 }
 
+function Test-ArmResourceId {
+    # An ARM resource id of one type inside a resource group, as the listing returns it: nothing else can reach the URL.
+    param([AllowNull()][AllowEmptyString()][string] $Id, [Parameter(Mandatory)][string] $Type)
+    $pattern = '^/subscriptions/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9._()\-]{1,90}/providers/' + [regex]::Escape($Type) + '/[A-Za-z0-9._\-]{1,90}$'
+    if ([string]::IsNullOrWhiteSpace($Id) -or $Id -notmatch $pattern) { throw (New-Refusal 'arm-id-shape' "refused: '$Id' is not the id of one $Type in a resource group") }
+    return $Id
+}
+
+function Get-ArmPowerState {
+    # The VM's power state from its instance view: the status whose code starts with the data prefix, without the prefix
+    # (running, deallocated, stopped, ...). $null when the instance view holds none.
+    param([AllowNull()] $InstanceView)
+    $prefix = [string] (Get-LiveClientRules).arm.power_state_prefix
+    foreach ($st in @(Get-LiveField $InstanceView 'statuses' | Where-Object { $null -ne $_ })) {
+        $code = [string] (Get-LiveField $st 'code')
+        if ($code.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $code.Substring($prefix.Length).ToLowerInvariant() }
+    }
+    return $null
+}
+
+function Invoke-ArmGetOrNull {
+    # One GET; 404 is "not there" ($null), anything else that is not 200 is the transport's named refusal.
+    param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][hashtable] $Arguments)
+    $r = Send-LiveRequest -Client $Arm.Transport -Request (New-ArmClientRequest -Name $Name -Values $Arm.Values -Arguments $Arguments) -Expect @(404)
+    if ([int] $r.status -eq 404) { return $null }
+    return (ConvertFrom-LiveJson -Text ([string] $r.body) -What "ARM $Name")
+}
+
 function New-ArmClientRequest {
     # The one request builder for the Arm client.
     param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][hashtable] $Values, [hashtable] $Arguments = @{})
@@ -29,6 +57,13 @@ function New-ArmClientRequest {
             $path = ([string] $call.path).Replace('{subscription_id}', $sub.ToLowerInvariant()).Replace('{rg}', $rg).Replace('{tag}', $tag).Replace(' ', '%20')
             return New-LiveRequest -Method 'GET' -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM ListStampResources $rg"
         }
+        { $_ -in @('GetVirtualMachine', 'GetSessionHost', 'GetDesktop', 'GetWorkspace') } {
+            # A read of one resource by the ARM id the stamp-tagged listing returned (and, for a child, the data or VM name).
+            $id = Test-ArmResourceId -Id ([string] $Arguments.id) -Type ([string] $call.resource_type)
+            $path = ([string] $call.path).Replace('{id}', $id)
+            if ($path.Contains('{name}')) { $path = $path.Replace('{name}', (Test-ArmName ([string] $Arguments.name) 'resource name')) }
+            return New-LiveRequest -Method 'GET' -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM $Name"
+        }
         default { throw (New-Refusal 'arm-call-unknown' "refused: '$Name' is listed in data but New-ArmClientRequest does not build it") }
     }
 }
@@ -38,5 +73,25 @@ function New-LiveArmClient {
     $arm = [pscustomobject]@{ kind = 'live'; name = 'Arm'; Transport = $Transport; Values = $Values }
     $arm | Add-Member ScriptMethod ListStampResources { param($resourceGroup, $tagKey)
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-ArmClientRequest -Name 'ListStampResources' -Values $this.Values -Arguments @{ resourceGroup = $resourceGroup; tagKey = $tagKey })) }
+    # Status and the plan's encryption read. Each returns $null when ARM answers 404, and a small shaped row otherwise.
+    $arm | Add-Member ScriptMethod GetVirtualMachine { param($vmId)
+        $vm = Invoke-ArmGetOrNull -Arm $this -Name 'GetVirtualMachine' -Arguments @{ id = $vmId }
+        if ($null -eq $vm) { return $null }
+        $p = Get-LiveField $vm 'properties'
+        $sec = Get-LiveField $p 'securityProfile'
+        [ordered]@{ vm_id = [string] (Get-LiveField $p 'vmId'); power_state = (Get-ArmPowerState (Get-LiveField $p 'instanceView')); encryption_at_host = ($null -ne $sec -and (Get-LiveField $sec 'encryptionAtHost') -eq $true) } }
+    $arm | Add-Member ScriptMethod GetSessionHost { param($hostPoolId, $name)
+        $h = Invoke-ArmGetOrNull -Arm $this -Name 'GetSessionHost' -Arguments @{ id = $hostPoolId; name = $name }
+        if ($null -eq $h) { return $null }
+        $p = Get-LiveField $h 'properties'
+        [ordered]@{ status = [string] (Get-LiveField $p 'status'); last_heartbeat = [string] (Get-LiveField $p 'lastHeartBeat'); assigned_user = [string] (Get-LiveField $p 'assignedUser') } }
+    $arm | Add-Member ScriptMethod GetDesktopObjectId { param($applicationGroupId)
+        $d = Invoke-ArmGetOrNull -Arm $this -Name 'GetDesktop' -Arguments @{ id = $applicationGroupId; name = [string] (Get-StampData 'avd').desktop.name }
+        if ($null -eq $d) { return $null }
+        [string] (Get-LiveField (Get-LiveField $d 'properties') 'objectId') }
+    $arm | Add-Member ScriptMethod GetWorkspaceObjectId { param($workspaceId)
+        $w = Invoke-ArmGetOrNull -Arm $this -Name 'GetWorkspace' -Arguments @{ id = $workspaceId }
+        if ($null -eq $w) { return $null }
+        [string] (Get-LiveField (Get-LiveField $w 'properties') 'objectId') }
     return $arm
 }

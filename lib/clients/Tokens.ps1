@@ -8,7 +8,7 @@
 # Operator (OperatorGraph for break-glass; the identity bootstrap client for Graph and ARM): design section 1 names az login
 # as the operator's sign-in, and 18.4 NB3/NB5 put break-glass creation under it. The token is `az account get-access-token
 # --resource-type <type>` (Learn: az account; data operator.token_arguments per resource), read once per resource, held in
-# memory. The stamp never starts a sign-in: a CLI without one is the named refusal operator-not-signed-in.
+# memory. Only stamp signin starts a sign-in (lib/clients/AzCli.ps1 Invoke-AzSignIn): for every other verb a CLI without one is the named refusal operator-not-signed-in.
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..' '..' 'signers' 'Signer.ps1')
 . (Join-Path $PSScriptRoot 'AzCli.ps1')
@@ -182,7 +182,7 @@ function Request-OperatorAccessToken {
     if ($null -eq $arguments) { throw (New-Refusal 'token-resource' "refused: no operator token arguments for '$Resource' in data/live-clients.json operator.token_arguments") }
     $r = & $AzInvoker @([string[]] $arguments)
     if ([int] $r.exit -ne 0) {
-        throw (New-Refusal 'operator-not-signed-in' "refused: az account get-access-token exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). The operator signs in with az login first (design section 1); the stamp never starts a sign-in")
+        throw (New-Refusal 'operator-not-signed-in' "refused: az account get-access-token exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). Run stamp signin first (az login for the values file's tenant; the only place the stamp starts a sign-in)")
     }
     $j = ConvertFrom-AzOutput -Text ([string] $r.stdout) -What 'az account get-access-token'
     $token = [string] (Get-LiveField $j ([string] $rules.token_fields.access_token))

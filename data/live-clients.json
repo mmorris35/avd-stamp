@@ -37,6 +37,14 @@
     "stamp_resources": ["graph"],
     "bootstrap_resources": ["graph", "arm"],
     "account_show_arguments": ["account", "show", "--output", "json"],
+    "signin": {
+      "comment": "stamp signin: the ONE place the stamp starts a sign-in. az login for the values file's tenant, in the browser; then the values file's subscription is selected; then the account guard. {tenant_id} and {subscription_id} are the values file's GUIDs (checked as GUIDs before use). az's own output names the account and its subscriptions, so it is dropped: only the exit code is read. environment: set for the two az processes only. core.login_experience_v2=off switches off the CLI's interactive subscription selector, which would wait for a key press; the environment form of a config key is AZURE_{SECTION}_{NAME}.",
+      "learn": "https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively ('If you want to disable the subscription selector feature, set the core.login_experience_v2 configuration property to off'; az login --tenant) and https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration#cli-configuration-values-and-environment-variables (AZURE_{section}_{name})",
+      "set_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-set",
+      "login_arguments": ["login", "--tenant", "{tenant_id}", "--output", "none"],
+      "set_arguments": ["account", "set", "--subscription", "{subscription_id}", "--output", "none"],
+      "environment": { "AZURE_CORE_LOGIN_EXPERIENCE_V2": "off" }
+    },
     "account_show_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-show",
     "token_fields": { "access_token": "accessToken", "expires_on_epoch": "expires_on" }
   },
@@ -60,7 +68,7 @@
       "FindGroupByDisplayName": { "method": "GET", "path": "/groups?$filter=displayName eq '{name}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0" },
       "FindDevicesByDisplayName": {
       "method": "GET",
-      "path": "/devices?$filter=displayName eq '{name}'&$select=id,deviceId,displayName,trustType,operatingSystem",
+      "path": "/devices?$filter=displayName eq '{name}'&$select=id,deviceId,displayName,trustType,operatingSystem,isCompliant,approximateLastSignInDateTime",
       "api_version": "v1.0",
       "learn": "https://learn.microsoft.com/en-us/graph/api/device-list?view=graph-rest-1.0",
       "permission": "Device.Read.All (application; data/identity-permissions.json)",
@@ -103,8 +111,14 @@
   "arm": {
     "base_url": "https://management.azure.com",
     "calls": {
-      "ListStampResources": { "method": "GET", "path": "/subscriptions/{subscription_id}/resourceGroups/{rg}/resources?$filter=tagName eq '{tag}'", "api_version": "2021-04-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/resources/list-by-resource-group?view=rest-resources-2021-04-01 ($filter tagName eq 'tag1'; nextLink paging)" }
+      "ListStampResources": { "method": "GET", "path": "/subscriptions/{subscription_id}/resourceGroups/{rg}/resources?$filter=tagName eq '{tag}'", "api_version": "2021-04-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/resources/list-by-resource-group?view=rest-resources-2021-04-01 ($filter tagName eq 'tag1'; nextLink paging)" },
+      "GetVirtualMachine": { "method": "GET", "path": "{id}?$expand=instanceView", "resource_type": "Microsoft.Compute/virtualMachines", "api_version": "2024-07-01", "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/get ($expand=instanceView: properties.instanceView.statuses[].code 'PowerState/running'; properties.vmId, the VM's unique id; properties.securityProfile.encryptionAtHost)", "why": "stamp status (Power) and stamp plan (encryption at host on the VM that exists); as the stamp identity, inside its resource group" },
+      "GetSessionHost": { "method": "GET", "path": "{id}/sessionHosts/{name}", "resource_type": "Microsoft.DesktopVirtualization/hostPools", "api_version": "2024-04-03", "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/session-hosts/get?view=rest-desktopvirtualization-2024-04-03 (properties.status, lastHeartBeat, assignedUser)", "why": "stamp status (Desktop ready, Assigned)" },
+      "GetDesktop": { "method": "GET", "path": "{id}/desktops/{name}", "resource_type": "Microsoft.DesktopVirtualization/applicationGroups", "api_version": "2024-04-03", "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/desktops/get?view=rest-desktopvirtualization-2024-04-03 (properties.objectId: the resourceid of the connect link)", "why": "stamp connect" },
+      "GetWorkspace": { "method": "GET", "path": "{id}", "resource_type": "Microsoft.DesktopVirtualization/workspaces", "api_version": "2024-04-03", "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/workspaces/get?view=rest-desktopvirtualization-2024-04-03 (properties.objectId: the first part of the web client address)", "why": "stamp connect -Web" }
     },
+    "power_state_prefix": "PowerState/",
+    "power_state_learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing (instance view status codes PowerState/running, PowerState/stopped, PowerState/deallocated, ...)",
     "storage_accounts": {
       "comment": "The state account is created by bootstrap outside the stamp's state (design 3.4), so its resource group is not a values key: the account's ARM id is resolved once per run from the subscription listing (globally unique names; 0 or 2+ matches refuse by name).",
       "list": { "method": "GET", "path": "/subscriptions/{subscription_id}/providers/Microsoft.Storage/storageAccounts", "api_version": "2023-05-01", "learn": "https://learn.microsoft.com/en-us/rest/api/storagerp/storage-accounts/list?view=rest-storagerp-2023-05-01" },

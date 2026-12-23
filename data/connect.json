@@ -1,0 +1,101 @@
+{
+  "comment": "stamp status and stamp connect. Every row label, value word, readiness rule, reason and address shape is here: lib/Connect.ps1 holds none of its own. Nothing here is a tenant value. Read on 2026-12-23. Trusted-path list: the two verbs read this file and data/avd.json (reviewed pull request only), the operator's values file (resource_group_name, desktop_user_upn: the operator), the stamp's current record in state_dir (the operator), ARM and Graph answers (the tenant). The launcher starts only the two address shapes under launcher, built from two object ids read from ARM and the values file's user name, each part URL-encoded.",
+  "schema_version": 1,
+  "resource_types": {
+    "comment": "The four resources status reads, found by type among the stamp-tagged resources of the resource group (the same listing read-back uses), never by a name written here.",
+    "virtual_machine": "Microsoft.Compute/virtualMachines",
+    "host_pool": "Microsoft.DesktopVirtualization/hostPools",
+    "application_group": "Microsoft.DesktopVirtualization/applicationGroups",
+    "workspace": "Microsoft.DesktopVirtualization/workspaces"
+  },
+  "card": {
+    "comment": "The card stamp status writes into its read-back: one row per entry of rows, in this order. A row holds its id, its label, a value word, the text to show and the time it was read; a read that failed holds the no_evidence word and a reason instead, never 'off' or 'none'. No row ever holds a user name, a domain or an id.",
+    "no_evidence": "no-evidence",
+    "nothing_stamped_line": "Nothing is stamped: there is no desktop yet. Run stamp plan and stamp apply first.",
+    "rows": [
+      { "id": "power", "label": "Power", "read_from": "the VM's instance view (ARM)" },
+      { "id": "desktop_ready", "label": "Desktop ready", "read_from": "the session host's status and last heartbeat (ARM); the row shows the service's own word" },
+      { "id": "assigned", "label": "Assigned", "read_from": "the session host's assigned user against the values file's desktop_user_upn" },
+      { "id": "device_rules", "label": "Device rules (about the desktop, not the PC in front of you)", "read_from": "whether the stamp's compliance policy is assigned (Graph), then the desktop's Entra device isCompliant" },
+      { "id": "last_seen", "label": "Last seen", "read_from": "the desktop's Entra device approximateLastSignInDateTime" },
+      { "id": "remote_sign_in", "label": "Remote sign-in", "read_from": "Windows Cloud Login's isRemoteDesktopProtocolEnabled, under the operator's sign-in" }
+    ],
+    "assigned": {
+      "yours": { "value": "yours", "text": "Yours" },
+      "someone_else": { "value": "someone-else", "text": "Someone else's" },
+      "nobody": { "value": "nobody", "text": "Nobody yet" }
+    },
+    "device_rules": {
+      "comment": "Intune marks a device that no compliance policy targets as compliant by default (learn), so isCompliant alone would claim a check that never ran: while the stamp's compliance policy has no assignment the row says not_checked, whatever isCompliant says. 'Meets the device rules' is said only when the policy is assigned AND the device reads compliant.",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/device-compliance-get-started (compliance policy settings: 'Mark devices with no compliance policy assigned as', default Compliant)",
+      "not_checked": { "value": "not-checked", "text": "Not checked yet: the device rules are in test mode" },
+      "meets": { "value": "meets", "text": "Meets the device rules" },
+      "does_not_meet": { "value": "does-not-meet", "text": "Does not meet the device rules" }
+    },
+    "remote_sign_in": {
+      "on": { "value": "on", "text": "On" },
+      "off": { "value": "off", "text": "Off: sign-in to the desktop will ask again or fail" }
+    },
+    "reasons": {
+      "vm_missing": "no virtual machine with the stamp's tag was found in the resource group",
+      "host_pool_missing": "no host pool with the stamp's tag was found in the resource group",
+      "session_host_missing": "the desktop has not registered with Azure Virtual Desktop yet",
+      "power_unknown": "the virtual machine's instance view holds no power state",
+      "read_failed": "the read failed ({reason})",
+      "device_missing": "no Entra device carries the desktop's name yet",
+      "device_ambiguous": "more than one Entra device carries the desktop's name",
+      "compliance_policy_missing": "the stamp's compliance policy was not found",
+      "field_missing": "the answer did not hold the value",
+      "not_checked": "not checked"
+    }
+  },
+  "connect_ready": {
+    "comment": "The ONE readiness rule, used by stamp status and stamp connect. It uses three rows only: Assigned must be the assigned_required word; and either Power is one of power_on and Desktop ready is one of ready_statuses, or Power is one of power_off (the session host then reads Shutdown or Unavailable, and Start VM on Connect starts it). One of the three unread: not ready. Device rules, Last seen and Remote sign-in inform and never block. ready_statuses holds NeedsAssistance because Learn says of it: 'In this state, users can connect to VMs, but their user experience may degrade.' outside_pc: once the stamp's sign-in rules are enforced (the stamp's current record says enforced) and until the rule that lets a PC outside the tenant in exists in the stamp (rule_exists), not ready, with the reason below.",
+    "status_learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/troubleshoot-statuses-checks (session host statuses: Available; Needs Assistance; Shutdown; Unavailable ...)",
+    "rows_used": ["assigned", "power", "desktop_ready"],
+    "assigned_required": "yours",
+    "power_on": ["running"],
+    "ready_statuses": ["Available", "NeedsAssistance"],
+    "power_off": ["stopped", "deallocated"],
+    "outside_pc": { "rule_exists": false, "reason": "the sign-in rules block a PC outside this tenant" },
+    "reasons": {
+      "unread": "{label} could not be read",
+      "not_assigned": "the desktop is not assigned to the desktop user (Assigned: {value})",
+      "not_ready_status": "the desktop is running but Azure Virtual Desktop reports it as {value}",
+      "power_other": "the desktop's power state is {value}"
+    }
+  },
+  "remote_sign_in": {
+    "comment": "Single sign-on to the desktop works only when the tenant allows it: isRemoteDesktopProtocolEnabled = true on the Windows Cloud Login service principal. The stamp does not set it (a tenant-wide setting; the write needs a permission the stamp does not hold). stamp plan and stamp status read it under the operator's sign-in and print the clicks when it is off or could not be read. A refused read says 'not checked', never 'off'.",
+    "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/configure-single-sign-on (Enable Microsoft Entra authentication for RDP: isRemoteDesktopProtocolEnabled on the service principal's remoteDesktopSecurityConfiguration) and https://learn.microsoft.com/en-us/graph/api/remotedesktopsecurityconfiguration-get?view=graph-rest-1.0 (GET /servicePrincipals(appId='{appId}')/remoteDesktopSecurityConfiguration; delegated Application.Read.All)",
+    "app_id": "270efc09-cd0d-444b-a71f-39af4910ec45",
+    "url": "https://graph.microsoft.com/v1.0/servicePrincipals(appId='{app_id}')/remoteDesktopSecurityConfiguration",
+    "field": "isRemoteDesktopProtocolEnabled",
+    "on_line": "Remote sign-in: on (Windows Cloud Login allows Microsoft Entra sign-in to the desktop)",
+    "off_line": "Remote sign-in: OFF. Turn it on once per tenant: {clicks}",
+    "not_checked_line": "Remote sign-in: not checked ({reason}). If the desktop asks you to sign in a second time, or the sign-in fails, turn it on: {clicks}",
+    "clicks": "Azure portal > Microsoft Entra ID > Devices > Remote connection configuration > Windows Cloud Login > enable > Save"
+  },
+  "launcher": {
+    "comment": "stamp connect opens the desktop on this machine and embeds nothing: no session in a frame, no .rdp file. On Windows with a handler for the scheme registered, the Windows App link; otherwise, or with -Web, the web client in the default browser. Learn lists the ms-avd link for Windows clients only, so macOS and Linux take the web address. Learn's parameter table says 'user' and its example says 'username': the name is user_parameter here, and docs/first-connect.md tries the other one. The link holds a user name: it is built in memory, every part URL-encoded, started without a shell and never logged; the log says which way it opened.",
+    "ms_avd": {
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/uri-scheme (ms-avd:connect; resourceid = the object ID of the published desktop; user = the UPN, required in Windows App; workspaceid, env and version are not supported in Windows App)",
+      "scheme": "ms-avd",
+      "template": "ms-avd:connect?resourceid={desktop_object_id}&{user_parameter}={upn}",
+      "user_parameter": "user",
+      "user_parameter_other": "username",
+      "opened_line": "connect: opened with the Windows App link (ms-avd)"
+    },
+    "web": {
+      "learn": "https://learn.microsoft.com/en-us/windows-app/direct-launch-urls (https://windows.cloud.microsoft/webclient/avd/<workspaceID>/<resourceID>#loginHint=<UPN>; 'The loginHint fragment will only work if it is at the end of the URL')",
+      "template": "https://windows.cloud.microsoft/webclient/avd/{workspace_object_id}/{desktop_object_id}#loginHint={upn}",
+      "opened_line": "connect: opened in the default browser (Windows App web client)"
+    },
+    "allowed_prefixes": ["ms-avd:connect?resourceid=", "https://windows.cloud.microsoft/webclient/avd/"],
+    "openers": {
+      "comment": "How the address is handed to the operating system, without a command interpreter: on Windows the shell-execute API (the registered handler for the scheme or the default browser); elsewhere the named program with the address as its one argument.",
+      "macos": "open",
+      "linux": "xdg-open"
+    }
+  }
+}
