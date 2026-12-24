@@ -107,6 +107,33 @@ class Key(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "made with another key"):
             nn.load(OTHER_KEY, made_up_file())
 
+    def changed_list(self, change):
+        path = made_up_file()
+        with open(path, encoding="utf-8") as handle:
+            lines = change(handle.read().splitlines())
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        return path
+
+    def test_a_list_changed_without_the_key_refuses(self):
+        # Mutant: a check entry over the check text alone fails here. Lines: comment, check, two entries.
+        changes = {
+            "one entry deleted": lambda lines: lines[:-1],
+            "one entry changed": lambda lines: lines[:-1] + ["0" * 64 + lines[-1][64:]],
+            "one length changed": lambda lines: [line.replace("multi 11", "multi 12").replace("multi 10", "multi 12") for line in lines],
+            "one entry added": lambda lines: lines + ["0" * 64 + " word"],
+            "no check entry": lambda lines: lines[:1] + lines[2:],
+        }
+        for name, change in changes.items():
+            with self.subTest(name), self.assertRaisesRegex(SystemExit, "changed without it"):
+                nn.load(KEY, self.changed_list(change))
+
+    def test_a_list_without_entries_refuses(self):
+        with self.assertRaisesRegex(SystemExit, "no entries"):
+            nn.load(KEY, self.changed_list(lambda lines: lines[:2]))
+        with self.assertRaisesRegex(SystemExit, "no names"):
+            nn.list_text(["", "  "], KEY)
+
     def test_a_guess_without_the_key_is_not_in_the_list(self):
         # Mutant: plain sha256 instead of the keyed hash fails here.
         text = open(made_up_file(), encoding="utf-8").read()

@@ -3,8 +3,9 @@
 
 The list is ci/denylist.hmac: one entry per line, "<HMAC-SHA256 hex> word" (one word) or
 "<HMAC-SHA256 hex> multi <letters-only length>" (two or more words). The key is NOT in this repository, so
-the list can't be guessed from. The first entry, "<hex> check", proves that the key is the list's own: a
-wrong key would match nothing and pass everything.
+the list can't be guessed from. The first entry, "<hex> check", is a keyed hash over all the other entries:
+it proves that the key is the list's own (a wrong key would match nothing and pass everything) and that no
+entry was removed, changed or added without the key.
 
 The key: the variable NEUTRAL_NAMES_KEY (in CI, the Actions secret of that name), else the private file
 ~/.config/avd-stamp/neutral-names.key. 64 hex characters. No key, or another key, is a REFUSAL, never a
@@ -83,23 +84,33 @@ def h(text, key):
     return hmac.digest(key, text.encode("utf-8"), "sha256").hex()
 
 
+def seal(entries, key):
+    """The check entry's hash: over the check text and every entry, in the list's order."""
+    return h("\n".join([CHECK_TEXT, *entries]), key)
+
+
 def load(key, path=LIST):
-    words, multi, checked = set(), {}, False
+    words, multi, checks, entries = set(), {}, [], []
     for line in open(path, encoding="utf-8"):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         digest, kind, *length = line.split()
         if kind == "check":
-            checked = hmac.compare_digest(digest, h(CHECK_TEXT, key))
-        elif kind == "word":
+            checks.append(digest)
+            continue
+        entries.append(line)
+        if kind == "word":
             words.add(digest)
         elif kind == "multi":
             multi.setdefault(int(length[0]), set()).add(digest)
         else:
             raise SystemExit(f"{path}: unknown kind {kind!r}")
-    if not checked:
-        raise SystemExit("REFUSED neutral-names-key: the list was made with another key, so the names were NOT checked")
+    if not entries:
+        raise SystemExit("REFUSED neutral-names-list: the list has no entries, so the names were NOT checked")
+    if len(checks) != 1 or not hmac.compare_digest(checks[0], seal(entries, key)):
+        raise SystemExit("REFUSED neutral-names-key: the list was made with another key, or was changed without it, so the names "
+                         "were NOT checked (--make-list writes it)")
     return words, multi
 
 
@@ -128,8 +139,10 @@ def entry_for(name, key):
 def list_text(names, key):
     """The whole list. Sorted by hash, so the order says nothing about the names."""
     entries = sorted({entry_for(name, key) for name in names if name.strip()})
+    if not entries:
+        raise SystemExit("REFUSED neutral-names-list: the file has no names, so no list was written")
     return "\n".join(["# Neutral-name list for ci/neutral_names.py (keyed hashes; the key is not in this repository).",
-                      f"{h(CHECK_TEXT, key)} check", *entries]) + "\n"
+                      f"{seal(entries, key)} check", *entries]) + "\n"
 
 
 def main(argv):
