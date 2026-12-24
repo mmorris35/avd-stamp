@@ -263,6 +263,7 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
     It 'policies that are not on the desktop have a button that puts them on; twin: policies that are on have none' {
         $view = { param($Value) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @([ordered]@{ id = 'policies'; label = 'x'; value = $Value; text = 'y'; read_utc = $null; reason = $null }) } }).rows[0] }
         (& $view 'not-on').button.action | Should -Be 'workstation'
+        (& $view 'not-on').text | Should -Be 'Not on this desktop yet' -Because 'the button is there, so the command is not'
         (& $view 'on').Contains('button') | Should -BeFalse
     }
     It 'the page never calls the desktop secure: the sign-in rules may still be in test mode' {
@@ -563,6 +564,20 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($s.desktop.rows | Where-Object { $_.label -match 'about the desktop, not the PC in front of you' }).Count | Should -Be 1
         @($s.desktop.rows | Where-Object { $_.id -eq 'device_rules' })[0].tone | Should -Be 'unknown'   # the fake device holds no answer; the policies are assigned, so it is not 'not checked yet'
         $s.texts.desktop.device_rules_note | Should -Be 'Device rules are about the stamped desktop, not the PC in front of you.'
+    }
+    It 'a plan that replaces the desktop: nothing has changed yet, the groups add up to the number, and the desktop has its own line' {
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.tf_replace = @('module.avd.azurerm_windows_virtual_machine.session_host') }
+        (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
+        $s = (Wait-UiState -Ui $ui -State 'planned_change', 'problem')[-1]
+        $s.state | Should -Be 'planned_change'
+        $s.sentence | Should -Be 'The plan is ready. Nothing has changed yet.'
+        $s.plan.desktop_lost | Should -BeTrue
+        $s.plan.removals.Count | Should -Be 1
+        $s.plan.line | Should -Be '' -Because 'nothing is made or changed besides'
+        @($s.plan.groups).Count | Should -Be 0
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.tf_replace = @() }
+        (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
+        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].plan.line | Should -Be 'This plan changes nothing: everything is already built.'
     }
     It 'connect (<action>): says what it would open and opens nothing' -ForEach @(@{ action = 'connect'; calls = 1 }, @{ action = 'connect-web'; calls = 2 }) {
         (Start-UiAction -Ui $ui -Action $action).Status | Should -Be 202

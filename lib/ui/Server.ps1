@@ -247,7 +247,10 @@ function Get-UiCardView {
         $value = [string] $row['value']
         $row['tone'] = $(if ($d.value_tones.ContainsKey($value)) { [string] $d.value_tones[$value] } else { [string] $d.default_tone })
         $id = [string] $row['id']
-        if ($d.row_buttons.ContainsKey($id) -and $d.row_buttons[$id] -is [System.Collections.IDictionary] -and $d.row_buttons[$id].ContainsKey($value)) { $row['button'] = $d.row_buttons[$id][$value] }
+        if ($d.row_buttons.ContainsKey($id) -and $d.row_buttons[$id] -is [System.Collections.IDictionary] -and $d.row_buttons[$id].ContainsKey($value)) {
+            $row['button'] = $d.row_buttons[$id][$value]
+            if ($row.button.ContainsKey('text')) { $row['text'] = [string] $row.button.text }
+        }
         $rows += , $row
     }
     return [ordered]@{ stamped = [bool] $card.stamped; rows = @($rows); ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
@@ -301,6 +304,7 @@ function Get-UiState {
     elseif ($null -ne $Session.last -and [string] $Session.last.result -ne 'ok' -and -not $calm) { $key = 'problem' }
     elseif ($null -ne $current) {
         if ($current.ContainsKey('state') -and [string] $current.state -ne 'applied') { $key = 'built_unfinished' }
+        elseif ($null -ne $Session.plan -and @($Session.plan.changes).Count -gt 0) { $key = 'planned_change' }   # a desktop is there, and a plan to change it
         elseif ($null -ne $Session.card -and $Session.card.ready) { $key = 'ready' }
         else { $key = 'built' }
     }

@@ -58,6 +58,7 @@
     "sign_in_first": { "sentence": "Start by signing in.", "tone": "info", "button": { "label": "Sign in", "action": "signin" }, "screen": "signin" },
     "nothing_built": { "sentence": "Nothing is built yet.", "tone": "info", "button": { "label": "Make a plan", "action": "plan" }, "screen": "plan" },
     "planned": { "sentence": "The plan is ready. Nothing is built yet.", "tone": "info", "button": { "label": "Look at the plan", "screen": "plan" }, "screen": "plan" },
+    "planned_change": { "sentence": "The plan is ready. Nothing has changed yet.", "tone": "info", "button": { "label": "Look at the plan", "screen": "plan" }, "screen": "plan" },
     "working": { "sentence": "Working on it.", "tone": "working", "button": null, "screen": null },
     "confirm": { "sentence": "Waiting for you to confirm.", "tone": "ask", "button": null, "screen": null },
     "building": { "sentence": "Building your desktop.", "tone": "working", "button": null, "screen": "build" },
@@ -251,8 +252,8 @@
       "encrypted-at-host": "ok", "not-encrypted-at-host": "warn"
     },
     "row_buttons": {
-      "comment": "By row id, then by value word: a button beside a row whose text names a verb the page can start.",
-      "policies": { "not-on": { "label": "Put them on", "action": "workstation" } }
+      "comment": "By row id, then by value word: a button beside a row whose text names a verb the page can start. text, when given, is what the page shows instead: the button is there, so the command is not.",
+      "policies": { "not-on": { "label": "Put them on", "action": "workstation", "text": "Not on this desktop yet" } }
     },
     "opened": {
       "connect": "The desktop was opened on this PC.",
