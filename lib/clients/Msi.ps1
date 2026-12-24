@@ -10,7 +10,11 @@ function New-LiveMsiReader {
     $msi | Add-Member ScriptMethod Read { param([string] $Path)
         $rules = Get-StampData 'app'
         if (-not $this.OnWindows) { throw (New-Refusal 'app-msi-windows' ([string] $rules.refusals.windows)) }
-        $call = { param($Object, [string] $Name, [System.Reflection.BindingFlags] $Kind, [object[]] $Arguments) $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $Arguments) }
+        $call = { param($Object, [string] $Name, [System.Reflection.BindingFlags] $Kind, [object[]] $Arguments)
+            # COM takes the plain values only: a string PowerShell has wrapped (what Join-Path returns) is a type mismatch.
+            $plain = [object[]]::new($Arguments.Count)
+            for ($n = 0; $n -lt $plain.Count; $n++) { $plain[$n] = $Arguments[$n].PSObject.BaseObject }
+            $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $plain) }
         $held = [System.Collections.Generic.List[object]]::new()
         $out = [ordered]@{}
         try {

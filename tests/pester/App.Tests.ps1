@@ -142,7 +142,7 @@ Describe 'the file, before anything in the tenant is touched' {
     }
     It 'live on Windows: a real MSI is read as it is; the file can be deleted afterwards; a file that is no MSI is refused' -Skip:(-not $IsWindows) {
         $path = Join-Path $TestDrive 'real.msi'
-        $run = { param($Object, [string] $Name, [string] $Kind, [object[]] $Arguments) $Object.GetType().InvokeMember($Name, [System.Reflection.BindingFlags] $Kind, $null, $Object, $Arguments) }
+        $run = { param($Object, [string] $Name, [string] $Kind, [object[]] $Arguments) $plain = [object[]]::new($Arguments.Count); for ($n = 0; $n -lt $plain.Count; $n++) { $plain[$n] = $Arguments[$n].PSObject.BaseObject }; $Object.GetType().InvokeMember($Name, [System.Reflection.BindingFlags] $Kind, $null, $Object, $plain) }
         $installer = New-Object -ComObject WindowsInstaller.Installer
         $db = & $run $installer 'OpenDatabase' 'InvokeMethod' @($path, 3)   # 3: create
         $values = [ordered]@{ ProductName = 'Example Tool'; Manufacturer = 'Example Company'; ProductVersion = '1.2.0'; ProductCode = '{22222222-BBBB-4BBB-8BBB-000000000120}'; UpgradeCode = $Upgrade; ALLUSERS = '1'; SomethingElse = 'not asked for' }
