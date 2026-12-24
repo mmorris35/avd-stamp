@@ -16,11 +16,11 @@ BeforeAll {
         # Records every start info (file, arguments, the relevant environment entries) and answers per verb. -Exit overrides the
         # exit code per verb; -EchoToken writes the token it was handed to stdout and stderr (the scrub twin); -ProbeEndpoint
         # GETs the assertion endpoint with the URL and token from the environment during plan (the live-token proof).
-        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint, [switch] $MovesPending, [switch] $MovesStay)
+        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint, [switch] $MovesPending, [switch] $MovesStay, [switch] $ListFails)
         $rec = [pscustomobject]@{
             Calls = [System.Collections.Generic.List[object]]::new(); Probes = [System.Collections.Generic.List[object]]::new()
             Version = (Get-TfFixture $VersionFixture); Plan = (Get-TfFixture $PlanFixture); Exit = $Exit; ErrorText = $ErrorText; EchoToken = [bool] $EchoToken; ProbeEndpoint = [bool] $ProbeEndpoint
-            Moves = [bool] $MovesPending; MovesStay = [bool] $MovesStay
+            Moves = [bool] $MovesPending; MovesStay = [bool] $MovesStay; ListFails = [bool] $ListFails
         }
         $rec | Add-Member -MemberType ScriptProperty -Name Runner -Value {
             $self = $this
@@ -49,6 +49,7 @@ BeforeAll {
                 }
                 # -MovesPending: every plan with a target is refused with Terraform's error until the state was told of both moves.
                 if ($self.Moves -and $verb -eq 'plan' -and @($arguments | Where-Object { $_ -like '-target=*' }).Count -gt 0) { $code = 1; $stderr = "Warning: Resource targeting is in effect`n`nError: Moved resource instances excluded by targeting`n`nResource instances in your current state have moved" }
+                if ($self.ListFails -and $verb -eq 'plan' -and @($arguments | Where-Object { $_ -like '-target=*' -or $_ -eq '-destroy' }).Count -eq 0) { $code = 1; $stderr = 'Error: Resource precondition failed' }
                 if ($verb -eq 'show' -and $arguments[-1] -like '*moves-*') { $stdout = '{"format_version":"1.2","resource_changes":[{"address":"module.b.y","previous_address":"module.b.x","change":{"actions":["no-op"]}},{"address":"module.b.z","previous_address":"module.b.y","change":{"actions":["update"]}},{"address":"module.b.w","change":{"actions":["create"]}}]}' }
                 if ($verb -eq 'state' -and -not $self.MovesStay -and @($self.Calls | Where-Object { $_.verb -eq 'state' }).Count -ge 2) { $self.Moves = $false }
                 return [ordered]@{ exit = $code; stdout = $stdout; stderr = $stderr }
@@ -484,6 +485,25 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         $ex.Reason | Should -Be 'terraform-moves-pending'
         @($set.terraform.Calls | Where-Object { $_.verb -eq 'state' }).Count | Should -Be 2
         @($set.terraform.Calls | Where-Object { $_.verb -eq 'apply' }).Count | Should -Be 0
+    }
+    It 'moves: a moved resource that is gone, named in the plan''s drift only, is on the list; one named in both is there once' {
+        $m = @(Get-TerraformMoves -ShowJson '{"resource_changes":[{"address":"b.c[0]","previous_address":"b.c","change":{"actions":["no-op"]}}],"resource_drift":[{"address":"b.c[0]","previous_address":"b.c","change":{"actions":["no-op"]}},{"address":"b.tok[0]","previous_address":"b.tok","change":{"actions":["delete"]}}]}')
+        @($m | ForEach-Object { "$($_.from) > $($_.to)" }) | Should -Be @('b.c > b.c[0]', 'b.tok > b.tok[0]')
+    }
+    It 'moves: undo goes on when the plan that lists them fails: the targeted stage is left out and the last one, without a target, removes everything; twin: apply refuses by name' {
+        $set = New-TfSet -Terraform (New-ScriptedTerraform -MovesPending -ListFails)
+        Start-StampLogCapture
+        $stages = @(foreach ($st in @((Get-StampData 'gates').undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }) } })
+        @($stages[-1].arguments | Where-Object { $_ -like '-target=*' }).Count | Should -Be 0 -Because 'the way out needs a last stage without targets'
+        $null = $set.clients.terraform.Destroy($stages)
+        $calls = @($set.terraform.Calls | Where-Object { $_.verb -notin 'version', 'init' })
+        @($calls | ForEach-Object { $_.verb }) | Should -Be @('plan', 'plan', 'plan', 'show', 'apply')
+        $calls[2].arguments | Should -Contain '-destroy'
+        @(Get-StampLogLines | Where-Object { $_ -match 'removes everything at once' }).Count | Should -Be 1
+        $e = { $set.clients.terraform.Apply('p1', @(Get-TerraformApplyStages), @{}) } | Should -Throw -PassThru
+        $ex = $e.Exception; while ($null -ne $ex.InnerException -and $ex -isnot [StampRefusal]) { $ex = $ex.InnerException }
+        $ex.Reason | Should -Be 'terraform-moves-list-failed'
+        $ex.Message | Should -Match 'Resource precondition failed'
     }
     It 'moves: a ring refuses, and nothing is written' {
         { Get-TerraformMoves -ShowJson '{"resource_changes":[{"address":"a","previous_address":"b"},{"address":"b","previous_address":"a"}]}' } | Should -Throw '*wait for each other*'
