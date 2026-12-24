@@ -57,7 +57,7 @@ Describe 'B: every device redirection is named, not left to a default' {
         "$($byName.audiomode.type):$($byName.audiomode.value)" | Should -Be 'i:0'
         @($Rdp.device_redirection | Where-Object { $_.state -eq 'on-by-choice' } | ForEach-Object { [string] $_.what } | Sort-Object) | Should -Be @('security keys', 'sound')
         @($Rdp.device_redirection | Where-Object { $_.state -notin @('off', 'on-by-choice', 'not-documented') }).Count | Should -Be 0
-        (Get-StampData 'connect').card.redirections.closed.text | Should -Be 'Closed, webcam and microphone too. Only security keys and sound cross'
+        (Get-StampData 'connect').card.redirections.closed.text | Should -Be 'Closed at the host pool, webcam and microphone too. Only security keys and sound cross'
     }
     It 'B2 (unit): a text property is sent as none only with Learn''s own words for none; one Learn gives no value for is not sent and says why' {
         foreach ($p in @($Rdp.device_redirection | Where-Object { $_.type -eq 's' })) {
@@ -117,7 +117,7 @@ Describe 'B: every device redirection is named, not left to a default' {
             $r.exit | Should -Be 0 -Because $r.output
             $row = Get-CardRow $w 'redirections'
             $row.value | Should -Be 'closed'
-            $row.text | Should -Be 'Closed, webcam and microphone too. Only security keys and sound cross'
+            $row.text | Should -Be 'Closed at the host pool, webcam and microphone too. Only security keys and sound cross'
             @((Get-Card $w).rows | Where-Object { $_.id -eq 'redirections' }).Count | Should -Be 1
         }
         It 'B3: a desktop the earlier version built: status names the two that are not closed yet, until the next build' {

@@ -25,7 +25,7 @@
     "redirections": {
       "comment": "closed: the live string equals data and data sends every device redirection. open: the live string equals data, but data does not send a redirection Learn gives no value for (data/avd.json device_redirection, send false); the text names which are open by Learn's default and which are not known. changed: the live string is not data's; the text names what. A text longer than text_max names the count instead.",
       "text_max": 120,
-      "closed": { "value": "closed", "text": "Closed, webcam and microphone too. Only security keys and sound cross" },
+      "closed": { "value": "closed", "text": "Closed at the host pool, webcam and microphone too. Only security keys and sound cross" },
       "open": { "value": "open", "text": "{parts} The rest is closed, except security keys and sound", "open_part": "Open: {names}.", "unknown_part": "Not known: {names}." },
       "changed": { "value": "changed", "text": "Not as the stamp set it: {names}", "many": "{count} properties" }
     },
