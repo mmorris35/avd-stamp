@@ -13,8 +13,8 @@ BeforeAll {
     function Get-PlanRecord { param($World) Get-Content -LiteralPath ((Get-ChildItem -LiteralPath (Join-Path $World.state 'plans') -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc, Name | Select-Object -Last 1).FullName) -Raw | ConvertFrom-Json -AsHashtable }
     function Get-Values { param($World) Get-Content -LiteralPath $World.values -Raw | ConvertFrom-Json -AsHashtable }
     function New-Row { param([string] $Id, [string] $Value) [ordered]@{ id = $Id; label = $Id; value = $Value; text = $Value; reason = $null; read_utc = '2026-12-21T12:00:00.0000000Z' } }
-    function New-Rows { param([string] $Assigned = 'yours', [string] $Power = 'running', [string] $Status = 'Available', [string] $Device = 'not-checked', [string] $Seen = 'no-evidence', [string] $Remote = 'on')
-        @((New-Row power $Power), (New-Row desktop_ready $Status), (New-Row assigned $Assigned), (New-Row device_rules $Device), (New-Row last_seen $Seen), (New-Row remote_sign_in $Remote)) }
+    function New-Rows { param([string] $Assigned = 'yours', [string] $Power = 'running', [string] $Status = 'Available', [string] $Device = 'not-checked', [string] $Remote = 'on')
+        @((New-Row power $Power), (New-Row desktop_ready $Status), (New-Row assigned $Assigned), (New-Row device_rules $Device), (New-Row remote_sign_in $Remote)) }
     function Get-Card { param($World) (Get-LatestReadback $World).card }
     function Get-CardRow { param($World, [string] $Id) @((Get-Card $World).rows | Where-Object { $_.id -eq $Id })[0] }
 }
@@ -340,9 +340,9 @@ Describe 'B2: the readiness rule and the device rules row (unit)' {
             ($r.reasons -join ' ') | Should -Match 'could not be read'
         }
     }
-    It 'Device rules, Last seen and Remote sign-in inform and never block' {
-        (Get-ConnectReady -Rows (New-Rows -Device 'does-not-meet' -Seen 'no-evidence' -Remote 'off')).ready | Should -BeTrue
-        (Get-ConnectReady -Rows (New-Rows -Device 'no-evidence' -Seen 'no-evidence' -Remote 'no-evidence')).ready | Should -BeTrue
+    It 'Device rules and Remote sign-in inform and never block' {
+        (Get-ConnectReady -Rows (New-Rows -Device 'does-not-meet' -Remote 'off')).ready | Should -BeTrue
+        (Get-ConnectReady -Rows (New-Rows -Device 'no-evidence' -Remote 'no-evidence')).ready | Should -BeTrue
         @($Rules.connect_ready.rows_used | Sort-Object) | Should -Be @('assigned', 'desktop_ready', 'power')
     }
     It 'R1: once the sign-in rules are enforced, and until the rule for an outside PC exists, not ready with that reason' {
@@ -381,7 +381,7 @@ Describe 'B2: stamp status' {
         BeforeAll {
             $script:w = New-TestWorld
             (Invoke-PlanApply $w).apply.exit | Should -Be 0
-            Edit-FakeState { param($s) foreach ($d in $s.devices) { $d['isCompliant'] = $true; $d['approximateLastSignInDateTime'] = '2026-12-21T11:00:00Z' } }
+            Edit-FakeState { param($s) foreach ($d in $s.devices) { $d['isCompliant'] = $true } }
             $script:n = @(Get-Calls).Count
             $script:r = Invoke-Stamp -Verb status -Values $w.values
         }
@@ -389,12 +389,11 @@ Describe 'B2: stamp status' {
             $r.exit | Should -Be 0 -Because $r.output
             $card = Get-Card $w
             $card.stamped | Should -BeTrue
-            @($card.rows | ForEach-Object { $_.id }) | Should -Be @('power', 'desktop_ready', 'assigned', 'device_rules', 'last_seen', 'remote_sign_in', 'redirections', 'disk', 'policies')
-            (Get-CardRow $w power).value | Should -Be 'running'
+            @($card.rows | ForEach-Object { $_.id }) | Should -Be @('power', 'desktop_ready', 'assigned', 'device_rules', 'remote_sign_in', 'redirections', 'disk', 'policies')
+            (Get-CardRow $w power).value | Should -Be 'running'; (Get-CardRow $w power).text | Should -Be 'Running'
             (Get-CardRow $w desktop_ready).value | Should -Be 'Available'
             (Get-CardRow $w assigned).value | Should -Be 'yours'
             (Get-CardRow $w remote_sign_in).value | Should -Be 'on'
-            ([datetime] (Get-CardRow $w last_seen).value).ToUniversalTime().ToString('s') | Should -Be '2026-12-21T11:00:00'
             foreach ($row in $card.rows) { ([datetime] $row.read_utc).Year | Should -Be 2026 }
             $card.connect_ready.ready | Should -BeTrue
             $card.connect_ready.reasons.Count | Should -Be 0
@@ -436,7 +435,7 @@ Describe 'B2: stamp status' {
             Edit-FakeState { param($s) $s.devices = @() }
             (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
             (Get-Card $w).connect_ready.ready | Should -BeTrue
-            (Get-CardRow $w last_seen).value | Should -Be 'no-evidence'
+            (Get-CardRow $w device_rules).value | Should -Be 'not-checked'
             Edit-FakeState { param($s) $s.devices = $saved }
         }
         It 'VM off and host Unavailable: ready; VM running and host Unavailable: not ready; running and NeedsAssistance: ready, and the row shows the word' {

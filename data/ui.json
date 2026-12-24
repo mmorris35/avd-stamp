@@ -1,7 +1,7 @@
 {
   "comment": "The page (ui.ps1). Every label, order, colour word, state sentence, main button, allowed action, refusal text and pass-on rule the page uses is here; lib/ui/Server.ps1 and ui/ui.js hold none of their own. The page starts stamp.ps1 <verb> as a child process and shows what the verb wrote: its progress events, its read-back and its plan record. Trusted-path list: the server reads this file and data/confirmations.json, data/connect.json (reviewed pull request only), the operator's values file (state_dir and the keys under plan.settings), run files in state_dir (the operator), and the browser's two inputs: an action name from actions and a typed line. Nothing here is a tenant value.",
   "schema_version": 1,
-  "title": "Your desktop",
+  "title": "Stamp",
   "practice": {
     "banner": "Practice mode: made-up data. Nothing here touches a tenant",
     "title_prefix": "PRACTICE MODE: ",
@@ -24,8 +24,22 @@
     "files": {
       "/": { "file": "index.html", "type": "text/html; charset=utf-8" },
       "/ui.css": { "file": "ui.css", "type": "text/css; charset=utf-8" },
-      "/ui.js": { "file": "ui.js", "type": "text/javascript; charset=utf-8" }
+      "/ui.js": { "file": "ui.js", "type": "text/javascript; charset=utf-8" },
+      "/icon.png": { "file": "icon.png", "type": "image/png" }
     }
+  },
+  "window": {
+    "comment": "Where the page opens. On a system named under programs: the first program there that exists, started with arguments, so the page is one window of its own with no tabs and no address bar. On any other system, or when none exists: the default browser. {address} is the one-time address, {profile} a folder under state_dir/ui that belongs to this one start of ui.ps1 and is deleted when it stops: no other window, account or extension shares it. --inprivate keeps the page's cookie in memory, never on the disk, and Edge signs in to no account there. The window counts as open when the page has used its one-time address; when nothing used it within arrive_seconds, the address is printed for the default browser. close_wait_ms: how long a window is given to close by itself.",
+    "programs": {
+      "windows": [
+        "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+        "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe",
+        "%LocalAppData%\\Microsoft\\Edge\\Application\\msedge.exe"
+      ]
+    },
+    "arguments": ["--app={address}", "--user-data-dir={profile}", "--inprivate", "--no-first-run", "--no-default-browser-check", "--window-size=1180,940"],
+    "arrive_seconds": 30,
+    "close_wait_ms": 3000
   },
   "never": {
     "comment": "R3: these verbs are never on the page and no route can start them. The server refuses to start when one of them is under actions.",
@@ -97,7 +111,7 @@
       "operator-not-signed-in": "out", "account-unreadable": "out", "signin-failed": "out", "az-cli-missing": "out",
       "wrong-tenant": "wrong", "tenant-mismatch": "wrong", "signin-subscription": "wrong"
     },
-    "about": "Signing in opens your browser. The page never sees your name or password.",
+    "about": "Signing in opens your normal browser or a Windows sign-in window, not this window. Pick the account that belongs to this desktop. The page never sees your name or password.",
     "button": "Sign in"
   },
   "plan": {
@@ -238,7 +252,7 @@
     "nothing_line": "There is no desktop yet.",
     "none_yet": "The status has not been read yet.",
     "connect": "Connect",
-    "connect_web": "Open in the browser instead",
+    "connect_web": "Open in your normal browser instead",
     "refresh": "Refresh",
     "refresh_seconds": 60,
     "not_ready_title": "Connect is not ready yet:",
@@ -287,7 +301,7 @@
   "log": {
     "show": "Show the log",
     "caution": "This may show tenant names.",
-    "empty": "Nothing has run in this window yet.",
+    "empty": "Nothing to show yet. The quiet status checks are not listed here.",
     "max_lines": 4000
   },
   "messages": {
@@ -304,7 +318,11 @@
     "run_in_window": "A run is in progress. Stopping now can leave the stamp's records locked. Press Ctrl+C again to stop anyway.",
     "new_address": "New address (the old one no longer works):",
     "address": "Open this address in your browser (it works once):",
-    "press_enter": "Press Enter here for a new address. Closing the browser does not stop a run."
+    "press_enter": "Press Enter here for a new address. Closing the browser does not stop a run.",
+    "window_opened": "Stamp is open in its own window. Keep this window open too: it does the work. If you close the Stamp window, press Enter here to get it back.",
+    "window_missing": "The Stamp window did not open. Open this address in your browser instead (it works once):",
+    "window_closed": "The Stamp window is closed. Press Enter here to open it again, or Ctrl+C to stop.",
+    "window_closed_run": "The Stamp window is closed. The run goes on. Press Enter here to open the window again."
   },
   "refusals": {
     "comment": "D5: a refusal is shown by its NAME: the plain message and what to do next come from here. A name this list does not know shows unknown.sentence, the name and see_log. The stamp's own sentence is never shown outside the log (tenant-mismatch, for one, holds the domain and both ids). action or screen, when given, becomes the main button. calm: the person said no; that is a line of text, not a problem.",

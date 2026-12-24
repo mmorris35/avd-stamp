@@ -153,7 +153,7 @@ function Get-StatusCard {
         try {
             $vm = $Clients.arm.GetVirtualMachine($ids.virtual_machine)
             if ($null -eq $vm) { $rows += , (New-CardRow -Id 'power' -Value $null -Text $null -Reason ([string] $reasons.vm_missing) -ReadUtc $now) }
-            else { $rows += , (New-CardRow -Id 'power' -Value ([string] $vm.power_state) -Text $null -Reason ([string] $reasons.power_unknown) -ReadUtc $now) }
+            else { $rows += , (New-CardRow -Id 'power' -Value ([string] $vm.power_state) -Text ([string] $rules.card.power.texts[[string] $vm.power_state]) -Reason ([string] $reasons.power_unknown) -ReadUtc $now) }
         } catch { $rows += , (New-CardRow -Id 'power' -Value $null -Text $null -Reason (Get-ReadFailure -ErrorRecord $_) -ReadUtc $now) }
     }
 
@@ -177,7 +177,7 @@ function Get-StatusCard {
         $rows += , (New-CardRow -Id 'assigned' -Value ([string] $word.value) -Text ([string] $word.text) -Reason $null -ReadUtc $now)
     }
 
-    # Device rules and Last seen: the stamp's compliance policy assignments, then the desktop's Entra device.
+    # Device rules: the stamp's compliance policy assignments, then the desktop's Entra device.
     $now = $clock.Now()
     $device = $null; $deviceReason = $null
     try {
@@ -191,9 +191,6 @@ function Get-StatusCard {
     } catch { $policyFailure = Get-ReadFailure -ErrorRecord $_ }
     $deviceFailure = if ($policyFailure) { $policyFailure } elseif ($null -ne $assignments -and $assignments -ge 1 -and $null -eq $device) { $deviceReason } else { $null }
     $rows += , (Get-DeviceRulesRow -PolicyAssignments $assignments -Device $device -Failure $deviceFailure -ReadUtc $now)
-    $seen = if ($null -ne $device) { Get-ReadbackField -Object $device -Name 'approximateLastSignInDateTime' } else { $null }
-    $seenText = if ($seen -is [datetime]) { $seen.ToUniversalTime().ToString('o') } else { [string] $seen }
-    $rows += , (New-CardRow -Id 'last_seen' -Value $seenText -Text $null -Reason $(if ($null -eq $device) { $deviceReason } else { [string] $reasons.field_missing }) -ReadUtc $now)
 
     # Remote sign-in: under the operator's sign-in; informs, never blocks.
     $now = $clock.Now()

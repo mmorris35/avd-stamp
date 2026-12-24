@@ -4,11 +4,13 @@
   One local page to run the stamp: sign in, plan, build with live progress, check, connect and remove.
 .DESCRIPTION
   ui.ps1 -Values <path> [-NoBrowser]
-  Starts a server on 127.0.0.1 (a free port) and opens the page in the default browser. The address it prints works once.
+  Starts a server on 127.0.0.1 (a free port) and opens the page in a window of its own, with no tabs and no address bar
+  (Edge; the program and its arguments are data/ui.json window), or in the default browser where Edge is missing. The
+  address works once; it is printed only when the page has no window of its own.
   The page starts `stamp.ps1 <verb>` as a child process and shows what the verb wrote; it calls nothing else and decides
   nothing: every label, order, state sentence and allowed action is data/ui.json. It never starts enforce, bootstrap or
-  breakglass. Press Enter in this window for a new one-time address (the old one stops working; a run in progress goes on
-  and the page shows it). Closing the browser does not stop a run. There is no Stop: a killed run leaves the state
+  breakglass. Press Enter in this window to open the page again (the old window stops working; a run in progress goes on
+  and the page shows it). Closing the page does not stop a run. There is no Stop: a killed run leaves the state
   locked. Ctrl+C during a run warns once first.
 
   ui.ps1 -Offline [-NoBrowser]

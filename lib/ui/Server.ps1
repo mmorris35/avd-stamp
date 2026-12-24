@@ -1,4 +1,4 @@
-# The page's server (ui.ps1). It serves three files and a small JSON API on 127.0.0.1 and starts `stamp.ps1 <verb>` as a
+# The page's server (ui.ps1). It serves the files data/ui.json names and a small JSON API on 127.0.0.1 and starts `stamp.ps1 <verb>` as a
 # child process, as cycle.ps1 does (R1): it never calls Graph, ARM or Terraform and loads no gate, undo or client code. It
 # decides nothing (R2): every label, order, tone, state sentence, allowed action and refusal text is data/ui.json, and
 # everything it shows comes from what a verb wrote: the progress events (stamp.ps1 -Progress), the read-back and the plan
@@ -42,6 +42,7 @@ function New-UiSession {
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
         signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; removed = $false
+        window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
     }
 }
 
@@ -614,18 +615,95 @@ function Invoke-UiRequest {
     }
 }
 
+function Get-UiWindowProgram {
+    # The first program of data window.programs for this system that exists on this PC, or $null.
+    $system = $(if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' })
+    $programs = (Get-UiData).window.programs
+    if (-not $programs.ContainsKey($system)) { return $null }
+    foreach ($p in @($programs[$system])) {
+        $path = [System.Environment]::ExpandEnvironmentVariables([string] $p)
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    return $null
+}
+
 function Open-UiPage {
-    # The page in the default browser, without a command interpreter (the openers of data/connect.json).
-    param([Parameter(Mandatory)][string] $Address)
+    # The page in a window of its own (data window), else in the default browser; without a command interpreter either way.
+    # Returns 'window', 'browser' or '' (nothing opened).
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)][string] $Address)
+    $program = Get-UiWindowProgram
+    if ($program) {
+        Close-UiWindow -Session $Session   # its cookie has just stopped working
+        try {
+            $null = New-PrivateDirectory -Path ([string] $Session.profile_dir)   # only this person can read or write it
+            $si = [System.Diagnostics.ProcessStartInfo]::new($program)
+            $si.UseShellExecute = $false
+            foreach ($a in @((Get-UiData).window.arguments)) { $si.ArgumentList.Add(([string] $a).Replace('{address}', $Address).Replace('{profile}', [string] $Session.profile_dir)) }
+            $Session.window = [System.Diagnostics.Process]::Start($si)
+            $Session.window_clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $Session.window_state = 'waiting'
+            return 'window'
+        } catch { $Session.window = $null; $Session.window_state = '' }
+    }
     try {
-        if ($IsWindows) { $si = [System.Diagnostics.ProcessStartInfo]::new($Address); $si.UseShellExecute = $true; $null = [System.Diagnostics.Process]::Start($si); return $true }
+        if ($IsWindows) { $si = [System.Diagnostics.ProcessStartInfo]::new($Address); $si.UseShellExecute = $true; $null = [System.Diagnostics.Process]::Start($si); return 'browser' }
         $openers = (Get-StampData 'connect').launcher.openers
         $si = [System.Diagnostics.ProcessStartInfo]::new([string] $(if ($IsMacOS) { $openers.macos } else { $openers.linux }))
         $si.UseShellExecute = $false; $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
         $si.ArgumentList.Add($Address)
         $null = [System.Diagnostics.Process]::Start($si)
-        return $true
-    } catch { return $false }
+        return 'browser'
+    } catch { return '' }
+}
+
+function Close-UiWindow {
+    # Closes the window this server opened (its own process, by its handle) and nothing else. A run is another process.
+    param([Parameter(Mandatory)] $Session)
+    $w = $Session.window
+    $Session.window = $null
+    $Session.window_state = ''
+    if ($null -eq $w) { return }
+    try {
+        if (-not $w.HasExited) {
+            $null = $w.CloseMainWindow()
+            if (-not $w.WaitForExit([int] (Get-UiData).window.close_wait_ms)) { $w.Kill($true); $null = $w.WaitForExit([int] (Get-UiData).window.close_wait_ms) }
+        }
+    } catch { Write-Debug 'the window had already closed' }
+    finally { $w.Dispose() }
+}
+
+function Get-UiWindowNews {
+    # What there is to say about the window, each once: 'arrived' (the page used its one-time address, so a person sees it),
+    # 'missing' (nothing used the address in time: the program failed, or a policy stopped it) or 'closed' (the person closed
+    # a window that had arrived). A program that ends before the page arrives may only have handed it to another process.
+    param([Parameter(Mandatory)] $Session)
+    if ($Session.window_state -eq 'waiting') {
+        if ($null -eq $Session.token) { $Session.window_state = 'open'; return 'arrived' }
+        if ($Session.window_clock.Elapsed.TotalSeconds -ge [double] (Get-UiData).window.arrive_seconds) { $Session.window_state = ''; return 'missing' }
+        return ''
+    }
+    if ($Session.window_state -eq 'open' -and $null -ne $Session.window -and $Session.window.HasExited) {
+        $Session.window.Dispose(); $Session.window = $null; $Session.window_state = ''
+        return 'closed'
+    }
+    return ''
+}
+
+function Remove-UiOldProfile {
+    # A window folder an earlier start left behind (its PowerShell window was closed with the X): deleted when no process has
+    # its number any more. Never the folder of a start that may still be alive.
+    param([Parameter(Mandatory)] $Session)
+    if (-not (Test-Path -LiteralPath $Session.run_dir)) { return }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $Session.run_dir -Directory -Filter 'window-*')) {
+        if ($dir.Name -notmatch '^window-(\d+)$' -or [int] $Matches[1] -eq $PID) { continue }
+        if ($null -eq (Get-Process -Id ([int] $Matches[1]) -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Remove-UiProfile {
+    # The window's own folder (state_dir/ui/window-<this process>), when the server stops. A file still in use stays behind.
+    param([Parameter(Mandatory)] $Session)
+    if (Test-Path -LiteralPath $Session.profile_dir) { Remove-Item -LiteralPath $Session.profile_dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 function Start-UiServer {
@@ -643,10 +721,17 @@ function Start-UiServer {
     $listener.Start()
     $say = { param([string] $Text) Write-Information -MessageData $Text -InformationAction Continue }
     $address = New-UiAddress -Session $Session
-    & $say ([string] $d.messages.address)
-    & $say $address
-    & $say ([string] $d.messages.press_enter)
-    if (-not $NoBrowser) { $null = Open-UiPage -Address $address }
+    $open = -not $NoBrowser
+    Remove-UiOldProfile -Session $Session
+    $show = {
+        # The address is printed only when the page has no window of its own: it works once, so a second try with it fails.
+        param([string] $Address, [string] $Words)
+        if ($open -and (Open-UiPage -Session $Session -Address $Address) -eq 'window') { return }   # what became of it: Get-UiWindowNews
+        & $say $Words
+        & $say $Address
+        & $say ([string] $d.messages.press_enter)
+    }
+    & $show $address ([string] $d.messages.address)
     $redirected = [Console]::IsInputRedirected
     $lineTask = $null
     $lineReader = $(if ($redirected) { [System.IO.StreamReader]::new([Console]::OpenStandardInput()) } else { $null })
@@ -659,6 +744,14 @@ function Start-UiServer {
             if ($null -eq $pending) { $pending = $listener.GetContextAsync() }
             if ($pending.Wait(100)) { $context = $pending.Result; $pending = $null; Invoke-UiRequest -Session $Session -Context $context }
             Update-UiRun -Session $Session
+            switch (Get-UiWindowNews -Session $Session) {
+                'arrived' { & $say ([string] $d.messages.window_opened) }
+                'missing' { & $say ([string] $d.messages.window_missing); & $say $address; & $say ([string] $d.messages.press_enter) }
+                'closed' {
+                    $busy = ($null -ne $Session.run -and -not $Session.run.finished -and -not $Session.run.quiet)
+                    & $say ([string] $(if ($busy) { $d.messages.window_closed_run } else { $d.messages.window_closed }))
+                }
+            }
             $enter = $false; $interrupt = $false
             if ($redirected) {
                 if ($inputOpen) {
@@ -674,9 +767,7 @@ function Start-UiServer {
             }
             if ($enter) {
                 $address = New-UiAddress -Session $Session
-                & $say ([string] $d.messages.new_address)
-                & $say $address
-                if (-not $NoBrowser) { $null = Open-UiPage -Address $address }
+                & $show $address ([string] $d.messages.new_address)
             }
             if ($interrupt) {
                 $running = ($null -ne $Session.run -and -not $Session.run.finished -and -not $Session.run.quiet)
@@ -687,5 +778,7 @@ function Start-UiServer {
     } finally {
         if (-not $redirected) { try { [Console]::TreatControlCAsInput = $false } catch { Write-Debug 'no console' } }
         try { $listener.Stop(); $listener.Close() } catch { Write-Debug 'listener already closed' }
+        Close-UiWindow -Session $Session   # without the server it is a dead page
+        Remove-UiProfile -Session $Session
     }
 }
