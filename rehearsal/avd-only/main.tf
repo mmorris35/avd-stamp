@@ -16,6 +16,7 @@ module "avd" {
   # The rehearsal has no user and joins nothing: no role assignment, no user assignment, and encryption at host stays off.
   connect_access             = false
   encryption_at_host_enabled = false
+  agent_registration_needed  = true
 
   # Every resource carries the rehearsal tag with the group's name, so Stop-Rehearsal can list leftovers by tag.
   tags = {

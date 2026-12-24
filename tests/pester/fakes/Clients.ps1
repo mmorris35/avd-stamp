@@ -44,6 +44,8 @@ function New-FakeState {
         assign_ignored      = $false
         # member_listing_lag: the next n listings of a group's members do not show them yet, though they are members.
         member_listing_lag  = 0
+        # agent_token_expired: the host pool's registration token has run out (a day after the build).
+        agent_token_expired = $false
         add_ip_rule_throws  = $false
         stamp_objects       = @()
         # tf_state: the addresses the fake Terraform state holds. Plan, Apply and Destroy answer with addresses and actions
@@ -790,6 +792,8 @@ function Get-FakeTerraformAddresses {
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
         vm         = 'module.avd.azurerm_windows_virtual_machine.session_host'
         join       = 'module.avd.azurerm_virtual_machine_extension.entra_join[0]'
+        token      = 'module.avd.azurerm_virtual_desktop_host_pool_registration_info.this[0]'
+        agent_run  = 'module.avd.azurerm_virtual_machine_run_command.register_session_host'
         password   = 'module.avd.random_password.admin'   # its NAME holds a word the bundle scan forbids
         roles      = [ordered]@{
             application_group = 'module.avd.azurerm_role_assignment.desktop_user_application_group[0]'
@@ -848,8 +852,14 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
+    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join, $a.agent_run) + @($a.roles.Values) + @($a.assign) }
+    # The registration token: made only when the run asks for it, deleted when it is held and not asked for. agent_token_expired:
+    # the service answers without a token any more, so a refresh drops it from the state (the provider's read).
+    $tokenAsked = [string] $Vars['TF_VAR_agent_registration_needed'] -eq 'true'
+    if ([bool] $State.agent_token_expired) { $have = @($have | Where-Object { $_ -ne $a.token }) }
+    if ($Stage -eq 'all' -and $tokenAsked) { $want += @($a.token) }
     $rows = @(foreach ($address in $want) { if ($address -notin $have) { [ordered]@{ stage = $Label; address = [string] $address; action = 'create' } } })
+    if ($Stage -eq 'all' -and -not $tokenAsked -and $a.token -in $have) { $rows += [ordered]@{ stage = $Label; address = [string] $a.token; action = 'delete' } }
     # A compliance policy held under another instance key (other settings left out) is deleted; the new one is the create above.
     if ($Stage -eq 'all') { foreach ($old in @(Get-FakeOtherComplianceAddresses -State $State)) { $rows += [ordered]@{ stage = $Label; address = [string] $old; action = 'delete' } } }
     # A6: the VM that exists is updated when encryption at host differs from what this run sends. A3 (N2): the user's

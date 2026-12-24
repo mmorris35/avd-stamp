@@ -56,6 +56,7 @@ variables {
   desktop_user_upn                = "operator@example.onmicrosoft.com"
   avd_service_principal_object_id = "99999999-9999-9999-9999-999999999999"
   encryption_at_host_enabled      = true
+  agent_registration_needed       = true
 }
 
 run "avd_plans_with_defaults" {
@@ -112,7 +113,7 @@ run "avd_plans_with_defaults" {
 
   # The registration token is sensitive; the admin password is sensitive.
   assert {
-    condition     = issensitive(azurerm_virtual_desktop_host_pool_registration_info.this.token)
+    condition     = issensitive(azurerm_virtual_desktop_host_pool_registration_info.this[0].token)
     error_message = "the registration token must be sensitive"
   }
 
@@ -404,5 +405,71 @@ run "avd_the_user_assignment_runs_once" {
   assert {
     condition     = output.desktop_user_assignment_id == run.avd_a_vm_rebuilt_under_the_same_name_gets_its_user_again.desktop_user_assignment_id
     error_message = "an apply with nothing changed must not assign the user again"
+  }
+}
+
+# The agent is set up once per virtual machine. The desktop of the runs above is there: a plan that needs no token removes
+# the one that was made and leaves the run command alone, with the token it ran with.
+run "avd_a_desktop_that_is_there_gets_no_new_token_and_no_agent_run" {
+  command = apply
+
+  module {
+    source = "./modules/avd"
+  }
+
+  variables {
+    agent_registration_needed = false
+  }
+
+  assert {
+    condition     = length(azurerm_virtual_desktop_host_pool_registration_info.this) == 0
+    error_message = "no registration token may exist once the desktop has registered"
+  }
+
+  assert {
+    condition     = output.agent_run_id == run.avd_the_user_assignment_runs_once.agent_run_id && output.agent_run_token_sha256 == run.avd_the_user_assignment_runs_once.agent_run_token_sha256
+    error_message = "the agent's run command must not be sent a changed token (it would install the agent again)"
+  }
+}
+
+# A new token by itself (a plan asked for one) does not run the agent again either.
+run "avd_a_new_token_alone_does_not_run_the_agent_again" {
+  command = apply
+
+  module {
+    source = "./modules/avd"
+  }
+
+  assert {
+    condition     = length(azurerm_virtual_desktop_host_pool_registration_info.this) == 1
+    error_message = "the token was asked for"
+  }
+
+  assert {
+    condition     = output.agent_run_token_sha256 == run.avd_the_user_assignment_runs_once.agent_run_token_sha256
+    error_message = "a new token must not reach the run command of a desktop that is there"
+  }
+}
+
+# A virtual machine that is rebuilt gets a new run, with the new token.
+run "avd_a_rebuilt_vm_runs_the_agent_with_the_new_token" {
+  command = apply
+
+  module {
+    source = "./modules/avd"
+  }
+
+  plan_options {
+    replace = [azurerm_windows_virtual_machine.session_host]
+  }
+
+  assert {
+    condition     = output.agent_run_id != run.avd_the_user_assignment_runs_once.agent_run_id
+    error_message = "a rebuilt virtual machine must run the agent's setup"
+  }
+
+  assert {
+    condition     = output.agent_run_token_sha256 == sha256(azurerm_virtual_desktop_host_pool_registration_info.this[0].token)
+    error_message = "the new run must use the token of this plan"
   }
 }

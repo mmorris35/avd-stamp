@@ -206,6 +206,15 @@
     "agent_url": "https://go.microsoft.com/fwlink/?linkid=2310011",
     "bootloader_url": "https://go.microsoft.com/fwlink/?linkid=2311028",
     "registration_token_hours": 24,
+    "registration": {
+      "comment": "The agent is installed and registered once per virtual machine (lib/AgentRegistration.ps1). A plan that would make a new token although the run command would not run is made again without one.",
+      "source": "https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/internal/services/desktopvirtualization/resources/virtual_desktop_host_pool_registration_info/r_read.go ('HostPool is missing registration info - marking as gone': an answer without a token drops the resource from the state) and .../internal/services/compute/resources/virtual_machine_run_command/r_update.go (a changed protected_parameter is sent, and the service runs the command again)",
+      "terraform_variable": "agent_registration_needed",
+      "plan_record_key": "agent_registration_needed",
+      "token_address": "module.avd.azurerm_virtual_desktop_host_pool_registration_info.this[0]",
+      "run_command_address": "module.avd.azurerm_virtual_machine_run_command.register_session_host",
+      "plan_again_line": "desktop agent: it has registered already and its token has run out, so no new token is made; planning again without one"
+    },
     "signer_organization": "Microsoft Corporation",
     "signer_source": "The O= field of the Authenticode signer certificate subject of both MSIs (Get-AuthenticodeSignature: Status Valid, SignerCertificate.Subject); the script refuses an MSI that is not Valid or not signed by this organisation, before the registration token is used."
   },

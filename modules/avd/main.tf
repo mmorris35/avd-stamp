@@ -101,7 +101,11 @@ resource "azurerm_virtual_desktop_host_pool" "this" {
 
 # The registration token is sensitive in the provider schema and is never an output. The expiry is taken
 # once at the first plan; later plans ignore it, so the token is not re-issued on every run.
+# Made only when the plan asks for it (var.agent_registration_needed): a desktop that has registered needs no new token when
+# the first one has run out (lib/AgentRegistration.ps1).
 resource "azurerm_virtual_desktop_host_pool_registration_info" "this" {
+  count = var.agent_registration_needed ? 1 : 0
+
   hostpool_id     = azurerm_virtual_desktop_host_pool.this.id
   expiration_date = timeadd(plantimestamp(), "${local.avd.agent.registration_token_hours}h")
 
@@ -254,10 +258,18 @@ resource "azurerm_virtual_machine_run_command" "register_session_host" {
 
   protected_parameter {
     name  = "RegistrationToken"
-    value = azurerm_virtual_desktop_host_pool_registration_info.this.token
+    value = try(azurerm_virtual_desktop_host_pool_registration_info.this[0].token, "none") # "none" is never sent: without a token the wrapper plans no run
   }
 
   depends_on = [azurerm_virtual_machine_extension.entra_join]
+
+  # The agent is set up once per virtual machine: a token, a script or a tag that changes later never runs it again on a
+  # desktop that works (the provider sends any change as the whole run command). A virtual machine that is replaced gives a new virtual_machine_id; one rebuilt under the same name gives a
+  # new unique id (the terraform_data the user's assignment follows too).
+  lifecycle {
+    ignore_changes       = [protected_parameter, parameter, source, tags]
+    replace_triggered_by = [terraform_data.session_host_unique_id]
+  }
 }
 
 # Connect access. Three role assignments, none above the resource group (Learn, start-virtual-machine-connect: a scope
@@ -299,8 +311,6 @@ resource "azurerm_role_assignment" "avd_power_on" {
 # Terraform is read again with another unique id (a change replace_triggered_by on the VM itself would not see, because
 # a refresh is not a planned change).
 resource "terraform_data" "session_host_unique_id" {
-  count = var.connect_access ? 1 : 0
-
   triggers_replace = azurerm_windows_virtual_machine.session_host.virtual_machine_id
 }
 
@@ -330,6 +340,6 @@ resource "azapi_resource_action" "assign_desktop_user" {
   depends_on = [azurerm_virtual_machine_run_command.register_session_host]
 
   lifecycle {
-    replace_triggered_by = [terraform_data.session_host_unique_id[0]]
+    replace_triggered_by = [terraform_data.session_host_unique_id]
   }
 }
