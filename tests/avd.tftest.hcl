@@ -83,7 +83,7 @@ run "avd_plans_with_defaults" {
   }
 
   assert {
-    condition     = azurerm_virtual_desktop_host_pool.this.custom_rdp_properties == "enablerdsaadauth:i:1;audiocapturemode:i:0;audiomode:i:0;drivestoredirect:s:;redirectclipboard:i:0;redirectcomports:i:0;redirectlocation:i:0;redirectprinters:i:0;redirectsmartcards:i:0;redirectwebauthn:i:1;usbdevicestoredirect:s:;"
+    condition     = azurerm_virtual_desktop_host_pool.this.custom_rdp_properties == "enablerdsaadauth:i:1;audiocapturemode:i:0;audiomode:i:0;camerastoredirect:s:;devicestoredirect:s:;drivestoredirect:s:;redirectclipboard:i:0;redirectcomports:i:0;redirectlocation:i:0;redirectprinters:i:0;redirectsmartcards:i:0;redirectwebauthn:i:1;usbdevicestoredirect:s:;"
     error_message = "RDP properties must be exactly the data list: SSO on; every device redirection Learn gives a value for named, off except security keys (WebAuthn) and sound"
   }
 
