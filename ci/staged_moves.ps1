@@ -15,6 +15,8 @@
                ran out): only the plan's drift names it
     refused    a rule of the new code (a precondition) refuses the plan that lists the moves: undo's destroy stage still
                goes, because the refused plan's file names them; twin: without reading that file it is refused
+    unlisted   moves pending AND a replace the plan on record does not list: the moves are written, then the stage stops
+               (plan-changed) and nothing is replaced; listed, it goes on
     halfway    the settling stopped after its first address: the next run writes the rest
     twin       the same stage with the settling step taken out must fail with Terraform's own error
   Exit 0 when every case ends as it must, else 1.
@@ -85,15 +87,16 @@ function New-MovedRoot {
 }
 function Get-StateIds { param([string] $Root) $ids = [ordered]@{}; $s = Get-Content -LiteralPath (Join-Path $Root 'terraform.tfstate') -Raw | ConvertFrom-Json -AsHashtable -Depth 32; foreach ($r in $s.resources) { foreach ($i in $r.instances) { $k = $(if ($i.Contains('index_key')) { "[$($i.index_key)]" } else { '' }); $ids["$($r.module).$($r.name)$k"] = [string] $i.attributes.id } }; return $ids }
 function Invoke-Stage {
-    param([string] $Root, [string[]] $StageArguments)
+    # -Planned: the deletes and replaces the plan on record lists (none unless given). A destroy stage is undo's own.
+    param([string] $Root, [string[]] $StageArguments, [object[]] $Planned = @())
     $client = [pscustomobject]@{ Binary = $script:terraform; RootDir = $Root; Runner = { param($StartInfo) $r = Invoke-TerraformProcess -StartInfo $StartInfo; if ($script:dropPlan -and $r.exit -ne 0) { Get-ChildItem -LiteralPath $StartInfo.WorkingDirectory -Filter 'moves-*' | Remove-Item -Force }; $r } }
-    return (Invoke-TerraformStage -Client $client -StageName 'first' -StageArguments $StageArguments -Environment (Get-TerraformBaseEnvironment) -Secrets @() -RunDir $Root -ApplyIt)
+    return (Invoke-TerraformStage -Client $client -StageName 'first' -StageArguments $StageArguments -Environment (Get-TerraformBaseEnvironment) -Secrets @() -RunDir $Root -ApplyIt -Destroying:($StageArguments[0] -eq 'destroy') -Planned $Planned)
 }
 
 $script:dropPlan = $false
 function Get-StageRefusal {
-    param([string] $Root, [string[]] $StageArguments)
-    try { $null = Invoke-Stage $Root $StageArguments; return '' }
+    param([string] $Root, [string[]] $StageArguments, [object[]] $Planned = @())
+    try { $null = Invoke-Stage $Root $StageArguments $Planned; return '' }
     catch { $ex = $_.Exception; while ($ex -isnot [StampRefusal] -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }; return $(if ($ex -is [StampRefusal]) { [string] $ex.Reason } else { "error: $($ex.Message)" }) }
 }
 $applyStage = @('apply', '-input=false', '-auto-approve', '-target=module.first')
@@ -135,6 +138,15 @@ try {
     $script:dropPlan = $true
     Assert-Case ((Get-StageRefusal $root $destroyStage) -ceq 'terraform-moves-list-failed') 'twin: with the refused plan''s file taken away the stage is refused by name'
     $script:dropPlan = $false
+
+    $root = New-MovedRoot; $roots += $root
+    Set-Content -LiteralPath (Join-Path $root 'first' 'main.tf') -Value 'resource "terraform_data" "x" { triggers_replace = "changed" }'
+    $before = Get-StateIds $root
+    Assert-Case ((Get-StageRefusal $root $applyStage) -ceq 'plan-changed') 'unlisted: with moves pending, a replace that the plan on record does not list still stops the stage'
+    $after = Get-StateIds $root
+    Assert-Case ($after['module.first.x'] -ceq $before['module.first.x'] -and $after.Contains('module.moved.keyed[full]')) 'unlisted: nothing was replaced; the new addresses are in the state'
+    $null = Invoke-Stage $root $applyStage @([ordered]@{ address = 'module.first.terraform_data.x'; action = 'replace' })
+    Assert-Case ((Get-StateIds $root)['module.first.x'] -cne $before['module.first.x']) 'unlisted, twin: listed, the replace goes on'
 
     $root = New-MovedRoot; $roots += $root
     & $terraform "-chdir=$root" state mv 'module.moved.terraform_data.counted' 'module.moved.terraform_data.counted[0]' | Out-Null

@@ -130,7 +130,7 @@ function Invoke-StampVerb {
                     $Readback.mode_change = [ordered]@{ from = $from; to = [string] $V.mode }
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
                 }
-                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
+                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); desktop_lost = (Test-DesktopLost -Changes $changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
                 # E2: the plan's encryption-at-host value is recorded; stamp apply passes this one and reads nothing again.
                 $record[[string] (Get-EncryptionAtHostRules).plan_record_key] = [bool] $encryption.enabled
                 $record[[string] (Get-AgentRegistrationRules).plan_record_key] = [bool] $agent
@@ -157,6 +157,9 @@ function Invoke-StampVerb {
             Write-PlannedDiskNote -Plan $plan   # a desktop built without encryption at host: what turning it on does
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
+            $plannedChanges = @($(if ($plan.Contains('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ })
+            # A plan that deletes or replaces the desktop has its own phrase, before the usual word.
+            if (Test-DesktopLost -Changes $plannedChanges) { Confirm-TypedPhrase -Name ([string] $summaryRules.desktop_phrase) | Out-Null }
             Confirm-TypedPhrase -Name 'apply' | Out-Null
             Test-FreshnessRecord -RecordPath ([string] $V['freshness_record']) | Out-Null
             if ($plan.profile -ne $V.profile -or $plan.mode -ne $V.mode) {
@@ -195,11 +198,11 @@ function Invoke-StampVerb {
                 if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
                 Copy-WorkstationRecord -From $current -To $record
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
-                try { $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars) }
+                try { $applied = $Clients.terraform.Apply($plan.run_id, $stages, $tfVars, $plannedChanges) }
                 catch { Write-StampLog 'apply stopped part way: what it made is still there and is recorded (state applying). Next: stamp undo to remove it, or stamp plan and stamp apply to finish it'; throw }
                 $Readback.counts.resources_changed = [int] $applied.resources_changed
-                # D3: every address this apply changed that the recorded plan did not list is named. A line and a count, not a
-                # refusal: the stages have already run. An address in two stages counts once.
+                # D3: every address this apply changed that the recorded plan did not list is named: creates and updates only, because
+                # a delete or replace that was not listed has refused its stage before the apply (Assert-DestructionPlanned). An address in two stages counts once.
                 if ($plan.Contains('changes')) {
                     $notInPlan = @(Get-ChangesNotInPlan -Applied @($(if ($applied.Contains('changes')) { $applied.changes } else { @() })) -Planned @($plan.changes))
                     foreach ($c in $notInPlan) { Write-StampLog ([string] $summaryRules.not_in_plan_line).Replace('{address}', [string] $c.address).Replace('{action}', [string] $c.action).Replace('{stage}', [string] $c.stage) }
