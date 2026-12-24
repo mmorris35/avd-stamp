@@ -28,6 +28,7 @@ Describe 'a delete or replace happens only when the plan on record lists it' {
     It 'a listed replace of the desktop asks for its own phrase first, then the usual word; then it goes on' {
         Edit-FakeState { param($s) $s.tf_replace = @('module.avd.azurerm_windows_virtual_machine.session_host') }
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Get-Content -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc, Name | Select-Object -Last 1).FullName -Raw | ConvertFrom-Json).desktop_lost | Should -BeTrue
         $n = @((Read-FakeState).calls).Count
         $no = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
         $no.exit | Should -Be 2

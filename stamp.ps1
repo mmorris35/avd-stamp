@@ -137,7 +137,7 @@ function Invoke-StampVerb {
                     $Readback.mode_change = [ordered]@{ from = $from; to = [string] $V.mode }
                     Write-StampLog "planned diff: mode $(if ($from) { $from } else { '(none)' }) -> $($V.mode) (applies only through stamp apply of this plan)"
                 }
-                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
+                $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); desktop_lost = (Test-DesktopLost -Changes $changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
                 # E2: the plan's encryption-at-host value is recorded; stamp apply passes this one and reads nothing again.
                 $record[[string] (Get-EncryptionAtHostRules).plan_record_key] = [bool] $encryption.enabled
                 $record[[string] (Get-AgentRegistrationRules).plan_record_key] = [bool] $agent
