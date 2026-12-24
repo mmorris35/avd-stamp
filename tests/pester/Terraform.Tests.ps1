@@ -456,7 +456,7 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         @($r.changes).Count | Should -Be 8
     }
     It 'Apply refuses a delete or replace that the recorded plan does not list (<name>): plan-changed, and no apply process starts for that stage' -ForEach @(
-        @{ name = 'nothing listed'; edit = { param($rows) @() } }
+        @{ name = 'nothing listed'; edit = { @() } }
         @{ name = 'the replace is listed as an update'; edit = { param($rows) @($rows | ForEach-Object { [ordered]@{ address = $_.address; action = $(if ($_.action -eq 'replace') { 'update' } else { $_.action }) } }) } }
         @{ name = 'the delete is not listed'; edit = { param($rows) @($rows | Where-Object { $_.action -ne 'delete' }) } }
     ) {
