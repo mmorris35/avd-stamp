@@ -46,6 +46,7 @@ function New-FakeState {
         member_listing_lag  = 0
         # agent_token_expired: the host pool's registration token has run out (a day after the build).
         agent_token_expired = $false
+        tf_replace          = @()
         add_ip_rule_throws  = $false
         stamp_objects       = @()
         # tf_state: the addresses the fake Terraform state holds. Plan, Apply and Destroy answer with addresses and actions
@@ -377,7 +378,8 @@ function New-FakeClients {
     # It answers with the addresses each stage changed (D4), and refuses what the live service refused (A:
     # tests/pester/fakes/live-service.json): a strength description over the service's limit (nothing made), and the VM's
     # Entra join while a device already carries the VM's name (the VM is then there without a join).
-    $terraform | Add-Member ScriptMethod Apply { param($planId, $stages, $variables)
+    $terraform | Add-Member ScriptMethod Apply { param($planId, $stages, $variables, $plannedChanges)
+        if ($null -eq $plannedChanges) { Assert-DestructionPlanned -Stage '(none)' -Changes @() -Planned $null }   # as the live client
         $s = Read-FakeState
         $delay = [int] $s.apply_delay_seconds
         if ($delay -gt 0) { Start-Sleep -Seconds $delay }
@@ -405,6 +407,7 @@ function New-FakeClients {
         $joinRefused = $null
         foreach ($name in $stageNames) {
             $stageRows = @(Get-FakeTerraformStageChanges -State $s -Vars $vars -Stage $name -Label $name)
+            try { Assert-DestructionPlanned -Stage $name -Changes $stageRows -Planned $plannedChanges } catch { Save-FakeState $s; throw }   # as the live client, before anything of the stage
             if ($name -in @('ca', 'singletons', 'all')) { Add-FakeStampIdentityObjects -State $s }
             if ($name -eq 'all') { $joinRefused = Add-FakeStampDeviceObjects -State $s -ReplaceCompliance:(@(Get-FakeOtherComplianceAddresses -State $s).Count -gt 0) }
             if ($name -eq 'all' -and $null -eq $joinRefused) {
@@ -420,6 +423,7 @@ function New-FakeClients {
             $s.tf_state = @(@($s.tf_state) + @($stageRows | Where-Object { $_.action -eq 'create' } | ForEach-Object { $_.address }) | Where-Object { $_ -notin @($stageRows | Where-Object { $_.action -eq 'delete' } | ForEach-Object { $_.address }) } | Select-Object -Unique)
             foreach ($line in @(Get-TerraformChangeLines -Changes $stageRows)) { Write-StampLog $line }
             $rows += $stageRows
+            if ($name -eq 'all') { $s.tf_replace = @() }
             if ($null -ne $joinRefused) { break }
         }
         if ($touchesIdentity -or $touchesSingletons) {
@@ -889,6 +893,8 @@ function Get-FakeTerraformStageChanges {
         if ([bool] $State.vm.encryption_at_host -ne $wantEncryption) { $rows += [ordered]@{ stage = $Label; address = [string] $a.vm; action = 'update' } }
         if ($a.assign -in $have -and [string] $State.assigned_vm_id -ne [string] $State.vm.vm_id) { $rows += [ordered]@{ stage = $Label; address = [string] $a.assign; action = 'replace' } }
     }
+    # tf_replace: addresses that Terraform now replaces (a changed image, for one); done once an all stage has applied.
+    if ($Stage -eq 'all') { foreach ($r in @($State.tf_replace | Where-Object { $_ -and $_ -in $have })) { $rows += [ordered]@{ stage = $Label; address = [string] $r; action = 'replace' } } }
     $gates = Get-StampData 'gates'
     $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
     $caState = if ($Vars.ContainsKey($enforcedVar) -and $Vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }

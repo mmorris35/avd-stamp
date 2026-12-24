@@ -84,7 +84,7 @@ Describe 'Invoke-WithStateFirewall (unit against the fake storage; rules are {va
     }
     It 'twin: an egress change mid-run names the 403 cause (v1k 3.4 [K])' {
         Edit-FakeState { param($s) $s.egress_after_body = '198.51.100.200' }
-        $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { $c.terraform.Apply('x') } } | Should -Throw -PassThru
+        $e = { Invoke-WithStateFirewall -Storage $c.storage -Network $c.network -Account ststampexample -RunId abcdef012345 -StateDir $sd -Readback $rb -Clock (New-FakeClients).clock -Body { $c.terraform.Apply('x', $null, $null, @()) } } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'egress-changed'
         $e.Exception.Message | Should -Match '403'
         @((Read-FakeState).storage.ststampexample.rules).Count | Should -Be 0
