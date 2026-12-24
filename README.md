@@ -309,6 +309,7 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 - `ci/neutral_names.py` refuses private names in files, commit messages and pull-request text. The list holds keyed hashes and the key is not in the repository, so the names can't be read or guessed from it. Without the key the check refuses. A pull request from a fork gets no key, so that check fails there: a maintainer reads the change and pushes it to a branch here.
 - `ci/repo_gate.py` refuses Terraform state and plan files, tfvars files other than `example.tfvars.json`, and compliance practice identifiers.
 - `ci/strength_order.py` plans `modules/authstrength` with the real msgraph provider, no sign-in and no network, against a state that holds the strength's combinations in another order: the module must plan no change, and a copy without its `ignore_changes` line must plan one.
+- `ci/staged_moves.ps1` runs the client's stages with real Terraform against a state whose resources moved in the code: the stage must write the new addresses into the state first, change nothing else, and fail without that step.
 - Each gate has twins (`ci/test_*.py`) that must fail when the gate is removed.
 
 ## Status and roadmap
