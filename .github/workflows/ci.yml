@@ -18,8 +18,10 @@ jobs:
         run: python3 ci/repo_gate.py --tree
       - name: One REST transport (J9) - twins, then no CLI REST path outside tests/ (count asserted)
         run: python3 ci/test_one_transport.py && python3 ci/one_transport.py --tree
+      # The key of ci/denylist.hmac is an Actions secret. Without it (a pull request from a fork) both steps refuse.
       - name: Names in tree and commit messages
         env:
+          NEUTRAL_NAMES_KEY: ${{ secrets.NEUTRAL_NAMES_KEY }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
@@ -30,6 +32,7 @@ jobs:
       - name: Names in pull request title and body
         if: github.event_name == 'pull_request'
         env:
+          NEUTRAL_NAMES_KEY: ${{ secrets.NEUTRAL_NAMES_KEY }}
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
         run: |
