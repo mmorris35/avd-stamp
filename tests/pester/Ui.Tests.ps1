@@ -248,7 +248,7 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         )
         $v = Get-UiBuildView -Build @{ kind = 'build'; running = $true; result = $null; planned = @('module.avd.azurerm_subnet.x'); events = $events } -Now $t
         $v.count | Should -Be '1 of 1 done'
-        $v.now | Should -Match '^Everything is made\. Putting the policies on the desktop .*Still working, for 1 min 10 s$'
+        $v.now | Should -Match '^Everything is made\. Putting the policies on the desktop, up to 15 minutes\. Still working, for 1 min 10 s$'
     }
     It 'every row value stamp status can write has its own icon in data, and every kind the read-back writes for the desktop has plain words' {
         $card = (Get-StampData 'connect').card
@@ -268,6 +268,34 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
     It 'the page never calls the desktop secure: the sign-in rules may still be in test mode' {
         foreach ($k in @($Data.states.Keys)) { if ($Data.states[$k] -is [System.Collections.IDictionary]) { [string] $Data.states[$k].sentence | Should -Not -Match '(?i)secure' } }
         $Data.title | Should -Not -Match '(?i)secure'
+    }
+    It 'the plan: a delete or a replace is a line of its own, never inside the number; one that loses the desktop has its own line and no normal Build button' {
+        $view = { param($Changes, [bool] $Lost) Get-UiPlanView -Session @{ values_path = '/none'; plan = @{ run_id = 'x'; shown = $false; desktop_lost = $Lost; changes = @($Changes) } } }
+        $vm = 'module.avd.azurerm_windows_virtual_machine.session_host'
+        $v = & $view @(@{ address = $vm; action = 'replace' }, @{ address = 'module.avd.azurerm_subnet.x'; action = 'create' }) $true
+        $v.line | Should -Be 'This plan will make or change 1 things.'
+        (@($v.groups | ForEach-Object { [int] $_.count }) | Measure-Object -Sum).Sum | Should -Be 1 -Because 'the groups add up to the number'
+        $v.warning | Should -Be 'This replaces your desktop. Everything on it is deleted.'
+        $v.build_label | Should -Be 'Go on without this desktop'
+        "$($v.removals[0].label): $($v.removals[0].word), $($v.removals[0].tone)" | Should -Be 'The desktop (virtual machine): Deleted and made again, warn'
+        # the normal update of an existing stamp: nothing alarming
+        $u = & $view @(@{ address = 'module.avd.azurerm_virtual_desktop_host_pool.this'; action = 'update' }, @{ address = 'module.intune.msgraph_resource.compliance["old"]'; action = 'delete' }, @{ address = 'module.intune.msgraph_resource.compliance["new"]'; action = 'create' }) $false
+        $u.line | Should -Be 'This plan will make or change 2 things.'
+        $u.warning | Should -Be ''
+        $u.build_label | Should -Be 'Build it'
+        @($u.removals | ForEach-Object { "$($_.word), $($_.tone)" }) | Should -Be @('Swapped for a new one, info')
+        # a delete that nothing makes again
+        @((& $view @(@{ address = 'module.ca.azuread_conditional_access_policy.x'; action = 'delete' }) $false).removals)[0].tone | Should -Be 'warn'
+    }
+    It 'a replaced item is done only when the new one is made: the count never goes down' {
+        $t = [datetime]::UtcNow
+        $id = 'module.avd.azurerm_windows_virtual_machine.session_host'
+        $row = { param($State, $Action, $Ago) @{ utc = $t.AddSeconds(-$Ago).ToString('o'); kind = 'resource'; id = $id; state = $State; seconds = 5; action = $Action } }
+        $events = @((& $row 'started' 'delete' 60), (& $row 'done' 'delete' 50))
+        $build = { param($Events, $Replaced) Get-UiBuildView -Build @{ kind = 'build'; running = $true; result = $null; planned = @($id); replaced = @($Replaced); events = @($Events) } -Now $t }
+        (& $build $events $id).done | Should -Be 0
+        (& $build $events @()).done | Should -Be 1 -Because 'a plain delete is done when it is deleted'
+        (& $build ($events + @((& $row 'started' 'create' 49), (& $row 'done' 'create' 5))) $id).done | Should -Be 1
     }
     It 'the checklist: OK or missing per kind, a kind data does not know by its own name, and no id' {
         $rb = @{ finished_utc = '2026-01-01T00:00:00Z'; counts = @{ ca_policies_report_only = 2; ca_policies_enabled = 0 }; objects = @(@{ id = 'cccccccc-0000-0000-0000-000000000001'; type = 'ca-policy'; state = 'OK' }, @{ id = 'cccccccc-0000-0000-0000-000000000002'; type = 'ca-policy'; state = 'MISSING' }, @{ id = 'x'; type = 'new-kind'; state = 'OK' }) }
@@ -478,6 +506,15 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($s.plan.settings | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Region=eastus', "Desktop size=the stamp's standard size", 'Profile=personal-research')
         $script:total = [int] $s.plan.total
     }
+    It 'saying no at the confirmation is not a problem: the page stays where it was, with one line' {
+        (Start-UiAction -Ui $ui -Action 'apply').Status | Should -Be 202
+        (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1].state | Should -Be 'confirm'
+        (Send-Ui -Ui $ui -Method POST -Path '/api/typed' -Body '{"line":""}' -Origin $ui.Origin).Status | Should -Be 200
+        $s = (Wait-UiState -Ui $ui -State 'planned', 'problem')[-1]
+        $s.state | Should -Be 'planned'
+        $s.note | Should -Be 'Nothing was confirmed, so nothing was done.'
+        $s.problem | Should -BeNullOrEmpty
+    }
     It 'build: "Yes, build it" is a button for apply only; then the count from the plan''s list, the item it is on and its time, filling in to the end' {
         (Start-UiAction -Ui $ui -Action 'apply').Status | Should -Be 202
         $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
@@ -501,6 +538,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($seen[-1].build.items | Where-Object { $_.word -ne 'Done' }).Count | Should -Be 0
         ($seen[-1].build | ConvertTo-Json -Depth 6) | Should -Not -Match 'azurerm|module\.|msgraph'
         $seen[-1].sentence | Should -Be 'Your desktop is built.'
+        $seen[-1].note | Should -Be 'The sign-in rules are in test mode: they block nothing yet.'
     }
     It 'check: the read-back as a checklist, OK or missing, and "Sign-in rules: test mode" from the read-back' {
         (Start-UiAction -Ui $ui -Action 'readback').Status | Should -Be 202

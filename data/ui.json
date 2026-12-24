@@ -9,7 +9,7 @@
     "comment": "ui.ps1 -Offline: the fakes, in the world cycle.ps1 -Offline builds. event_delay_ms spaces the fake build's events so it can be watched."
   },
   "security": {
-    "comment": "D2. The server listens on 127.0.0.1 only, on a free port. The start address holds a one-time token that is swapped for the cookie; without the cookie every route answers 403. Host must be 127.0.0.1:<port>; a POST must carry our Origin and a JSON body no longer than max_body_bytes whose only key is the one its route names. referrer_policy is same-origin: with no-referrer a browser sends 'Origin: null' and every button would be refused.",
+    "comment": "D2. The server listens on 127.0.0.1 only, on a free port. The start address holds a one-time token that is swapped for the cookie; without the cookie every route answers 403. Host must be 127.0.0.1:<port>; a POST must carry our Origin and a JSON body no longer than max_body_bytes whose only key is the one its route names. referrer_policy is same-origin: with no-referrer a browser sends 'Origin: null' and every button would be refused. Accepted: a cookie of 127.0.0.1 is sent to every port of it, so a page of another program on this PC would receive it; that program already runs as the same person.",
     "cookie_name": "stamp_ui",
     "token_parameter": "t",
     "max_body_bytes": 2048,
@@ -54,19 +54,23 @@
     { "id": "remove", "title": "Remove" }
   ],
   "states": {
-    "comment": "The top of the page: one big sentence and one main button, by the current state. The words never call the desktop secure: the sign-in rules are in test mode until stamp enforce, and the page has no way to know that they are on. tone picks the icon and the word beside it (tones). button.action starts an action; button.screen only moves to a screen.",
+    "comment": "The top of the page: one big sentence and one main button, by the current state. The words never call the desktop secure: the sign-in rules are in test mode until stamp enforce, and a screenshot of the desktop is still possible. notes: the line under the sentence of a state that names one, by whether the stamp's record says the rules are enforced. tone picks the icon and the word beside it (tones). button.action starts an action; button.screen only moves to a screen.",
     "sign_in_first": { "sentence": "Start by signing in.", "tone": "info", "button": { "label": "Sign in", "action": "signin" }, "screen": "signin" },
     "nothing_built": { "sentence": "Nothing is built yet.", "tone": "info", "button": { "label": "Make a plan", "action": "plan" }, "screen": "plan" },
     "planned": { "sentence": "The plan is ready. Nothing is built yet.", "tone": "info", "button": { "label": "Look at the plan", "screen": "plan" }, "screen": "plan" },
     "working": { "sentence": "Working on it.", "tone": "working", "button": null, "screen": null },
     "confirm": { "sentence": "Waiting for you to confirm.", "tone": "ask", "button": null, "screen": null },
     "building": { "sentence": "Building your desktop.", "tone": "working", "button": null, "screen": "build" },
-    "built": { "sentence": "Your desktop is built.", "tone": "ok", "button": { "label": "See your desktop", "screen": "desktop" }, "screen": "desktop" },
+    "built": { "sentence": "Your desktop is built.", "note": true, "tone": "ok", "button": { "label": "See your desktop", "screen": "desktop" }, "screen": "desktop" },
     "built_unfinished": { "sentence": "The last build did not finish.", "tone": "problem", "button": { "label": "Make a plan to finish it", "action": "plan" }, "screen": "plan" },
-    "ready": { "sentence": "Your desktop is ready.", "tone": "ok", "button": { "label": "Connect", "action": "connect" }, "screen": "desktop" },
+    "ready": { "sentence": "Your desktop is ready.", "note": true, "tone": "ok", "button": { "label": "Connect", "action": "connect" }, "screen": "desktop" },
     "removing": { "sentence": "Removing what was built.", "tone": "working", "button": null, "screen": "remove" },
     "removed": { "sentence": "Everything the stamp built is gone.", "tone": "ok", "button": { "label": "Make a new plan", "action": "plan" }, "screen": "plan" },
     "problem": { "sentence": "It stopped with a problem.", "tone": "problem", "button": null, "screen": null }
+  },
+  "notes": {
+    "test_mode": "The sign-in rules are in test mode: they block nothing yet.",
+    "enforced": "The sign-in rules are on."
   },
   "tones": {
     "comment": "Status is shown by an icon AND a word, never by colour alone. icon is one of the page's own drawn shapes.",
@@ -101,6 +105,16 @@
     "button": "Make a plan",
     "again": "Make a new plan",
     "count_line": "This plan will make or change {total} things.",
+    "removals_comment": "A delete or a replace is never inside count_line's number: each is a line of its own, by its action in the plan record. swapped: a delete whose resource the same plan makes again under another key (the device rule set, when a setting is left out). desktop_lost: the record says that the desktop or its pool goes (stamp plan decides that, data/terraform.json summary.desktop_addresses); then the normal Build button is not there, and stamp apply asks for its own typed phrase.",
+    "removal_actions": {
+      "delete": { "word": "Deleted", "tone": "warn" },
+      "replace": { "word": "Deleted and made again", "tone": "warn" },
+      "change": { "word": "Not known: look at the log", "tone": "warn" }
+    },
+    "swapped": { "word": "Swapped for a new one", "tone": "info" },
+    "removals_title": "This plan also removes",
+    "desktop_lost_line": "This replaces your desktop. Everything on it is deleted.",
+    "desktop_lost_button": "Go on without this desktop",
     "nothing_line": "This plan changes nothing: everything is already built.",
     "none_yet": "No plan has been made in this window yet.",
     "settings_title": "Settings used",
@@ -153,7 +167,7 @@
   },
   "build": {
     "comment": "The owner's line: always the count from the plan's list, and beside it the plain name of the item it is on and how long that item has been running; when several run at once, the one that has run longest. stages turns a stage event's id into plain words by its start (first match wins). After the last event: still_working and a running clock.",
-    "about": "Building makes what the plan lists. It takes about 15 to 20 minutes.",
+    "about": "Building makes what the plan lists. It takes about 15 minutes, and the last step can wait up to 15 minutes more.",
     "need_plan": "Make a plan and look at it first. Building is offered only for a plan this window has shown.",
     "button": "Build it",
     "count_line": "{done} of {total} done",
@@ -168,7 +182,7 @@
       { "starts_with": "terraform plan", "name": "Working out the changes" },
       { "starts_with": "terraform show", "name": "Reading the changes" },
       { "starts_with": "terraform apply", "name": "Making the changes" },
-      { "starts_with": "workstation", "name": "Everything is made. Putting the policies on the desktop (this can wait for the desktop to register)" }
+      { "starts_with": "workstation", "name": "Everything is made. Putting the policies on the desktop, up to 15 minutes" }
     ],
     "stage_default": "Checking before it starts",
     "remove_count_line": "{done} removed so far",
@@ -250,7 +264,7 @@
     "comment": "What goes and what stays is the undo prompt in data/confirmations.json; the words are typed by the person, never filled in by the page.",
     "button": "Remove what was built",
     "nothing_line": "Nothing is built, so there is nothing to remove.",
-    "after_line": "After removing, the page checks by itself that everything is gone.",
+    "after_line": "If the desktop is off, start it first: removing it while it is off has not been tried. After removing, the page checks by itself that everything is gone.",
     "verify_ok": "Checked: everything the stamp built is gone.",
     "verify_title": "Result of the check"
   },
@@ -287,7 +301,7 @@
     "press_enter": "Press Enter here for a new address. Closing the browser does not stop a run."
   },
   "refusals": {
-    "comment": "D5: a refusal is shown by its NAME: the plain message and what to do next come from here. A name this list does not know shows unknown.sentence, the name and see_log. The stamp's own sentence is never shown outside the log (tenant-mismatch, for one, holds the domain and both ids). action or screen, when given, becomes the main button.",
+    "comment": "D5: a refusal is shown by its NAME: the plain message and what to do next come from here. A name this list does not know shows unknown.sentence, the name and see_log. The stamp's own sentence is never shown outside the log (tenant-mismatch, for one, holds the domain and both ids). action or screen, when given, becomes the main button. calm: the person said no; that is a line of text, not a problem.",
     "unknown": { "sentence": "The stamp refused to go on.", "next": "" },
     "known": {
       "operator-not-signed-in": { "message": "You are not signed in.", "next": "Sign in, then try again.", "action": "signin", "label": "Sign in" },
@@ -301,7 +315,7 @@
       "plan-not-shown": { "message": "The newest plan is not the one this window showed.", "next": "Make a plan again and look at it before building.", "action": "plan", "label": "Make a plan" },
       "plan-stale": { "message": "The values file changed after the plan was made.", "next": "Make a plan again.", "action": "plan", "label": "Make a plan" },
       "confirm-phrase-mismatch": { "message": "The words typed did not match, so nothing was done.", "next": "Start again when you are ready." },
-      "confirm-phrase-empty": { "message": "Nothing was confirmed, so nothing was done.", "next": "Start again when you are ready." },
+      "confirm-phrase-empty": { "message": "Nothing was confirmed, so nothing was done.", "next": "Start again when you are ready.", "calm": true },
       "nothing-stamped": { "message": "Nothing is built.", "next": "Make a plan first.", "action": "plan", "label": "Make a plan" },
       "connect-not-ready": { "message": "The desktop is not ready to connect yet.", "next": "Look at the status rows below, then refresh.", "screen": "desktop", "label": "See your desktop" },
       "connect-open-failed": { "message": "The desktop could not be opened on this PC.", "next": "Try opening it in the browser instead.", "screen": "desktop", "label": "See your desktop" },
@@ -322,6 +336,8 @@
       "profile-change-refused": { "message": "The profile in the values file is not the one that was built.", "next": "Remove what was built before changing the profile." },
       "emergency-group-missing": { "message": "The emergency access group was not found.", "next": "Run the emergency access setup (stamp breakglass) in a terminal." },
       "breakglass-missing": { "message": "The emergency access accounts are not set up.", "next": "Run the emergency access setup (stamp breakglass) in a terminal." },
+      "plan-changed": { "message": "Something would now be deleted or replaced that the plan did not list, so the build stopped before that step.", "next": "Make a plan again and look at it.", "action": "plan", "label": "Make a plan" },
+      "encryption-at-host-not-registered": { "message": "Disk encryption at the host is not switched on for this subscription yet.", "next": "See the log for what to do, then make a plan again." },
       "workstation-device-missing": { "message": "The desktop is built, but Microsoft Entra does not list it yet, so its policies are not on it.", "next": "Wait a few minutes with the desktop running, then try again.", "action": "workstation", "label": "Put the policies on" },
       "workstation-device-ambiguous": { "message": "More than one device in the tenant has the desktop's name, so its policies were not put on.", "next": "Delete the old one in Microsoft Entra (Devices), then try again.", "action": "workstation", "label": "Put the policies on" },
       "workstation-group-readback": { "message": "The desktop is not in its device group yet.", "next": "Wait a minute, then try again.", "action": "workstation", "label": "Put the policies on" },

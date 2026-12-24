@@ -71,6 +71,7 @@ input[type="text"] { font: inherit; padding: 0.6rem 0.8rem; border-radius: 10px;
 .steps .num { display: inline-block; min-width: 1.4rem; font-weight: 800; }
 
 .soft { color: var(--soft); }
+.count.lost { color: var(--bad); }
 .count { font-size: 2rem; font-weight: 700; margin: 0.5rem 0 0; }
 .now { font-size: 1.2rem; margin: 0.25rem 0 1rem; }
 .bar { height: 0.9rem; border-radius: 999px; background: var(--line); overflow: hidden; margin: 0.5rem 0 1rem; }

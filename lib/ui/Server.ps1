@@ -130,13 +130,26 @@ function Get-UiPlanView {
     }
     if ($null -eq $Session.plan) { return [ordered]@{ made = $false; settings = @($settings) } }
     $items = @(Get-UiNamedItems -Addresses @($Session.plan.changes | ForEach-Object { [string] $_.address }))
+    # A delete or a replace is a line of its own, never inside the number; a delete that the same plan makes again under
+    # another key is a swap.
+    $removals = @(); $kept = @()
+    $bare = { param([string] $Address) $Address -replace '\[[^\]]*\]$', '' }
+    $made = @($Session.plan.changes | Where-Object { [string] $_.action -eq 'create' } | ForEach-Object { & $bare ([string] $_.address) })
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $change = @($Session.plan.changes)[$i]
+        if (-not $d.removal_actions.ContainsKey([string] $change.action)) { $kept += , $items[$i]; continue }
+        $row = $(if ([string] $change.action -eq 'delete' -and (& $bare ([string] $change.address)) -in $made) { $d.swapped } else { $d.removal_actions[[string] $change.action] })
+        $removals += , ([ordered]@{ label = [string] $items[$i].name; word = [string] $row.word; tone = [string] $row.tone })
+    }
     $groups = @(foreach ($g in @($d.groups)) {
-            $n = @($items | Where-Object { $_.group -eq [string] $g.id }).Count
+            $n = @($kept | Where-Object { $_.group -eq [string] $g.id }).Count
             if ($n -gt 0) { [ordered]@{ label = [string] $g.label; count = $n } }
         })
-    $total = $items.Count
-    $Session.plan.shown = $true   # D4: Build is offered only for a plan this page has shown
-    return [ordered]@{ made = $true; total = $total; line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{total}', [string] $total) } else { [string] $d.nothing_line }); groups = @($groups); settings = @($settings) }
+    $total = $kept.Count
+    $lost = [bool] $Session.plan.desktop_lost
+    # D4: Build is offered only for a plan this page has shown. 'Shown' means that it was in an answer to the page.
+    $Session.plan.shown = $true
+    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{total}', [string] $total) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
 }
 
 function Get-UiBuildView {
@@ -160,6 +173,8 @@ function Get-UiBuildView {
         switch ([string] $e.state) {
             'started' { $state[$id].state = 'working'; $state[$id].started = ([datetime] $e.utc).ToUniversalTime() }
             'working' { $state[$id].state = 'working'; if ($null -eq $state[$id].started) { $state[$id].started = ([datetime] $e.utc).ToUniversalTime().AddSeconds(-1 * [double] $e.seconds) } }
+            # Of a replace, the delete alone is not done yet: the new one still has to be made, so the count never goes down.
+            { $_ -eq 'done' -and [string] $e['action'] -eq 'delete' -and $id -cin @($Build['replaced']) } { break }
             'done' { $state[$id].state = 'done'; $state[$id].seconds = [double] $e.seconds }
             'failed' { $state[$id].state = 'failed' }
         }
@@ -279,9 +294,11 @@ function Get-UiState {
     $currentPath = Join-Path $Session.state_dir 'current.json'
     if (Test-Path -LiteralPath $currentPath -PathType Leaf) { try { $current = Read-JsonFile $currentPath } catch { $current = $null } }
 
+    # A person who said no at a confirmation has no problem: the page stays where it was, with one line.
+    $calm = ($null -ne $Session.last -and [string] $Session.last.result -eq 'refused' -and $d.refusals.known.ContainsKey([string] $Session.last.refusal) -and $d.refusals.known[[string] $Session.last.refusal].ContainsKey('calm'))
     $key = 'nothing_built'
     if ($active) { $key = $(if ($pending) { 'confirm' } else { [string] $actions[[string] $run.action].state_while }) }
-    elseif ($null -ne $Session.last -and [string] $Session.last.result -ne 'ok') { $key = 'problem' }
+    elseif ($null -ne $Session.last -and [string] $Session.last.result -ne 'ok' -and -not $calm) { $key = 'problem' }
     elseif ($null -ne $current) {
         if ($current.ContainsKey('state') -and [string] $current.state -ne 'applied') { $key = 'built_unfinished' }
         elseif ($null -ne $Session.card -and $Session.card.ready) { $key = 'ready' }
@@ -291,6 +308,8 @@ function Get-UiState {
     elseif ([string] $Session.signin -ne 'in') { $key = 'sign_in_first' }
     elseif ($null -ne $Session.plan) { $key = 'planned' }
     $state = $d.states[$key]
+    $enforced = ($null -ne $current -and $current.ContainsKey('enforced') -and $current.enforced -eq $true)
+    $note = $(if ($calm -and -not $active) { [string] $d.refusals.known[[string] $Session.last.refusal].message } elseif ($state.ContainsKey('note')) { [string] $(if ($enforced) { $d.notes.enforced } else { $d.notes.test_mode }) } else { '' })
     $problem = $null
     $button = $state.button
     if ($key -eq 'problem') { $problem = Get-UiProblemView -Last $Session.last; $button = $problem.button }
@@ -307,7 +326,7 @@ function Get-UiState {
 
     $build = $null
     if ($active -and [string] $run.view -eq 'build') {
-        $build = Get-UiBuildView -Build @{ kind = $run.build_kind; running = $true; result = $null; planned = @($run.planned); events = @(Read-UiEvents -Path $run.progress) }
+        $build = Get-UiBuildView -Build @{ kind = $run.build_kind; running = $true; result = $null; planned = @($run.planned); replaced = @($run.replaced); events = @(Read-UiEvents -Path $run.progress) }
     } elseif ($null -ne $Session.build) { $build = Get-UiBuildView -Build $Session.build }
 
     $c = Get-StampData 'confirmations'
@@ -318,6 +337,7 @@ function Get-UiState {
         banner    = $(if ($Session.practice) { [string] $d.practice.banner } else { '' })
         state     = $key
         sentence  = [string] $state.sentence
+        note      = $note
         tone      = [string] $state.tone
         screen    = $state.screen
         button    = $button
@@ -335,7 +355,7 @@ function Get-UiState {
         remove    = [ordered]@{ about = [string] $c.prompts.undo; verify = $Session.verify }
         screens   = @($d.screens)
         tones     = $d.tones
-        texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
+        texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
             build = [ordered]@{ about = $d.build.about; need_plan = $d.build.need_plan; button = $d.build.button }; check = [ordered]@{ about = $d.check.about; button = $d.check.button; none_yet = $d.check.none_yet }
             desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.connect; connect_web = $d.desktop.connect_web; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; read_at = $d.desktop.read_at; no_evidence_word = $d.desktop.no_evidence_word; refresh_seconds = $d.desktop.refresh_seconds }
             remove = [ordered]@{ button = $d.remove.button; nothing_line = $d.remove.nothing_line; after_line = $d.remove.after_line; verify_ok = $d.remove.verify_ok; verify_title = $d.remove.verify_title }
@@ -371,11 +391,12 @@ function Start-UiRun {
         else { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'busy'; message = [string] $d.messages.busy } } }
     }
     $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Session.repo 'stamp.ps1'), [string] $a.verb, '-Values', [string] $Session.values_path)
-    $planned = @()
+    $planned = @(); $replaced = @()
     if ($a.ContainsKey('expect_plan') -and [bool] $a.expect_plan) {
         if ($null -eq $Session.plan -or -not $Session.plan.shown) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'plan-first'; message = [string] $d.messages.plan_first } } }
         $arguments += @('-ExpectPlan', [string] $Session.plan.run_id)
         $planned = @($Session.plan.changes | ForEach-Object { [string] $_.address })
+        $replaced = @($Session.plan.changes | Where-Object { [string] $_.action -eq 'replace' } | ForEach-Object { [string] $_.address })
     }
     if (-not (Test-Path -LiteralPath $Session.run_dir)) { New-Item -ItemType Directory -Path $Session.run_dir -Force | Out-Null }
     $Session.run_count++
@@ -391,7 +412,7 @@ function Start-UiRun {
     $null = $p.Start()
     $view = if ($a.ContainsKey('view')) { [string] $a.view } else { '' }
     $Session.run = @{
-        action = $Action; verb = [string] $a.verb; quiet = $quiet; view = $view; build_kind = $(if ($a.ContainsKey('build_kind')) { [string] $a.build_kind } else { 'build' }); planned = @($planned)
+        action = $Action; verb = [string] $a.verb; quiet = $quiet; view = $view; build_kind = $(if ($a.ContainsKey('build_kind')) { [string] $a.build_kind } else { 'build' }); planned = @($planned); replaced = @($replaced)
         process = $p; progress = $progress; out = $p.StandardOutput.ReadLineAsync(); err = $p.StandardError.ReadLineAsync(); out_done = $false; err_done = $false
         answered = 0; finished = $false; clock = [System.Diagnostics.Stopwatch]::StartNew()
     }
@@ -451,11 +472,11 @@ function Complete-UiRun {
             $record = Join-Path $Session.state_dir 'plans' "plan-$runId.json"
             if ($result -eq 'ok' -and (Test-Path -LiteralPath $record -PathType Leaf)) {
                 $plan = Read-JsonFile $record
-                $Session.plan = @{ run_id = $runId; shown = $false; changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
+                $Session.plan = @{ run_id = $runId; shown = $false; desktop_lost = [bool] ($plan.ContainsKey('desktop_lost') -and $plan.desktop_lost); changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
             }
         }
         'build' {
-            $Session.build = @{ kind = $Run.build_kind; running = $false; result = $result; planned = @($Run.planned); events = $events }
+            $Session.build = @{ kind = $Run.build_kind; running = $false; result = $result; planned = @($Run.planned); replaced = @($Run.replaced); events = $events }
             $Session.card = $null
             if ($result -eq 'ok') { $Session.plan = $null; $Session.check = $null; if ($Run.build_kind -eq 'remove') { $Session.verify = $null } }
         }

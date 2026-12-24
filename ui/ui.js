@@ -70,7 +70,7 @@
     var banner = $('banner');
     banner.textContent = S.banner;
     banner.hidden = !S.banner;
-    $('sub').textContent = S.running ? S.running.title + ' \u00b7 ' + S.running.time : '';
+    $('sub').textContent = S.running ? S.running.title + ' \u00b7 ' + S.running.time : S.note;
     if (!changed('top', [S.state, S.sentence, S.tone, S.button])) { return; }
     var tone = $('tone');
     tone.replaceWith(Object.assign(badge(S.tone), { id: 'tone' }));
@@ -148,6 +148,11 @@
     return ul;
   }
 
+  function planTop(m) {
+    if (S.plan.warning) { m.appendChild(el('p', 'count lost', S.plan.warning)); }
+    if (S.plan.line) { m.appendChild(el('p', 'count', S.plan.line)); }
+  }
+
   function buildView(m, b) {
     m.appendChild(el('p', 'count', b.count));
     if (b.kind === 'build' && b.total > 0) {
@@ -173,11 +178,15 @@
     plan: function (m, t) {
       m.appendChild(el('p', '', t.plan.about));
       if (S.plan.made) {
-        m.appendChild(el('p', 'count', S.plan.line));
+        planTop(m);
         m.appendChild(list(S.plan.groups.map(function (g) { return { label: g.label, tone: null, word: String(g.count), detail: '' }; })));
+        if (S.plan.removals.length) {
+          m.appendChild(el('h3', '', t.plan.removals_title));
+          m.appendChild(list(S.plan.removals));
+        }
       } else { m.appendChild(el('p', 'soft', t.plan.none_yet)); }
       var row = el('div', 'row');
-      if (S.plan.made && S.plan.total > 0) { row.appendChild(button(t.build.button, 'primary', function () { run('apply'); }, !S.can_build)); }
+      if (S.plan.made && S.plan.total > 0) { row.appendChild(button(S.plan.build_label, S.plan.desktop_lost ? '' : 'primary', function () { run('apply'); }, !S.can_build)); }
       row.appendChild(button(S.plan.made ? t.plan.again : t.plan.button, S.plan.made ? '' : 'primary', function () { run('plan'); }, !!S.running));
       m.appendChild(row);
       m.appendChild(el('h3', '', t.plan.settings_title));
@@ -188,9 +197,9 @@
       m.appendChild(el('p', '', t.build.about));
       if (S.build && S.build.kind === 'build') { buildView(m, S.build); return; }
       if (S.plan.made && S.plan.total > 0) {
-        m.appendChild(el('p', 'count', S.plan.line));
+        planTop(m);
         var row = el('div', 'row');
-        row.appendChild(button(t.build.button, 'primary', function () { run('apply'); }, !S.can_build));
+        row.appendChild(button(S.plan.build_label, S.plan.desktop_lost ? '' : 'primary', function () { run('apply'); }, !S.can_build));
         m.appendChild(row);
         return;
       }
