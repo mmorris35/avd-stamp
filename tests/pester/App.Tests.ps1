@@ -395,6 +395,11 @@ Describe 'the live clients over a scripted transport' {
         { $away.ReadInstalledVersion($Vm, '{22222222-bbbb-4bbb-8bbb-000000000120}') } | Should -Throw '*no answer that can be read*'
         $Sent.Count | Should -Be 1 -Because 'our token never follows an address on another host'
     }
+    It 'the look when Windows Installer cannot be reached: no answer at all, never "none"' {
+        $text = (@($Rules.look.script) -join "`n").Replace('{upgrade_code}', '{22222222-BBBB-4BBB-8BBB-000000000120}').Replace('WindowsInstaller.Installer', 'No.Such.Name')
+        $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $text 2>&1 | ForEach-Object { "$_" }
+        @($out | Where-Object { $_.StartsWith([string] $Rules.look.prefix) }).Count | Should -Be 0
+    }
     It 'the look''s script, run here: "none" for a product that is not there' {
         $text = (@($Rules.look.script) -join "`n").Replace('{upgrade_code}', '{22222222-BBBB-4BBB-8BBB-000000000120}')
         if (-not $IsWindows) { $e = $null; $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref] $null, [ref] $e); $e.Count | Should -Be 0; return }

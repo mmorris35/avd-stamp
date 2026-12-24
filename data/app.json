@@ -54,11 +54,12 @@
   },
   "file_states": { "address": "azureStorageUriRequestSuccess", "address_wait": "azureStorageUriRequestPending", "commit": "commitFileSuccess", "commit_wait": "commitFilePending" },
   "look": {
-    "comment": "The one read-only script the stamp runs on the desktop: every version of the program Windows Installer has there, found by the MSI's UpgradeCode, so that an older version still on the desktop is seen too. Its one argument is the upgrade code, checked to be a GUID. The answer is one line that begins with prefix: the versions, or none.",
+    "comment": "The one read-only script the stamp runs on the desktop: every version of the program Windows Installer has there, found by the MSI's UpgradeCode, so that an older version still on the desktop is seen too. Its one argument is the upgrade code, checked to be a GUID. The answer is one line that begins with prefix: the versions, or none. The first line stops the script at any failure, so that no answer comes instead of a false none.",
     "learn": "https://learn.microsoft.com/en-us/windows/win32/msi/installer-relatedproducts and https://learn.microsoft.com/en-us/windows/win32/msi/installer-productinfo (VersionString)",
     "prefix": "stamp-app:",
     "none": "none",
     "script": [
+      "$ErrorActionPreference = 'Stop'",
       "$i = New-Object -ComObject WindowsInstaller.Installer",
       "$v = @($i.RelatedProducts('{upgrade_code}') | ForEach-Object { [string] $i.ProductInfo($_, 'VersionString') } | Sort-Object)",
       "'stamp-app:' + $(if ($v.Count -gt 0) { $v -join ', ' } else { 'none' })"
