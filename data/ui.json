@@ -29,7 +29,7 @@
     }
   },
   "window": {
-    "comment": "Where the page opens. On a system named under programs: the first program there that exists, started with arguments, so the page is one window of its own with no tabs and no address bar. On any other system, or when none exists: the default browser. {address} is the one-time address, {profile} a folder under state_dir/ui that belongs to this one start of ui.ps1 and is deleted when it stops: no other window, account or extension shares it. --inprivate keeps the page's cookie in memory, never on the disk, and Edge signs in to no account there. A program that ends sooner than handover_seconds has only passed the page on to another process; that is not a closed window. close_wait_ms: how long a window is given to close by itself.",
+    "comment": "Where the page opens. On a system named under programs: the first program there that exists, started with arguments, so the page is one window of its own with no tabs and no address bar. On any other system, or when none exists: the default browser. {address} is the one-time address, {profile} a folder under state_dir/ui that belongs to this one start of ui.ps1 and is deleted when it stops: no other window, account or extension shares it. --inprivate keeps the page's cookie in memory, never on the disk, and Edge signs in to no account there. The window counts as open when the page has used its one-time address; when nothing used it within arrive_seconds, the address is printed for the default browser. close_wait_ms: how long a window is given to close by itself.",
     "programs": {
       "windows": [
         "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -38,7 +38,7 @@
       ]
     },
     "arguments": ["--app={address}", "--user-data-dir={profile}", "--inprivate", "--no-first-run", "--no-default-browser-check", "--window-size=1180,940"],
-    "handover_seconds": 5,
+    "arrive_seconds": 30,
     "close_wait_ms": 3000
   },
   "never": {
@@ -252,7 +252,7 @@
     "nothing_line": "There is no desktop yet.",
     "none_yet": "The status has not been read yet.",
     "connect": "Connect",
-    "connect_web": "Open in the browser instead",
+    "connect_web": "Open in your normal browser instead",
     "refresh": "Refresh",
     "refresh_seconds": 60,
     "not_ready_title": "Connect is not ready yet:",
@@ -320,6 +320,7 @@
     "address": "Open this address in your browser (it works once):",
     "press_enter": "Press Enter here for a new address. Closing the browser does not stop a run.",
     "window_opened": "Stamp is open in its own window. Keep this window open too: it does the work. If you close the Stamp window, press Enter here to get it back.",
+    "window_missing": "The Stamp window did not open. Open this address in your browser instead (it works once):",
     "window_closed": "The Stamp window is closed. Press Enter here to open it again, or Ctrl+C to stop.",
     "window_closed_run": "The Stamp window is closed. The run goes on. Press Enter here to open the window again."
   },

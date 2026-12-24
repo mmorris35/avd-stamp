@@ -10,11 +10,11 @@ BeforeAll {
 
     function Start-TestUi {
         # A real ui.ps1 -Offline -NoBrowser process; its window's lines are read here and Enter is a line on its stdin.
-        param([int] $DelayMs = 40)
+        param([int] $DelayMs = 40, [string] $Root = $RepoRoot, [switch] $Window)
         $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
         $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true; $si.CreateNoWindow = $true
-        $si.WorkingDirectory = $RepoRoot
-        foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $RepoRoot 'ui.ps1'), '-Offline', '-NoBrowser') { $si.ArgumentList.Add($a) }
+        $si.WorkingDirectory = $Root
+        foreach ($a in @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Root 'ui.ps1'), '-Offline') + @($(if (-not $Window) { '-NoBrowser' }))) { $si.ArgumentList.Add($a) }
         $si.Environment['STAMP_FAKE_EVENT_DELAY_MS'] = [string] $DelayMs
         foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
         $p = [System.Diagnostics.Process]::new(); $p.StartInfo = $si
@@ -165,12 +165,12 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         $script:StandIn = Join-Path $TestDrive 'standin.ps1'
         Set-Content -LiteralPath $StandIn -Value 'param($Address, $Folder, [int] $Seconds) Set-Content -LiteralPath (Join-Path (Split-Path $PSCommandPath) "seen-$PID.txt") -Value @($Address, $Folder); Start-Sleep -Seconds $Seconds'
         $script:RealWindow = (Get-UiData).window
-        function Set-StandIn { param([int] $Seconds, [double] $Handover = 0)
-            $script:UiData.window = @{ programs = @{ $System = @((Join-Path $TestDrive 'not-here.exe'), (Get-Process -Id $PID).Path) }; arguments = @('-NoProfile', '-NonInteractive', '-File', $StandIn, '{address}', '{profile}', "$Seconds"); handover_seconds = $Handover; close_wait_ms = 500 }
+        function Set-StandIn { param([int] $Seconds, [double] $Arrive = 60)
+            $script:UiData.window = @{ programs = @{ $System = @((Join-Path $TestDrive 'not-here.exe'), (Get-Process -Id $PID).Path) }; arguments = @('-NoProfile', '-NonInteractive', '-File', $StandIn, '{address}', '{profile}', "$Seconds"); arrive_seconds = $Arrive; close_wait_ms = 500 }
         }
         function Get-Seen { param($Process) $f = Join-Path $TestDrive "seen-$($Process.Id).txt"; $until = [datetime]::UtcNow.AddSeconds(30); while (-not (Test-Path $f) -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }; Start-Sleep -Milliseconds 100; @(Get-Content -LiteralPath $f) }
     }
-    BeforeEach { $script:Own = @{ window = $null; window_clock = $null; profile_dir = (Join-Path $TestDrive 'ui' 'window-1') } }
+    BeforeEach { $script:Own = @{ token = 'one'; window = $null; window_clock = $null; window_state = ''; run_dir = (Join-Path $TestDrive 'ui'); profile_dir = (Join-Path $TestDrive 'ui' 'window-1') } }
     AfterEach { Close-UiWindow -Session $Own }
     AfterAll { $script:UiData.window = $RealWindow }
     It 'on Windows it is Edge as an app: one window, no other account, no cookie on the disk, a folder of its own; no other system names a program' {
@@ -184,7 +184,6 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one' | Should -Be 'window'
         $p = [System.Diagnostics.Process]::GetProcessById($Own.window.Id)
         Get-Seen $p | Should -Be @('http://127.0.0.1:1/?t=one', $Own.profile_dir)
-        Test-UiWindowClosed -Session $Own | Should -BeFalse -Because 'the window is open'
         Close-UiWindow -Session $Own
         $p.WaitForExit(10000) | Should -BeTrue
         $Own.window | Should -BeNullOrEmpty
@@ -198,16 +197,38 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         $old.WaitForExit(10000) | Should -BeTrue
         $Own.window.HasExited | Should -BeFalse
     }
-    It 'a window the person closed is said once; twin: a program that ends at once only handed the page over, and that is not said' {
-        Set-StandIn -Seconds 0 -Handover 0
+    It 'the page arrives, then the person closes the window: each is said once' {
+        Set-StandIn -Seconds 0
         $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
         $Own.window.WaitForExit(30000) | Should -BeTrue
-        Test-UiWindowClosed -Session $Own | Should -BeTrue
-        Test-UiWindowClosed -Session $Own | Should -BeFalse
-        Set-StandIn -Seconds 0 -Handover 600
+        Get-UiWindowNews -Session $Own | Should -Be '' -Because 'a program that ended before the page arrived may only have handed it over'
+        $Own.token = $null   # the server clears it when the address is used
+        Get-UiWindowNews -Session $Own | Should -Be 'arrived'
+        Get-UiWindowNews -Session $Own | Should -Be 'closed'
+        Get-UiWindowNews -Session $Own | Should -Be ''
+    }
+    It 'a window that never opens is said, once, and never called open; twin: before the time limit nothing is said' {
+        Set-StandIn -Seconds 0 -Arrive 600
         $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
-        $Own.window.WaitForExit(30000) | Should -BeTrue
-        Test-UiWindowClosed -Session $Own | Should -BeFalse
+        Get-UiWindowNews -Session $Own | Should -Be ''
+        $script:UiData.window.arrive_seconds = 0
+        Get-UiWindowNews -Session $Own | Should -Be 'missing'
+        Get-UiWindowNews -Session $Own | Should -Be ''
+    }
+    It 'end to end, a program that fails at once: the console says that the window did not open and prints a working address' {
+        $copy = Join-Path $TestDrive 'repo'
+        $null = New-Item -ItemType Directory -Path $copy
+        foreach ($n in 'data', 'lib', 'signers', 'ui', 'tests', 'stamp.ps1', 'ui.ps1', 'readback.schema.json') { Copy-Item -LiteralPath (Join-Path $RepoRoot $n) -Destination $copy -Recurse }
+        $file = Join-Path $copy 'data' 'ui.json'; $json = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable
+        $json.window = @{ programs = @{ $System = @((Get-Process -Id $PID).Path) }; arguments = @('-NoProfile', '-Command', 'exit 1'); arrive_seconds = 2; close_wait_ms = 500 }
+        Set-Content -LiteralPath $file -Value ($json | ConvertTo-Json -Depth 20)
+        $ui = $null
+        try {
+            $ui = Start-TestUi -Root $copy -Window
+            $ui.Lines | Should -Contain ([string] $Data.messages.window_missing)
+            $ui.Lines | Should -Not -Contain ([string] $Data.messages.window_opened)
+            (Send-Ui -Ui $ui -Path ($ui.Address.Substring($ui.Origin.Length)) -Cookie '').Status | Should -Be 303
+        } finally { Stop-TestUi $ui }
     }
     It 'without a program that exists there is no own window: the default browser is used' {
         $script:UiData.window = @{ programs = @{ $System = @((Join-Path $TestDrive 'not-here.exe')) }; arguments = @() }
@@ -221,6 +242,14 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         Remove-UiProfile -Session $Own
         Test-Path -LiteralPath $Own.profile_dir | Should -BeFalse
         Test-Path -LiteralPath $other | Should -BeTrue
+    }
+    It 'a folder an earlier start left behind is deleted at the next start; twin: not one whose process is alive, and nothing else' {
+        $gone = [System.Diagnostics.Process]::Start([System.Diagnostics.ProcessStartInfo]@{ FileName = (Get-Process -Id $PID).Path; Arguments = '-NoProfile -Command exit'; UseShellExecute = $false }); $gone.WaitForExit()
+        $parent = (Get-Process -Id $PID).Parent.Id
+        foreach ($n in "window-$($gone.Id)", "window-$parent", "window-$PID", 'window-x', 'other') { $null = New-Item -ItemType Directory -Path (Join-Path $Own.run_dir $n) -Force }
+        Remove-UiOldProfile -Session $Own
+        foreach ($n in "window-$parent", "window-$PID", 'window-x', 'other') { Test-Path -LiteralPath (Join-Path $Own.run_dir $n) | Should -BeTrue -Because $n }
+        Test-Path -LiteralPath (Join-Path $Own.run_dir "window-$($gone.Id)") | Should -BeFalse
     }
     It 'live on Windows: the real Edge shows the page in a window titled Stamp; closing it is said; Enter opens it again' -Skip:(-not $IsWindows) {
         $script:UiData.window = $RealWindow
@@ -243,9 +272,8 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         $edge = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'PRACTICE MODE: Stamp' } | Select-Object -First 1 }
         try {
             $w = & $wait $edge 'the window'
-            $lines | Should -Contain ([string] $Data.messages.window_opened)
+            $null = & $wait { $lines -contains [string] $Data.messages.window_opened } 'the line that says it is open'
             ($lines -join ' ') | Should -Not -Match '\?t=' -Because 'the one-time address is not printed when the page has its own window'
-            Start-Sleep -Seconds 6
             $w.Kill($true)
             $null = & $wait { $lines -contains [string] $Data.messages.window_closed } 'the line that says it is closed'
             $p.StandardInput.WriteLine('')

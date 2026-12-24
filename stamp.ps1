@@ -9,7 +9,7 @@
   Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
   file's subscription, then the account guard. status reads only and writes a read-back with a card (power, desktop ready,
-  assigned, device rules, last seen, remote sign-in) and connect_ready. connect checks connect_ready, then opens the desktop
+  assigned, device rules, remote sign-in) and connect_ready. connect checks connect_ready, then opens the desktop
   on this machine: the Windows App link where its handler is registered, else (or with -Web) the web client in the browser.
   breakglass discovers the emergency-access group and its members under the OPERATOR's delegated sign-in and reports
   counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
