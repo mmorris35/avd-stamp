@@ -245,6 +245,12 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
             $lines | Should -Contain ([string] $Data.messages.window_opened)
             ($lines -join ' ') | Should -Not -Match '\?t=' -Because 'the one-time address is not printed when the page has its own window'
             Start-Sleep -Seconds 6
+            Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height); $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+            $ms = [System.IO.MemoryStream]::new(); $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            $s = [Convert]::ToBase64String($ms.ToArray()); for ($i = 0; $i -lt $s.Length; $i += 4000) { Write-Host ("SHOT:" + $s.Substring($i, [math]::Min(4000, $s.Length - $i))) }
+            Write-Host "SHOTINFO: $($lines -join ' | ') / $(@(Get-Process msedge | ForEach-Object { "$($_.Id):$($_.MainWindowTitle)" }) -join ', ')"
             $w.Kill($true)
             $null = & $wait { $lines -contains [string] $Data.messages.window_closed } 'the line that says it is closed'
             $p.StandardInput.WriteLine('')
