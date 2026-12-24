@@ -87,6 +87,8 @@ function New-FakeState {
         assign_role_throws  = $false
         # J7. account: what `az account show` returns (tenantId, id) for the signed-in operator (design 18.1 D1 guard).
         account             = [ordered]@{ tenantId = $TenantId; id = '44444444-4444-4444-4444-444444444444'; tenantDisplayName = 'Practice Company'; user = [ordered]@{ name = 'you@practice.example'; type = 'user' } }
+        # signed_out: after stamp signout, until the next sign-in.
+        signed_out          = $false
         # subscribed_skus: GET /subscribedSkus rows (skuPartNumber, capabilityStatus, prepaidUnits.enabled, servicePlans[].servicePlanName/provisioningStatus).
         subscribed_skus     = @()
         # sign_ins: GET /auditLogs/signIns rows (id, createdDateTime, userId, status.errorCode, appliedConditionalAccessPolicies[].id/displayName/result).
@@ -589,9 +591,10 @@ function New-FakeClients {
     $bootstrap = [pscustomobject]@{ kind = 'fake'; name = 'Bootstrap' }
     $bootstrap | Add-Member ScriptMethod Invoke { param([string] $Method, [string] $Url, [string] $BodyJson) Invoke-FakeBootstrapRequest -Method $Method -Url $Url -BodyJson $BodyJson }
     $bootstrap | Add-Member ScriptMethod List { param([string] $Url) @((Invoke-FakeBootstrapRequest -Method 'GET' -Url $Url -BodyJson $null).value) }
-    $bootstrap | Add-Member ScriptMethod AccountShow { (Read-FakeState).account }
-    # stamp signin: the two az calls are recorded; the fake account is what it already was.
-    $bootstrap | Add-Member ScriptMethod SignIn { param([string] $TenantId, [string] $SubscriptionId) $s = Read-FakeState; $s.calls += @("az login --tenant $TenantId", "az account set --subscription $SubscriptionId"); Save-FakeState $s }
+    $bootstrap | Add-Member ScriptMethod AccountShow { $s = Read-FakeState; if ($s.signed_out) { throw (New-Refusal 'operator-not-signed-in' 'refused: the stamp is not signed in') }; $s.account }
+    # stamp signin: the two az calls are recorded; the fake account is what it already was, signed in again.
+    $bootstrap | Add-Member ScriptMethod SignIn { param([string] $TenantId, [string] $SubscriptionId) $s = Read-FakeState; $s.calls += @("az login --tenant $TenantId", "az account set --subscription $SubscriptionId"); $s.signed_out = $false; Save-FakeState $s }
+    $bootstrap | Add-Member ScriptMethod SignOut { $s = Read-FakeState; $s.calls += @('az account clear'); $s.signed_out = $true; Save-FakeState $s }
     # stamp connect: the launcher records what it was asked to open and opens nothing.
     $launcher = [pscustomobject]@{ kind = 'fake'; name = 'Launcher' }
     $launcher | Add-Member ScriptMethod HasHandler { param([string] $Scheme) $null = $Scheme; [bool] (Read-FakeState).ms_avd_handler }

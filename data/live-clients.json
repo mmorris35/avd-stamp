@@ -60,6 +60,11 @@
       "set_arguments": ["account", "set", "--subscription", "{subscription_id}", "--output", "none"],
       "environment": { "AZURE_CORE_LOGIN_EXPERIENCE_V2": "off" }
     },
+    "signout": {
+      "comment": "stamp signout: every sign-in in the stamp's OWN folder is removed, tokens included (az account clear; az logout would remove the current account only and leave a second one). Never run in a folder the caller named: other work may live there (lib/clients/AzCli.ps1 Assert-OwnAzureFolder).",
+      "learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-clear",
+      "arguments": ["account", "clear", "--output", "none"]
+    },
     "account_show_learn": "https://learn.microsoft.com/en-us/cli/azure/account#az-account-show",
     "token_fields": { "access_token": "accessToken", "expires_on_epoch": "expires_on" }
   },

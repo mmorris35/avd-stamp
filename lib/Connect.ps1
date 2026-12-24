@@ -245,6 +245,41 @@ function Assert-ConnectReady {
     if (-not $Card.connect_ready.ready) { throw (New-Refusal 'connect-not-ready' "refused: the desktop is not ready to connect: $(@($Card.connect_ready.reasons) -join '; ')") }
 }
 
+function Get-DesktopIsOn {
+    # For the sign-out's one question: $true only when Azure says that the stamp's desktop runs. A failed read is no reason to ask.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V)
+    try {
+        $id = (Find-StampAvdResources -Arm $Clients.arm -V $V).virtual_machine
+        return [bool] ($id -and @((Get-PowerRules).on) -ccontains (Get-DesktopPower -Arm $Clients.arm -VmId $id))
+    } catch { Write-StampLog "power: $(Get-ReadFailure -ErrorRecord $_)"; return $false }
+}
+
+function Invoke-StampSignOut {
+    # stamp signout: the stamp's own Azure CLI sign-in ends first, so nothing that follows can keep it. Then, when the desktop
+    # still runs, one question: turn it off too? No (an empty answer) leaves it on and is not a refusal.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
+    $lines = (Get-ConnectRules).signout
+    Assert-OwnAzureFolder
+    $Clients.bootstrap.SignOut()
+    Write-SignedInAccount -Account $null -V $V
+    Write-StampLog ([string] $lines.done)
+    if ($null -eq $Current -or -not (Get-DesktopIsOn -Clients $Clients -V $V)) { return }
+    try { Confirm-TypedPhrase -Name 'signout_desktop_on' | Out-Null }
+    catch {
+        if (-not ($_.Exception -is [StampRefusal])) { throw }
+        Write-StampLog ([string] $lines.left_on)
+        return
+    }
+    Invoke-StampStop -Clients $Clients -V $V -Readback $Readback -Current $Current -Account $Account -StateDir $StateDir -Asked
+}
+
+function Invoke-OperatorSignIn {
+    # The sign-in and the guard after it (stamp signin).
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V)
+    $Clients.bootstrap.SignIn((Get-RequiredValue -V $V -Key 'tenant_id'), (Get-RequiredValue -V $V -Key 'subscription_id'))
+    Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
+}
+
 function Invoke-StampConnect {
     # stamp connect [-Web]: the readiness rule first; a desktop that is off is started (Start-StampDesktop, lib/Power.ps1) and
     # the rule is asked again; then the desktop is opened on this machine. The log says which way.
