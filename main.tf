@@ -53,6 +53,8 @@ module "avd" {
   desktop_user_object_id          = var.desktop_user_object_id
   desktop_user_upn                = var.desktop_user_upn
   avd_service_principal_object_id = var.avd_service_principal_object_id
+  # Set by the wrapper on every plan and apply (lib/DesktopUser.ps1): true once the desktop has changed hands.
+  desktop_user_takeover = var.desktop_user_takeover
 
   # Set by the wrapper on every plan and apply (lib/EncryptionAtHost.ps1): true only when the subscription feature is
   # registered or the VM already has it.

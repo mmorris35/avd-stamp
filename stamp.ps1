@@ -3,8 +3,8 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-To <user name>] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key | move-user
   key gives THIS computer a new key in its TPM for the stamp's own sign-in: it moves a software key into the TPM, renews a
   key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
   names this computer (default: its own name). When this computer's key is in the TPM already and far from its end, key
@@ -13,6 +13,8 @@
   is this one. key -Remove <name or thumbprint> takes one off, after a typed word; never the one in use here, never the last
   valid one. The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the
   same time; only Terraform's own lock holds between PCs.
+  move-user -To <user name> gives the desktop to another person of this tenant: it checks them, asks once and writes the values
+  file; stamp plan and stamp apply then change it (lib/DesktopUser.ps1). The way back is the same verb with the old name.
   workstation puts the desktop's Entra device into the stamp's device group (the operator's sign-in) and assigns the stamp's
   Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
@@ -50,6 +52,8 @@ param(
     [string] $Name,
     # stamp key -Renew: a new key although this computer's TPM key is far from its end; asks for its own typed phrase.
     [switch] $Renew,
+    # stamp move-user: the new person's user principal name. Exact value as given; never a guess.
+    [string] $To,
     [string] $Progress,
     [string] $ExpectPlan,
     [switch] $Timed
@@ -58,7 +62,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'EncryptionAtHost', 'AgentRegistration', 'Connect', 'App', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'EncryptionAtHost', 'AgentRegistration', 'Connect', 'DesktopUser', 'App', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
     $libPath = Join-Path $PSScriptRoot 'lib'
     foreach ($part in ($f -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
@@ -83,7 +87,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key', 'move-user')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -104,6 +108,9 @@ if (-not [string]::IsNullOrEmpty($Target) -and -not ($Verb -ceq 'key' -and $Remo
 elseif ($Verb -cne 'key' -and ($List -or $Renew -or $PSBoundParameters.ContainsKey('Name'))) {
     $argumentRefusal = "refused: switch-of-another-verb: -List, -Name and -Renew belong to stamp key, not to stamp $Verb. Nothing was read, made or sent"
 }
+elseif ($Verb -cne 'move-user' -and $PSBoundParameters.ContainsKey('To')) {
+    $argumentRefusal = "refused: switch-of-another-verb: -To belongs to stamp move-user, not to stamp $Verb. Nothing was read, made or sent"
+}
 elseif (@($List, $Remove, $Renew | Where-Object { $_ }).Count -gt 1 -or (($List -or $Remove) -and $PSBoundParameters.ContainsKey('Name'))) {
     $argumentRefusal = 'refused: key-switches: stamp key takes ONE of -List, -Remove <name or thumbprint>, -Renew; -Name goes with stamp key alone or with -Renew. Nothing was read, made or sent'
 }
@@ -120,7 +127,7 @@ function Get-CurrentStampRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $KeyArgs = @{})
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $KeyArgs = @{}, [string] $NewUser)
     # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
     # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
@@ -139,6 +146,7 @@ function Invoke-StampVerb {
             Write-RemoteSignInNote -Read (Get-RemoteSignIn -Operator $Clients.bootstrap)   # informs, never blocks
             # A6: encryption at host for this plan: the VM that exists first, then the subscription feature (lib/EncryptionAtHost.ps1).
             $encryption = Resolve-EncryptionAtHost -Clients $Clients -V $V
+            $takeover = Resolve-DesktopUserTakeover -Clients $Clients -V $V -Current $current   # whose desktop it is now (lib/DesktopUser.ps1)
             Write-SingletonPlanNotes -Graph $Clients.graph -FirstApply:($null -eq $current)
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # D1 (and review B1): the plan carries EXACTLY the variables apply will pass, from the one builder
@@ -150,7 +158,7 @@ function Invoke-StampVerb {
                 # The agent's registration (lib/AgentRegistration.ps1): a plan that would make a new token for a desktop that
                 # has registered already is made again without one.
                 foreach ($agent in $true, $false) {
-                    $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held -EncryptionAtHost ([bool] $encryption.enabled) -AgentRegistration $agent))
+                    $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held -EncryptionAtHost ([bool] $encryption.enabled) -AgentRegistration $agent -DesktopUserTakeover $takeover))
                     if (-not $agent -or -not (Test-UnneededAgentToken -Plan $plan)) { break }
                     Write-StampLog ([string] (Get-AgentRegistrationRules).plan_again_line)
                 }
@@ -178,6 +186,7 @@ function Invoke-StampVerb {
                 # The key this plan was made with: Terraform's own sign-in used it too. stamp key -Remove takes this computer's OLD key
                 # off only when the newest plan on file was made with the new one (lib/identity/Key.ps1).
                 $record['signer_thumbprint'] = [string] $identity.thumbprint
+                $record[[string] (Get-TakeoverRules).record_key] = [bool] $takeover
                 if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
@@ -216,6 +225,7 @@ function Invoke-StampVerb {
             }
             if ($plan.mode_change) { $Readback.mode_change = $plan.mode_change }
             $plannedAgent = Get-PlannedAgentRegistration -Plan $plan
+            $plannedTakeover = Get-PlannedDesktopUserTakeover -Plan $plan
             $plannedEncryption = Get-PlannedEncryptionAtHost -Plan $plan   # E2: the plan's value; a record without one refuses
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # W3 / J6 check 5: every singleton's write-once prior record is written to the state storage account and read
@@ -235,12 +245,14 @@ function Invoke-StampVerb {
                     $singletonIds += [string] $def.object_id
                 }
                 # D1: the one builder plan used too, so the plan the operator confirmed was made from these same variables.
-                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held -EncryptionAtHost $plannedEncryption -AgentRegistration $plannedAgent
+                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held -EncryptionAtHost $plannedEncryption -AgentRegistration $plannedAgent -DesktopUserTakeover $plannedTakeover
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
-                $stages = @(Get-TerraformApplyStages)
+                $stages = @(Get-DesktopUserStages -Stages @(Get-TerraformApplyStages) -Changes $plannedChanges)
+                Assert-DesktopUserMayChange -Clients $Clients -V $V -Changes $plannedChanges   # read again now, before the first change
                 # The record is written BEFORE the first stage (state 'applying'), so an apply that fails part way leaves something
                 # undo and a new plan can work from; it becomes 'applied' only when every stage has returned.
                 $record = [ordered]@{ state = 'applying'; profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
+                $record[[string] (Get-TakeoverRules).record_key] = $plannedTakeover
                 if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
                 Copy-WorkstationRecord -From $current -To $record
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
@@ -337,6 +349,10 @@ function Invoke-StampVerb {
             elseif ([bool] $KeyArgs['remove']) { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Remove-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Target ([string] $KeyArgs['target']) } | Out-Null }
             else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $KeyArgs['name']) -Renew:([bool] $KeyArgs['renew']) } | Out-Null }
         }
+        'move-user' {
+            $person = $NewUser
+            Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampMoveUser -Clients $Clients -V $V -Readback $Readback -Current $current -To $person } | Out-Null
+        }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.
             Invoke-VerifyClean -Clients $Clients -V $V -Readback $Readback
@@ -373,7 +389,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name; renew = [bool] $Renew }
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name; renew = [bool] $Renew } -NewUser $To
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     if ($timedRead) {

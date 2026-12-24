@@ -541,6 +541,8 @@ Describe 'a forgotten hyphen makes no key: a stray word or a switch of another l
         @{ line = 'plan now'; verb = 'plan'; extra = @('now'); reason = 'stray-word' }
         @{ line = 'signout now'; verb = 'signout'; extra = @('now'); reason = 'stray-word' }
         @{ line = 'signout -List'; verb = 'signout'; extra = @('-List'); reason = 'switch-of-another-verb' }
+        @{ line = 'move-user someone'; verb = 'move-user'; extra = @('someone'); reason = 'stray-word' }
+        @{ line = 'plan -To someone'; verb = 'plan'; extra = @('-To', 'someone'); reason = 'switch-of-another-verb' }
         @{ line = 'key -List -Remove x'; verb = 'key'; extra = @('-List', '-Remove', 'x'); reason = 'key-switches' }
         @{ line = 'key -Renew -Remove x'; verb = 'key'; extra = @('-Renew', '-Remove', 'x'); reason = 'key-switches' }
         @{ line = 'key -List -Name DESK-ALPHA'; verb = 'key'; extra = @('-List', '-Name', 'DESK-ALPHA'); reason = 'key-switches' }

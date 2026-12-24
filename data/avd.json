@@ -245,6 +245,8 @@
       "source": "https://learn.microsoft.com/graph/api/user-get?view=graph-rest-1.0 (GET /me?$select=id,userPrincipalName: the signed-in operator). A guest's userPrincipalName holds the marker below; a guest is refused by name.",
       "object_id_values_key": "desktop_user_object_id",
       "upn_values_key": "desktop_user_upn",
+      "previous_object_id_values_key": "desktop_user_previous_object_id",
+      "previous_upn_values_key": "desktop_user_previous_upn",
       "guest_marker": "#EXT#"
     },
     "session_host": {
@@ -254,6 +256,43 @@
       "retry_interval_seconds": 15,
       "retry_max_interval_seconds": 60,
       "timeout": "20m"
+    },
+    "takeover": {
+      "comment": "Giving the desktop to another person (stamp move-user, lib/DesktopUser.ps1). Azure refuses another user for a session host that has one unless the request carries force=true: rehearsed on a throwaway pool, 2026-12-24 (HTTP 400 without it, taken with it). What force does to an open session is not known, so nobody may have one. record_key: kept in the plan record and, after an apply, in the current record: once a desktop has changed hands the parameter stays, because taking it away would be a change of its own. The assignment is applied first, as a stage of its own.",
+      "learn": "https://learn.microsoft.com/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type (Reassign a personal desktop: PATCH with force=true) and https://learn.microsoft.com/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (force)",
+      "facts_learn": "https://learn.microsoft.com/graph/api/user-list-licensedetails?view=graph-rest-1.0 ; https://learn.microsoft.com/graph/api/userregistrationdetails-get?view=graph-rest-1.0 (isMfaRegistered; AuditLog.Read.All) ; https://learn.microsoft.com/graph/api/user-list-transitivememberof?view=graph-rest-1.0",
+      "terraform_variable": "desktop_user_takeover",
+      "record_key": "desktop_user_takeover",
+      "assign_address": "module.avd.azapi_resource_action.assign_desktop_user[0]",
+      "machine_address": "module.avd.azurerm_windows_virtual_machine.session_host",
+      "stage": "desktop-user",
+      "stage_reason": "the desktop's user first: when Azure refuses it, both roles are still the old person's",
+      "licence_plan": "WIN10_PRO_ENT_SUB",
+      "phrase": "move_user",
+      "admin_phrase": "move_user_admin",
+      "name_pattern": "^[^@\\s'\"<>&]{1,64}@[A-Za-z0-9.-]{3,255}$",
+      "facts": { "licence": "whether this person has a licence for the desktop", "mfa": "whether this person has a second factor", "roles": "whether this person has an admin role" },
+      "lines": {
+        "plan": "plan: the desktop changes hands: two role assignments are deleted and made again, and the assigned user changes. Nothing on the desktop is deleted",
+        "not_known": "move-user: not known: {fact}. Look yourself before you go on",
+        "eligible_not_read": "move-user: admin roles that are only eligible are not read here",
+        "same": "move-user: the desktop belongs to this person already; nothing to do",
+        "next": "move-user: written into the values file (the file as it was: .bak beside it). Nothing has changed in Azure yet. Next: stamp plan, then stamp apply. The way back: the same command with the old name"
+      },
+      "missing": {
+        "licence": "No licence for the desktop: give one in the Microsoft 365 admin center (the README lists which ones count) and wait some minutes.",
+        "mfa": "No second factor: they sign in once at https://aka.ms/mfasetup and add one."
+      },
+      "refusals": {
+        "name": "refused: give the new person's user name with -To, for example -To person@example.com. Exact value as it stands in Entra; never a guess",
+        "unknown": "refused: this tenant has no user with that name",
+        "guest": "refused: that is a guest; the desktop's user must be a member of this tenant",
+        "account_off": "refused: that account is switched off in Entra",
+        "not_ready": "refused: that person can't use the desktop yet. {missing} Nothing was changed",
+        "session": "refused: somebody is signed in to the desktop, or left programs open on it. Sign out there first (Start, the account's picture, Sign out); closing the window is not enough. Nothing was changed",
+        "stranger": "refused: the desktop belongs to somebody the values file does not name, now or before. Somebody changed it by hand; the stamp does not take it from them. Look at it in the Azure portal: host pool, Session hosts",
+        "unread": "refused: who has the desktop, or whether anybody is on it, could not be read, so nothing was changed"
+      }
     }
   },
   "encryption_at_host": {

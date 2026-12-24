@@ -35,9 +35,7 @@ Before you start:
 | 9a | Only if step 8 landed in the PC's own organisation instead of the stamp's tenant: report it. Learn documents a `?tenant=<tenant id>` part for this address; the stamp does not send it yet. | The exact page or error shown. | |
 | 10 | Only when you no longer need the desktop: this removes it. `pwsh ./stamp.ps1 undo`, then `pwsh ./stamp.ps1 verify-clean`, with the desktop having been used. | Undo removes the host pool although a user is assigned to its desktop. verify-clean finds nothing left but what it names as kept (and the device of step 1, again). | |
 
-Two things this run also settles, because Learn does not:
+One thing this run also settles, because Learn does not:
 
-- **A desktop that belongs to someone else.** The stamp never sends `force`. If step 4 is ever run against a session host
-  that is assigned to another user, write down what the service answered: the stamp's tests assume it refuses.
 - **How long the session host takes to appear.** The assignment waits up to the time in `data/avd.json`
   (`connect_access.session_host.timeout`) for the agent to register the host. Step 4's time says whether that is enough.

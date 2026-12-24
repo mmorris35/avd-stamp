@@ -104,6 +104,12 @@ variable "desktop_user_upn" {
   }
 }
 
+variable "desktop_user_takeover" {
+  description = "Whether the assignment carries force=true: Azure needs it when the session host has another user. Decided by the wrapper (lib/DesktopUser.ps1), which also makes sure that nobody has a session."
+  type        = bool
+  default     = false
+}
+
 variable "avd_service_principal_object_id" {
   description = "Object id of the Azure Virtual Desktop service principal in this tenant (bootstrap finds it by the app id in data/avd.json). Required when connect_access is true."
   type        = string

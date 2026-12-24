@@ -263,7 +263,9 @@ function Invoke-StampSignOut {
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
     $lines = (Get-ConnectRules).signout
     Assert-OwnAzureFolder
-    $Clients.bootstrap.SignOut()
+    # Under the run lock: a plan or an apply that is running opens and closes the state account under this very sign-in.
+    $lock = Lock-StateAccount -Account $Account -StateDir $StateDir
+    try { $Clients.bootstrap.SignOut() } finally { $lock.Dispose() }
     Write-SignedInAccount -Account $null -V $V
     Write-StampLog ([string] $lines.done)
     if ($null -eq $Current -or -not (Get-DesktopIsOn -Clients $Clients -V $V)) { return }

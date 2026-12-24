@@ -177,3 +177,9 @@ variable "agent_registration_needed" {
   type        = bool
   default     = false
 }
+
+variable "desktop_user_takeover" {
+  description = "Whether the desktop's assignment is sent with force=true, because it changes hands. The wrapper passes it on every plan and apply (TF_VAR_desktop_user_takeover, lib/DesktopUser.ps1). The default is for the runs that do not plan the desktop (the enforce stages and destroy)."
+  type        = bool
+  default     = false
+}
