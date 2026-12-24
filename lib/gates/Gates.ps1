@@ -30,6 +30,20 @@ function Get-RequiredValue {
     return [string] $V[$Key]
 }
 
+function Read-SignedInAccount {
+    # Who is signed in with the CLI, for a caller that goes on without a sign-in: @{ state; account }. 'out' only when the
+    # CLI says that nobody is; any other failure is 'unread', which says nothing about the person.
+    param([Parameter(Mandatory)] $Client)
+    try { return [ordered]@{ state = 'read'; account = (New-BootstrapAccountReader -Client $Client).GetAccount() } }
+    catch {
+        $ex = $_.Exception
+        while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+        if ($ex -is [StampRefusal] -and [string] $ex.Reason -ceq 'operator-not-signed-in') { return [ordered]@{ state = 'out'; account = $null } }
+        Write-StampLog "signed-in account: $(Get-ReadFailure -ErrorRecord $_)"
+        return [ordered]@{ state = 'unread'; account = $null }
+    }
+}
+
 function Write-SignedInAccount {
     # Who is signed in, for the page's top line: a progress event and nothing else (no log line, no read-back: it is a name).
     # The names are the CLI's own; an older CLI has no tenant name. $null for -Account: nobody is signed in.

@@ -465,6 +465,39 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         $v.line | Should -BeExactly $line
         $v.tone | Should -BeExactly $tone
     }
+    It 'a timed read that is stopped, and a start that was killed, leave no file with the name; twins: a living start''s file and any other file stay' {
+        $dir = Join-Path $TestDrive 'ui-run'; $null = New-Item -ItemType Directory -Path $dir -Force
+        $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -PassThru
+        $mine = Join-Path $dir "progress-$PID-1.jsonl"; 'you@practice.example' | Set-Content -LiteralPath $mine
+        $s = @{ run_dir = $dir; run = @{ finished = $false; quiet = $true; process = $child; progress = $mine } }
+        Stop-UiQuietRun -Session $s
+        Test-Path -LiteralPath $mine | Should -BeFalse
+        $s.run | Should -BeNullOrEmpty
+        $gone = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'exit' -PassThru; $gone.WaitForExit()
+        $alive = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -PassThru
+        try {
+            foreach ($n in "progress-$($gone.Id)-3.jsonl", "progress-$($alive.Id)-3.jsonl", "progress-$PID-2.jsonl", 'progress-notes.jsonl') { 'x' | Set-Content -LiteralPath (Join-Path $dir $n) }
+            Remove-UiOldProgress -Session $s
+            @(Get-ChildItem -LiteralPath $dir -File | ForEach-Object Name | Sort-Object) | Should -Be (@("progress-$($alive.Id)-3.jsonl", "progress-$PID-2.jsonl", 'progress-notes.jsonl') | Sort-Object)
+        } finally { $alive.Kill() }
+    }
+    It 'once the sign-in has run out, a read that still finds the account does not bring it back; twin: an action that needed the sign-in does' {
+        $dir = Join-Path $TestDrive 'ui-signin'; $null = New-Item -ItemType Directory -Path $dir -Force
+        $end = { param($S, [string] $Action, [int] $Exit, [string[]] $Lines)
+            $f = Join-Path $dir 'p.jsonl'; $Lines | Set-Content -LiteralPath $f
+            $row = (Get-UiActions)[$Action]
+            Complete-UiRun -Session $S -Run @{ action = $Action; verb = $row.verb; quiet = $row.Contains('quiet'); view = ''; build_kind = ''; planned = @(); replaced = @(); progress = $f } -Exit $Exit }
+        $account = '{"utc":"2026-01-01T00:00:00Z","kind":"account","id":"operator","state":"in","seconds":0,"user":"a@b.example","tenant":"B","other_user":false}'
+        $s = @{ state_dir = $dir; run_dir = $dir; practice = $false; signin = 'unknown'; account = $null; last = $null; notice = $null; notice_for = ''; card = $null; soon = $null; run = $null; plan = $null; build = $null }
+        & $end $s 'status-timed' 0 @($account)
+        $s.signin | Should -Be 'in'
+        & $end $s 'plan' 2 @($account, '{"utc":"2026-01-01T00:00:00Z","kind":"end","id":"plan","state":"failed","seconds":1,"reason":"operator-not-signed-in"}')
+        $s.signin | Should -Be 'out'
+        & $end $s 'status-timed' 0 @($account)
+        "$($s.signin): $((Get-UiAccountView -Session $s).line)" | Should -Be 'out: Not signed in'
+        & $end $s 'signin' 0 @($account)
+        "$($s.signin): $((Get-UiAccountView -Session $s).line)" | Should -Be 'in: Signed in as a@b.example, B'
+    }
     It 'the power word picks the words on the Connect button and whether Stop is there; a word the page does not know gets the default' {
         $view = { param($Value) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @([ordered]@{ id = 'power'; label = 'x'; value = $Value; text = 'y'; read_utc = $null; reason = $null }) } }).power }
         foreach ($row in @('running', 'Connect', $true), @('stopped', 'Start and connect', $true), @('deallocated', 'Start and connect', $false), @('no-evidence', 'Connect', $false)) {
@@ -1006,8 +1039,8 @@ Describe 'the page in a real browser' {
     It 'back at the window the status is read at once; twin: not twice within five seconds' {
         Wait-Here "$Sentence.startsWith('Your desktop is')"
         $null = Invoke-Here "window.asked = []; const old = window.fetch; window.fetch = (a, b) => { if (b && b.body) { asked.push(b.body); } return old(a, b); }"
-        Start-Sleep -Seconds 6
-        $null = Invoke-Here "asked.length = 0; window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'))"
-        Invoke-Here 'asked.join()' | Should -Be '{"action":"status-front"}'
+        # A timed read of its own may have gone out just before, so it tries until the five seconds are over; two events each time.
+        Wait-Here "(window.dispatchEvent(new Event('focus')), window.dispatchEvent(new Event('focus')), asked.filter(a => a.includes('status-front')).length > 0)" -Seconds 30
+        Invoke-Here "asked.filter(a => a.includes('status-front')).join()" | Should -Be '{"action":"status-front"}'
     }
 }

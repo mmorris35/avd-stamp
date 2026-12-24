@@ -37,6 +37,9 @@ Describe 'the log: local for the person, UTC in what is kept' {
         $shown | Should -Match ([regex]::Escape("heartbeat before $(Format-PersonTime -Time (Get-Utc '2026-01-02T03:04:05.678Z')), now none"))
         $kept | Should -Match '^\[stamp \d\d:\d\d:\d\dZ\] heartbeat before 2026-01-02T03:04:05\.6780000Z, now none$'
     }
+    It 'a time that can''t be stays as it is and ends nothing' {
+        Convert-LineTimes -Line 'at 2026-02-30T10:00Z and 2026-01-01T99:00:00Z' | Should -BeExactly 'at 2026-02-30T10:00Z and 2026-01-01T99:00:00Z'
+    }
     It 'no script of the page works out a time' {
         Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' 'ui.js') -Raw | Should -Not -Match 'toLocale|new Date\(|Intl\.|getHours'
     }

@@ -447,7 +447,8 @@ function Stop-UiQuietRun {
     param([Parameter(Mandatory)] $Session)
     $run = $Session.run
     if ($null -eq $run -or $run.finished -or -not $run.quiet) { return }
-    try { if (-not $run.process.HasExited) { $run.process.Kill($true) } } catch { Write-Debug 'the timed read had already ended' }
+    try { if (-not $run.process.HasExited) { $run.process.Kill($true); $null = $run.process.WaitForExit(5000) } } catch { Write-Debug 'the timed read had already ended' }
+    Remove-Item -LiteralPath $run.progress -Force -ErrorAction SilentlyContinue   # it can hold the signed-in name
     try { $run.process.Dispose() } catch { Write-Debug 'dispose' }
     $run.finished = $true
     $Session.run = $null
@@ -543,11 +544,14 @@ function Complete-UiRun {
         if (Test-Path -LiteralPath $path -PathType Leaf) { try { $readback = Read-JsonFile $path } catch { $readback = $null } }
     }
     $who = @($events | Where-Object { [string] $_.kind -eq 'account' }) | Select-Object -Last 1
-    if ($null -ne $who) {
+    # The CLI still names an account whose sign-in has run out. So "not signed in" is lifted only by the good end of an action
+    # that needed the sign-in, never by a read.
+    $proved = ($result -eq 'ok' -and $a.ContainsKey('proves_sign_in') -and [bool] $a.proves_sign_in)
+    if ($null -ne $who -and ($proved -or [string] $who.state -ceq 'out' -or [string] $Session.signin -cne 'out')) {
         $Session.signin = [string] $who.state
         $Session.account = @{ user = [string] $who['user']; tenant = [string] $who['tenant']; other_user = [bool] $who['other_user'] }
     }
-    if ($result -eq 'ok' -and $a.ContainsKey('proves_sign_in') -and [bool] $a.proves_sign_in) { $Session.signin = 'in' }
+    if ($proved) { $Session.signin = 'in' }
     if ($result -eq 'refused' -and $d.signin.refusals.ContainsKey($refusal)) { $Session.signin = [string] $d.signin.refusals[$refusal] }
     if ([string] $Run.view -in 'card', 'build' -and -not $Run.quiet -or $a.ContainsKey('soon')) { $Session.soon = [System.Diagnostics.Stopwatch]::StartNew() }
     switch ([string] $Run.view) {
@@ -768,6 +772,17 @@ function Get-UiWindowNews {
     return ''
 }
 
+function Remove-UiOldProgress {
+    # Progress files an earlier start left behind (it was killed in the middle of a run): one can hold the signed-in name. The
+    # same rule as for its window folder: only when no process has its number any more, and never this start's own.
+    param([Parameter(Mandatory)] $Session)
+    if (-not (Test-Path -LiteralPath $Session.run_dir)) { return }
+    foreach ($file in @(Get-ChildItem -LiteralPath $Session.run_dir -File -Filter 'progress-*.jsonl')) {
+        if ($file.Name -notmatch '^progress-(\d+)-\d+\.jsonl$' -or [int] $Matches[1] -eq $PID) { continue }
+        if ($null -eq (Get-Process -Id ([int] $Matches[1]) -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Remove-UiOldProfile {
     # A window folder an earlier start left behind (its PowerShell window was closed with the X): deleted when no process has
     # its number any more. Never the folder of a start that may still be alive.
@@ -802,6 +817,7 @@ function Start-UiServer {
     $address = New-UiAddress -Session $Session
     $open = -not $NoBrowser
     Remove-UiOldProfile -Session $Session
+    Remove-UiOldProgress -Session $Session
     $show = {
         # The address is printed only when the page has no window of its own: it works once, so a second try with it fails.
         param([string] $Address, [string] $Words)

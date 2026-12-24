@@ -61,9 +61,12 @@ function Format-PersonTime {
 }
 
 function Convert-LineTimes {
-    # A line for a person: every UTC time in it (2026-12-24T20:12:03Z) becomes that person's time.
+    # A line for a person: every UTC time in it (2026-12-24T20:12:03Z) becomes that person's time. What only looks like a time
+    # stays as it is: a log line never ends a run.
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Line)
-    return [regex]::Replace($Line, '\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z', { param($m) Format-PersonTime -Time ([datetime]::Parse($m.Value, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)) })
+    return [regex]::Replace($Line, '\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z', { param($m)
+            $time = [datetime]::MinValue
+            if ([datetime]::TryParse($m.Value, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref] $time)) { Format-PersonTime -Time $time } else { $m.Value } })
 }
 
 function Write-StampLog {
