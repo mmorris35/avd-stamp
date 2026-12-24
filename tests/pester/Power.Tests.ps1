@@ -43,7 +43,7 @@ Describe 'stamp stop' {
         (& $row 'desktop_ready').text | Should -Be 'Not while it is off' -Because 'the service still says Available from before'
         (Read-FakeState).session_host.status | Should -Be 'Available'
         $card.connect_ready.ready | Should -BeTrue -Because 'connect starts it'
-        $r.output | Should -Match 'the disk still costs a little'
+        $r.output | Should -Match 'Small costs stay: the disk and a little storage'
         $r.output | Should -Not -Match ([regex]::Escape([string] $V.desktop_user_upn))
     }
     It 'twin: no answer to the question, nothing is asked of Azure' {
@@ -66,10 +66,11 @@ Describe 'stamp stop' {
         (Invoke-Power stop).why | Should -Be ''
         $Picked | Should -Be $phrase
     }
-    It 'a desktop shut down from inside Windows is still charged for: the same stop ends that' {
+    It 'a desktop shut down from inside Windows is still charged for: the same stop ends that, and asks nothing' {
         Reset-World -Power 'stopped' -HostStatus 'Shutdown'
         $r = Invoke-Power stop
         $r.why | Should -Be ''; $r.power | Should -Be 'deallocated'
+        $Asked | Should -BeFalse -Because 'nobody has work open on a machine that is off'
         @(Get-Posts) | Should -Be @('POST vm deallocate')
     }
     It 'already deallocated: ends well, asks nothing and sends nothing' {

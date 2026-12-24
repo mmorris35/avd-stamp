@@ -92,6 +92,55 @@ BeforeAll {
         if ($log -match 'read-back (?<root>.+?)[\\/]state[\\/]readback[\\/]') { return $Matches['root'] }
         throw 'no read-back path in the log yet'
     }
+    function Start-TestBrowser {
+        # A real browser without a window on the page, driven through its own debugging port: what a click does, what is in
+        # view and what has the focus can't be seen over HTTP. $null when this PC has none (never in CI: there it must exist).
+        param($Ui)
+        $found = @(
+            @($env:STAMP_TEST_BROWSER) + @('google-chrome', 'chromium', 'chromium-browser', 'msedge' | ForEach-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object Source }) +
+            @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+        if ($found.Count -eq 0) { if ($env:CI) { throw 'no browser on this runner: the page cannot be tested' }; return $null }
+        $folder = Join-Path ([System.IO.Path]::GetTempPath()) ('stamp-browser-' + [guid]::NewGuid().ToString('N'))
+        $si = [System.Diagnostics.ProcessStartInfo]::new($found[0]); $si.UseShellExecute = $false; $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
+        foreach ($a in '--headless=new', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0', "--user-data-dir=$folder", '--window-size=1000,700', $Ui.Address) { $si.ArgumentList.Add($a) }
+        $b = [pscustomobject]@{ Process = [System.Diagnostics.Process]::Start($si); Folder = $folder; Socket = [System.Net.WebSockets.ClientWebSocket]::new(); Id = 0 }
+        $b.Process.BeginErrorReadLine(); $b.Process.BeginOutputReadLine()
+        $until = [datetime]::UtcNow.AddSeconds(60); $page = $null
+        while ($null -eq $page -and [datetime]::UtcNow -lt $until) {
+            Start-Sleep -Milliseconds 200
+            try {
+                $port = @(Get-Content -LiteralPath (Join-Path $folder 'DevToolsActivePort') -ErrorAction Stop)[0]
+                $page = @($Ui.Client.GetStringAsync("http://127.0.0.1:$port/json/list").GetAwaiter().GetResult() | ConvertFrom-Json | Where-Object { $_.type -eq 'page' -and $_.url -like "$($Ui.Origin)*" -and $_.url -notlike '*?t=*' })[0]
+            } catch { $page = $null }
+        }
+        if ($null -eq $page) { throw 'the browser did not show the page' }
+        $null = $b.Socket.ConnectAsync([uri] $page.webSocketDebuggerUrl, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        return $b
+    }
+    function Stop-TestBrowser { param($Browser) if ($null -ne $Browser) { $Browser.Socket.Dispose(); try { $Browser.Process.Kill($true); $null = $Browser.Process.WaitForExit(5000) } catch { Write-Debug 'already ended' }; Remove-Item -LiteralPath $Browser.Folder -Recurse -Force -ErrorAction SilentlyContinue } }
+    function Invoke-Page {
+        # Runs one expression in the page and returns its value.
+        param($Browser, [Parameter(Mandatory)][string] $Js)
+        $Browser.Id++
+        $none = [Threading.CancellationToken]::None
+        $ask = @{ id = $Browser.Id; method = 'Runtime.evaluate'; params = @{ expression = $Js; returnByValue = $true; awaitPromise = $true; userGesture = $true } } | ConvertTo-Json -Depth 5 -Compress
+        $null = $Browser.Socket.SendAsync([ArraySegment[byte]]::new([Text.Encoding]::UTF8.GetBytes($ask)), 'Text', $true, $none).GetAwaiter().GetResult()
+        $buffer = [byte[]]::new(65536)
+        while ($true) {
+            $all = [System.IO.MemoryStream]::new()
+            do { $r = $Browser.Socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $none).GetAwaiter().GetResult(); $all.Write($buffer, 0, $r.Count) } until ($r.EndOfMessage)
+            $answer = [Text.Encoding]::UTF8.GetString($all.ToArray()) | ConvertFrom-Json -AsHashtable
+            if ($answer['id'] -ne $Browser.Id) { continue }
+            if ($answer.result.ContainsKey('exceptionDetails')) { throw "the page: $($answer.result.exceptionDetails | ConvertTo-Json -Depth 5 -Compress)" }
+            return $answer.result.result['value']
+        }
+    }
+    function Wait-Page {
+        param($Browser, [Parameter(Mandatory)][string] $Js, [int] $Seconds = 60)
+        $until = [datetime]::UtcNow.AddSeconds($Seconds)
+        while ([datetime]::UtcNow -lt $until) { if (Invoke-Page -Browser $Browser -Js "!!($Js)") { return }; Start-Sleep -Milliseconds 150 }
+        throw "waited for: $Js. The page: $((Invoke-Page -Browser $Browser -Js 'document.body.innerText') -replace '\s*\n\s*', ' | ')"
+    }
     function Edit-UiFakeState { param($Ui, [scriptblock] $Edit) $f = Join-Path (Get-UiWorldRoot -Ui $Ui) 'fake' 'fake-state.json'; $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json -AsHashtable -Depth 16; & $Edit $s; [System.IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 16)) }
 }
 
@@ -395,6 +444,27 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         $types.Count | Should -Be 3
         foreach ($type in $types) { $Data.check.kinds.ContainsKey($type) | Should -BeTrue -Because $type }
     }
+    It 'after a change the page asks for the status every 15 seconds for some minutes, then every minute again' {
+        $s = @{ soon = $null }
+        Get-UiReadSeconds -Session $s | Should -Be 60
+        $s.soon = [pscustomobject]@{ Elapsed = [timespan]::FromMinutes(4) }
+        Get-UiReadSeconds -Session $s | Should -Be 15
+        $s.soon = [pscustomobject]@{ Elapsed = [timespan]::FromMinutes(6) }
+        Get-UiReadSeconds -Session $s | Should -Be 60
+    }
+    It 'the line about the sign-in: <why>' -ForEach @(
+        @{ why = 'nothing read yet'; state = 'unknown'; account = $null; line = 'Not checked yet who is signed in'; tone = '' }
+        @{ why = 'the right account'; state = 'in'; account = @{ user = 'a@b.example'; tenant = 'B'; other_user = $false }; line = 'Signed in as a@b.example, B'; tone = '' }
+        @{ why = 'an older Azure CLI without the tenant''s name'; state = 'in'; account = @{ user = 'a@b.example'; tenant = ''; other_user = $false }; line = 'Signed in as a@b.example'; tone = '' }
+        @{ why = 'not the desktop''s user'; state = 'in'; account = @{ user = 'a@b.example'; tenant = 'B'; other_user = $true }; line = 'Signed in as a@b.example, B. The desktop belongs to another account.'; tone = 'warn' }
+        @{ why = 'another tenant'; state = 'wrong'; account = @{ user = 'a@c.example'; tenant = 'C'; other_user = $true }; line = 'Signed in as a@c.example, C. That is not the tenant or subscription this desktop belongs to'; tone = 'warn' }
+        @{ why = 'nobody'; state = 'out'; account = @{ user = ''; tenant = ''; other_user = $false }; line = 'Not signed in'; tone = '' }
+        @{ why = 'signed out since: the old name is gone'; state = 'out'; account = @{ user = 'a@b.example'; tenant = 'B'; other_user = $false }; line = 'Not signed in'; tone = '' }
+    ) {
+        $v = Get-UiAccountView -Session @{ signin = $state; account = $account }
+        $v.line | Should -BeExactly $line
+        $v.tone | Should -BeExactly $tone
+    }
     It 'the power word picks the words on the Connect button and whether Stop is there; a word the page does not know gets the default' {
         $view = { param($Value) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @([ordered]@{ id = 'power'; label = 'x'; value = $Value; text = 'y'; read_utc = $null; reason = $null }) } }).power }
         foreach ($row in @('running', 'Connect', $true), @('stopped', 'Start and connect', $true), @('deallocated', 'Start and connect', $false), @('no-evidence', 'Connect', $false)) {
@@ -416,14 +486,15 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         $view = { param($Changes, [bool] $Lost) Get-UiPlanView -Session @{ values_path = '/none'; plan = @{ run_id = 'x'; shown = $false; desktop_lost = $Lost; changes = @($Changes) } } }
         $vm = 'module.avd.azurerm_windows_virtual_machine.session_host'
         $v = & $view @(@{ address = $vm; action = 'replace' }, @{ address = 'module.avd.azurerm_subnet.x'; action = 'create' }) $true
-        $v.line | Should -Be 'This plan will make or change 1 thing.'
+        $v.line | Should -Be 'This plan will make 1 new thing.'
         (@($v.groups | ForEach-Object { [int] $_.count }) | Measure-Object -Sum).Sum | Should -Be 1 -Because 'the groups add up to the number'
         $v.warning | Should -Be 'This replaces your desktop. Everything on it is deleted.'
         $v.build_label | Should -Be 'Go on without this desktop'
         "$($v.removals[0].label): $($v.removals[0].word), $($v.removals[0].tone)" | Should -Be 'The desktop (virtual machine): Deleted and made again, warn'
         # the normal update of an existing stamp: nothing alarming
         $u = & $view @(@{ address = 'module.avd.azurerm_virtual_desktop_host_pool.this'; action = 'update' }, @{ address = 'module.intune.msgraph_resource.compliance["old"]'; action = 'delete' }, @{ address = 'module.intune.msgraph_resource.compliance["new"]'; action = 'create' }) $false
-        $u.line | Should -Be 'This plan will make or change 2 things.'
+        $u.line | Should -Be 'This plan will make 1 new thing and change 1 thing.'
+        @($u.named | ForEach-Object { "$($_.label): $($_.word)" }) | Should -Be @('Desktop pool: Changes', 'Device rule set 2: New')
         $u.warning | Should -Be ''
         $u.build_label | Should -Be 'Build it'
         @($u.removals | ForEach-Object { "$($_.word), $($_.tone)" }) | Should -Be @('Swapped for a new one, info')
@@ -638,11 +709,13 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $r.Status | Should -Be 409
         $r.Json.message | Should -Be 'Make a plan and look at it first.'
     }
-    It 'sign in: signed in, right tenant, and no name' {
+    It 'sign in: signed in, right tenant; the top line says who and where, the log does not' {
         (Start-UiAction -Ui $ui -Action 'signin').Status | Should -Be 202
         $s = (Wait-UiState -Ui $ui -State 'nothing_built', 'problem')[-1]
         $s.state | Should -Be 'nothing_built'
         $s.signin.text | Should -Be 'Signed in, to the right tenant.'
+        $s.account.line | Should -Be 'Signed in as you@practice.example, Practice Company'
+        (Send-Ui -Ui $ui -Path '/api/log' -NoRecord).Text | Should -Not -Match 'practice\.example|Practice Company'
         $s.button.action | Should -Be 'plan'
     }
     It 'plan: how many things, grouped in plain words, and the settings used' {
@@ -651,10 +724,12 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s.state | Should -Be 'planned'
         $s.plan.made | Should -BeTrue
         $s.plan.total | Should -BeGreaterThan 10
-        $s.plan.line | Should -Be "This plan will make or change $($s.plan.total) things."
+        $s.plan.line | Should -Be "This plan will make $($s.plan.total) new things."
+        @($s.plan.named).Count | Should -Be 0 -Because 'so many are shown by group'
         (@($s.plan.groups | ForEach-Object { [int] $_.count }) | Measure-Object -Sum).Sum | Should -Be $s.plan.total
         @($s.plan.groups | ForEach-Object { $_.label }) | Should -Be @('Desktop', 'Sign-in rules', 'Device rules')
         @($s.plan.settings | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Region=eastus', "Desktop size=the stamp's standard size", 'Profile=personal-research')
+        @((Send-Ui -Ui $ui -Path '/api/log' -NoRecord).Json.lines | Where-Object { $_ -like '--- *' })[-1] | Should -Match '^--- Making the plan, [A-Z][a-z]{2} [A-Z][a-z]{2} \d+, \d+:\d\d:\d\d( [AP]M)? ---$'
         $script:total = [int] $s.plan.total
     }
     It 'saying no at the confirmation is not a problem: the page stays where it was, with one line' {
@@ -747,6 +822,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         (Get-UiNow -Ui $ui).desktop.power.stop | Should -BeTrue
         (Start-UiAction -Ui $ui -Action 'stop').Status | Should -Be 202
         $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        "$($s.sentence) $($s.running.title)" | Should -Be 'Waiting for your answer. Nothing has changed yet. The question is below'
         $s.confirm.button | Should -Be 'Yes, turn it off'
         ($s.confirm.about -join ' ') | Should -Match '^Someone is signed in to the desktop, or left programs open on it\.'
         (Send-Ui -Ui $ui -Path '/api/confirm' -Method 'POST' -Body '{}' -Origin $ui.Origin).Status | Should -Be 200
@@ -755,6 +831,16 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($all | ForEach-Object { if ($_.running) { $_.running.title } }) | Should -Contain 'Turning the desktop off. This takes a few minutes'
         $all[-1].notice | Should -Match '^The desktop was turned off\.'
         "$($all[-1].button.label) $($all[-1].desktop.power.stop)" | Should -Be 'Start and connect False'
+        $all[-1].read_seconds | Should -Be 15
+        $all[-1].checked | Should -Match '^Checked \d+ s ago$'
+        @($all[-1].desktop.rows)[0].when | Should -Match '^read .*\d:\d\d:\d\d( [AP]M)?$'
+        # A quiet read that finds the same desktop leaves the line; one that finds another desktop takes it away.
+        $quiet = { $null = Start-UiAction -Ui $ui -Action 'status-timed'; $until = [datetime]::UtcNow.AddSeconds(60); $sawIt = $false; do { $n = Get-UiNow -Ui $ui; if ($n.checked -eq 'Checking now') { $sawIt = $true }; Start-Sleep -Milliseconds 50 } until (($sawIt -and $n.checked -ne 'Checking now') -or [datetime]::UtcNow -gt $until); $n }
+        (& $quiet).notice | Should -Match '^The desktop was turned off\.'
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.vm.power_state = 'running' }
+        (& $quiet).notice | Should -BeNullOrEmpty
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.vm.power_state = 'deallocated' }
+        $null = & $quiet
         (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202
         $all = @(Wait-UiState -Ui $ui -State 'ready', 'problem')
         $all[-1].state | Should -Be 'ready'
@@ -852,5 +938,76 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $all | Should -Not -Match '[\\/]tmp[\\/]|stamp-practice-|AppData' -Because 'no path leaves either'
         $log = (Send-Ui -Ui $ui -Path '/api/log' -NoRecord).Text
         $log | Should -Match 'example\.onmicrosoft\.com' -Because 'the scan can find it: the log holds the fake tenant''s domain'
+    }
+}
+
+Describe 'the page in a real browser' {
+    BeforeAll {
+        $script:ui = Start-TestUi -DelayMs 20
+        $script:ui | Add-Member -NotePropertyName CookieName -NotePropertyValue ([string] $Data.security.cookie_name)
+        $script:web = Start-TestBrowser -Ui $ui
+        function Invoke-Here { param([string] $Js) Invoke-Page -Browser $web -Js $Js }
+        function Wait-Here { param([string] $Js, [int] $Seconds = 60) Wait-Page -Browser $web -Js $Js -Seconds $Seconds }
+        $script:Sentence = "document.getElementById('sentence').textContent"
+        $script:Press = { param([string] $Label) Wait-Here "Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === '$Label' && b.getAttribute('aria-disabled') !== 'true')"; $null = Invoke-Here "Array.from(document.querySelectorAll('button')).filter(b => b.textContent.trim() === '$Label' && b.getAttribute('aria-disabled') !== 'true')[0].click()" }
+    }
+    AfterAll { Stop-TestBrowser -Browser $script:web; Stop-TestUi -Ui $script:ui }
+    BeforeEach { if ($null -eq $web) { Set-ItResult -Skipped -Because 'this PC has no browser the test knows' } }
+    It 'on the first screen, before anything is pressed: who is signed in' {
+        Wait-Here "document.getElementById('account').textContent === 'Signed in as you@practice.example, Practice Company'"
+    }
+    It 'the log: nothing new, nothing touched; the end is followed; a person who scrolled up stays there, and a marked text stays marked' {
+        & $Press 'Make a plan'
+        Wait-Here "$Sentence.startsWith('The plan is ready')"
+        $null = Invoke-Here "Array.from(document.querySelectorAll('nav button'))[1].click(); document.getElementById('log').open = true"
+        Wait-Here "document.getElementById('logtext').textContent.includes('Making the plan')"
+        $box = "document.getElementById('logtext')"
+        $gap = "$box.scrollHeight - $box.scrollTop - $box.clientHeight"
+        Invoke-Here "$box.scrollHeight - $box.clientHeight" | Should -BeGreaterThan 100 -Because 'the box is longer than what it shows, or this test proves nothing'
+        Invoke-Here $gap | Should -BeLessThan 12
+        Invoke-Here "new Promise(done => { let n = 0; const o = new MutationObserver(m => { n += m.length; }); o.observe($box, { childList: true, characterData: true, subtree: true }); setTimeout(() => { o.disconnect(); done(n); }, 3500); })" | Should -Be 0 -Because 'three draws came and nothing was new'
+        $before = [int] (Invoke-Here "$box.textContent.length")
+        & $Press 'Make a new plan'
+        Wait-Here "$box.textContent.length > $before && $Sentence.startsWith('The plan is ready')"
+        Start-Sleep -Milliseconds 1500
+        Invoke-Here $gap | Should -BeLessThan 12 -Because 'the box was at the end, so it follows'
+        $null = Invoke-Here "$box.scrollTop = 40; const r = document.createRange(); r.setStart($box.firstChild, 0); r.setEnd($box.firstChild, 9); getSelection().removeAllRanges(); getSelection().addRange(r);"
+        $marked = Invoke-Here 'getSelection().toString()'
+        $before = [int] (Invoke-Here "$box.textContent.length")
+        $null = Invoke-Here "fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'plan' }) })"
+        Wait-Here "$box.textContent.length > $before && $Sentence.startsWith('The plan is ready')"
+        Invoke-Here "$box.scrollTop" | Should -Be 40
+        Invoke-Here 'getSelection().toString()' | Should -Be $marked
+    }
+    It 'Copy says that it copied' {
+        & $Press 'Copy'
+        Wait-Here "document.getElementById('logcopy').textContent === 'Copied'" -Seconds 2
+        Wait-Here "document.getElementById('logcopy').textContent === 'Copy'" -Seconds 10
+    }
+    It 'a question comes up at the button that asked it, in view, with the focus on its answer, and that button looks pressed' {
+        $null = Invoke-Here "document.getElementById('log').open = false"
+        $null = Invoke-Here "Array.from(document.querySelectorAll('nav button'))[2].click()"
+        & $Press 'Build it'
+        Wait-Here "$Sentence === 'Waiting for your answer.'"
+        & $Press 'Yes, build it'
+        Wait-Here "$Sentence.startsWith('Your desktop is')" -Seconds 120
+        $null = Invoke-Here "Array.from(document.querySelectorAll('nav button'))[4].click()"
+        Wait-Here "document.querySelector('[data-action=stop]') && document.querySelector('[data-action=stop]').getAttribute('aria-disabled') !== 'true'"
+        Wait-Here "/^Checked \d+ s ago$/.test(document.getElementById('checked').textContent)"
+        $null = Invoke-Here "document.body.style.paddingBottom = '1500px'; window.scrollTo(0, 1200); document.querySelector('[data-action=stop]').click()"
+        Wait-Here "$Sentence === 'Waiting for your answer.' && !document.getElementById('confirm').hidden"
+        $c = "document.getElementById('confirm')"
+        Invoke-Here "$c.contains(document.activeElement) && document.activeElement.textContent" | Should -Be 'Yes, turn it off'
+        Invoke-Here "$c.getBoundingClientRect().top >= 0 && $c.getBoundingClientRect().bottom <= innerHeight" | Should -BeTrue
+        Invoke-Here "$c.previousElementSibling.querySelector('.pressed').textContent" | Should -Be 'Stop'
+        & $Press 'Not now'
+        Wait-Here "$c.hidden"
+    }
+    It 'back at the window the status is read at once; twin: not twice within five seconds' {
+        Wait-Here "$Sentence.startsWith('Your desktop is')"
+        $null = Invoke-Here "window.asked = []; const old = window.fetch; window.fetch = (a, b) => { if (b && b.body) { asked.push(b.body); } return old(a, b); }"
+        Start-Sleep -Seconds 6
+        $null = Invoke-Here "asked.length = 0; window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'))"
+        Invoke-Here 'asked.join()' | Should -Be '{"action":"status-front"}'
     }
 }

@@ -307,7 +307,7 @@ Describe 'off again, looking, and stamp undo' {
         $r = Invoke-Stamp -Verb app -Values $world.values
         $r.exit | Should -Be 0 -Because $r.output
         $r.output | Should -Match 'Example Tool: in Intune 1\.2\.0 \(required\); on the desktop: 1\.2\.0'
-        $r.output | Should -Match "id $((Read-FakeState).win32_apps[0].id), changed .*2026.*, device group $($V.device_group_id)"
+        $r.output | Should -Match "id $((Read-FakeState).win32_apps[0].id), changed .*\d:\d\d:\d\d.*, device group $($V.device_group_id)"
         @(Get-Calls '*app*').Count | Should -Be 0
     }
     It 'undo takes it out of Intune, or it would land on the next desktop; verify-clean counts one that is left' {

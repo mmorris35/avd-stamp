@@ -3,7 +3,7 @@
 # decides nothing (R2): every label, order, tone, state sentence, allowed action and refusal text is data/ui.json, and
 # everything it shows comes from what a verb wrote: the progress events (stamp.ps1 -Progress), the read-back and the plan
 # record. It hands the page only the fields data/ui.json names (R4): no user name, domain or id leaves through any answer
-# except the log view, which says so.
+# except the log view, which says so, and the line that says who is signed in (Get-UiAccountView).
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot '..' 'assertion-endpoint' 'AssertionEndpoint.ps1')   # the loopback pattern: Get-FreeLoopbackPort, New-RunToken
 
@@ -41,7 +41,7 @@ function New-UiSession {
         values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; run_dir = (Join-Path $stateDir 'ui')
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
-        signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; removed = $false
+        signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; soon = $null
         window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
     }
 }
@@ -72,6 +72,38 @@ function Format-UiTime {
     $s = [int] [math]::Max(0, [math]::Floor($Seconds))
     if ($s -lt 60) { return "$s s" }
     return ('{0} min {1:00} s' -f [int] [math]::Floor($s / 60), ($s % 60))
+}
+
+function Get-UiCardWord {
+    # What the desktop's card says in one word: when it changes, a line about an earlier act is out of date.
+    param([AllowNull()] $Card)
+    if ($null -eq $Card) { return '' }
+    return "$([string] $Card.power.state) $([bool] $Card.ready)"
+}
+
+function Get-UiReadSeconds {
+    # How often the page asks for a timed read now: more often for some minutes after a change.
+    param([Parameter(Mandatory)] $Session)
+    $d = (Get-UiData).desktop
+    if ($null -ne $Session.soon -and $Session.soon.Elapsed.TotalMinutes -lt [double] $d.soon_minutes) { return [int] $d.soon_seconds }
+    return [int] $d.refresh_seconds
+}
+
+function Get-UiAccountView {
+    # The top line about the sign-in, from the newest account event. The one answer that holds a name.
+    param([Parameter(Mandatory)] $Session)
+    $d = (Get-UiData).signin
+    $a = $Session.account
+    $state = [string] $Session.signin
+    if ($null -eq $a -or [string]::IsNullOrEmpty([string] $a.user)) {
+        if ($state -in 'in', 'wrong') { return [ordered]@{ line = [string] $d.states[$state].text; tone = [string] $d.account[$state].tone } }
+        return [ordered]@{ line = [string] $d.account[$state].line; tone = [string] $d.account[$state].tone }
+    }
+    $who = $(if ($a.tenant) { ([string] $d.who).Replace('{user}', [string] $a.user).Replace('{tenant}', [string] $a.tenant) } else { [string] $a.user })
+    $line = ([string] $d.account[$state].line).Replace('{who}', $who)
+    $tone = [string] $d.account[$state].tone
+    if ($state -eq 'in' -and $a.other_user) { $line += ". $([string] $d.other_user)"; $tone = 'warn' }
+    return [ordered]@{ line = $line; tone = $tone }
 }
 
 function Read-UiEvents {
@@ -138,7 +170,7 @@ function Get-UiPlanView {
     $made = @($Session.plan.changes | Where-Object { [string] $_.action -eq 'create' } | ForEach-Object { & $bare ([string] $_.address) })
     for ($i = 0; $i -lt $items.Count; $i++) {
         $change = @($Session.plan.changes)[$i]
-        if (-not $d.removal_actions.ContainsKey([string] $change.action)) { $kept += , $items[$i]; continue }
+        if (-not $d.removal_actions.ContainsKey([string] $change.action)) { $kept += , ([ordered]@{ group = $items[$i].group; name = $items[$i].name; does = $(if ([string] $change.action -eq 'create') { 'make' } else { 'change' }) }); continue }
         $row = $(if ([string] $change.action -eq 'delete' -and (& $bare ([string] $change.address)) -cin @($d.swappable) -and (& $bare ([string] $change.address)) -cin $made) { $d.swapped } else { $d.removal_actions[[string] $change.action] })
         $label = [string] $items[$i].name
         if ((& $bare ([string] $change.address)) -ceq [string] $d.rule_address -and [string] $change.address -match '\["([^"]+)"\]$') {
@@ -152,10 +184,15 @@ function Get-UiPlanView {
             if ($n -gt 0) { [ordered]@{ label = [string] $g.label; count = $n } }
         })
     $total = $kept.Count
+    $parts = @(foreach ($does in 'make', 'change') {
+            $n = @($kept | Where-Object { $_.does -ceq [string] $does }).Count
+            if ($n -eq 1) { [string] $d.count_parts[$does].one } elseif ($n -gt 1) { ([string] $d.count_parts[$does].many).Replace('{n}', [string] $n) }
+        })
+    $named = @(if ($total -le [int] $d.name_up_to) { foreach ($k in $kept) { [ordered]@{ label = [string] $k.name; word = [string] $d.name_words[$k.does] } } })
     $lost = [bool] $Session.plan.desktop_lost
     # D4: Build is offered only for a plan this page has shown. 'Shown' means that it was in an answer to the page.
     $Session.plan.shown = $true
-    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); line = $(if ($total -eq 1) { [string] $d.count_line_one } elseif ($total -gt 0) { ([string] $d.count_line).Replace('{total}', [string] $total) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
+    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); named = @($named); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{parts}', ($parts -join [string] $d.count_and)) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
 }
 
 function Get-UiBuildView {
@@ -261,7 +298,7 @@ function Get-UiCardView {
     }
     $word = [string] (@($rows | Where-Object { [string] $_['id'] -ceq 'power' } | ForEach-Object { $_['value'] }) | Select-Object -First 1)
     $power = $(if ($word -and $d.power.ContainsKey($word)) { $d.power[$word] } else { $d.power.default })
-    return [ordered]@{ stamped = [bool] $card.stamped; power = $power; rows = @($rows); ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
+    return [ordered]@{ stamped = [bool] $card.stamped; power = $power; rows = @($rows); read_utc = $Readback['finished_utc']; ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
 }
 
 function Get-UiRunTitle {
@@ -345,6 +382,22 @@ function Get-UiState {
         $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }) }
     }
 
+    # Every time of the card as the person's own time, worked out now: tomorrow it needs the day beside it.
+    $desktop = $null; $checked = ''
+    if ($null -ne $Session.card) {
+        $desktop = [ordered]@{}
+        foreach ($k in @($Session.card.Keys)) { $desktop[$k] = $Session.card[$k] }
+        $desktop.Remove('read_utc')
+        $desktop.rows = @(foreach ($r in @($Session.card.rows)) {
+                $row = [ordered]@{}
+                foreach ($k in @($r.Keys)) { if ($k -cne 'read_utc') { $row[$k] = $r[$k] } }
+                $row['when'] = $(if ($r['read_utc']) { ([string] $d.desktop.read_at).Replace('{time}', (Format-PersonTime -Time ([datetime] $r['read_utc']))) } else { '' })
+                $row
+            })
+        if ($Session.card.read_utc) { $checked = ([string] $d.desktop.checked).Replace('{time}', (Format-UiTime ([datetime]::UtcNow - ([datetime] $Session.card.read_utc).ToUniversalTime()).TotalSeconds)) }
+    }
+    if ($null -ne $run -and -not $run.finished -and [string] $run.view -eq 'card' -and $run.quiet) { $checked = [string] $d.desktop.checking }
+
     $build = $null
     if ($active -and [string] $run.view -eq 'build') {
         $build = Get-UiBuildView -Build @{ kind = $run.build_kind; running = $true; result = $null; planned = @($run.planned); replaced = @($run.replaced); events = @(Read-UiEvents -Path $run.progress) }
@@ -363,7 +416,7 @@ function Get-UiState {
         screen    = $state.screen
         button    = $button
         problem   = $problem
-        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = (Get-UiRunTitle -Run $run); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
+        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = $(if ($pending) { [string] $d.confirm.waiting } else { Get-UiRunTitle -Run $run }); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
         confirm   = $confirm
         notice    = $Session.notice
         signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $signin.text; tone = [string] $signin.tone }
@@ -371,17 +424,21 @@ function Get-UiState {
         build     = $build
         can_build = [bool] ($null -ne $Session.plan -and -not $active)
         check     = $Session.check
-        desktop   = $Session.card
+        desktop   = $desktop
+        checked   = $checked
+        read_seconds = (Get-UiReadSeconds -Session $Session)
+        read_first = [bool] ($null -eq $Session.account -and $Session.signin -eq 'unknown')
+        account   = (Get-UiAccountView -Session $Session)
         built     = [bool] ($null -ne $current)
         remove    = [ordered]@{ about = [string] $c.prompts.undo; verify = $Session.verify }
         screens   = @($d.screens)
         tones     = $d.tones
         texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
             build = [ordered]@{ about = $d.build.about; need_plan = $d.build.need_plan; button = $d.build.button }; check = [ordered]@{ about = $d.check.about; button = $d.check.button; none_yet = $d.check.none_yet }
-            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.power.default.connect; connect_web = $d.desktop.connect_web; stop = $d.desktop.stop; stop_about = $d.desktop.stop_about; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; read_at = $d.desktop.read_at; no_evidence_word = $d.desktop.no_evidence_word; refresh_seconds = $d.desktop.refresh_seconds }
+            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.power.default.connect; connect_web = $d.desktop.connect_web; stop = $d.desktop.stop; stop_about = $d.desktop.stop_about; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; no_evidence_word = $d.desktop.no_evidence_word }
             remove = [ordered]@{ button = $d.remove.button; nothing_line = $d.remove.nothing_line; after_line = $d.remove.after_line; verify_ok = $d.remove.verify_ok; verify_title = $d.remove.verify_title }
             confirm = [ordered]@{ title = $d.confirm.title; type_line = $d.confirm.type_line; send = $d.confirm.send; not_now = $d.confirm.not_now; must_be_typed = $d.confirm.must_be_typed }
-            log = [ordered]@{ show = $d.log.show; caution = $d.log.caution; empty = $d.log.empty }; see_log = $d.messages.see_log }
+            log = [ordered]@{ show = $d.log.show; caution = $d.log.caution; empty = $d.log.empty; copy = $d.log.copy; copied = $d.log.copied }; see_log = $d.messages.see_log }
     }
 }
 
@@ -441,7 +498,7 @@ function Start-UiRun {
         $Session.last = $null; $Session.notice = $null
         if ($view -eq 'plan') { $Session.removed = $false }
         if ($view -eq 'build') { $Session.build = $null }
-        $Session.log.Add("--- $([string] $a.title) ---")
+        $Session.log.Add(([string] $d.log.title_line).Replace('{title}', [string] $a.title).Replace('{time}', (Format-PersonTime -Time ([datetime]::UtcNow) -Day)))
     }
     return @{ status = 202; body = [ordered]@{ ok = $true; started = $Action } }
 }
@@ -485,8 +542,14 @@ function Complete-UiRun {
         $path = Join-Path $Session.state_dir 'readback' "readback-$($Run.verb)-$runId.json"
         if (Test-Path -LiteralPath $path -PathType Leaf) { try { $readback = Read-JsonFile $path } catch { $readback = $null } }
     }
+    $who = @($events | Where-Object { [string] $_.kind -eq 'account' }) | Select-Object -Last 1
+    if ($null -ne $who) {
+        $Session.signin = [string] $who.state
+        $Session.account = @{ user = [string] $who['user']; tenant = [string] $who['tenant']; other_user = [bool] $who['other_user'] }
+    }
     if ($result -eq 'ok' -and $a.ContainsKey('proves_sign_in') -and [bool] $a.proves_sign_in) { $Session.signin = 'in' }
     if ($result -eq 'refused' -and $d.signin.refusals.ContainsKey($refusal)) { $Session.signin = [string] $d.signin.refusals[$refusal] }
+    if ([string] $Run.view -in 'card', 'build' -and -not $Run.quiet -or $a.ContainsKey('soon')) { $Session.soon = [System.Diagnostics.Stopwatch]::StartNew() }
     switch ([string] $Run.view) {
         'plan' {
             $Session.plan = $null
@@ -507,7 +570,8 @@ function Complete-UiRun {
         'check' { if ($null -ne $readback) { $Session.check = Get-UiCheckView -Readback $readback } }
         'card' {
             if ($null -ne $readback) { $card = Get-UiCardView -Readback $readback; if ($null -ne $card) { $Session.card = $card } }
-            if ($result -eq 'ok' -and $d.desktop.opened.ContainsKey([string] $Run.action)) { $Session.notice = [string] $(if ($Session.practice -and $d.desktop.opened_practice.ContainsKey([string] $Run.action)) { $d.desktop.opened_practice[[string] $Run.action] } else { $d.desktop.opened[[string] $Run.action] }) }
+            if ($result -eq 'ok' -and $d.desktop.opened.ContainsKey([string] $Run.action)) { $Session.notice = [string] $(if ($Session.practice -and $d.desktop.opened_practice.ContainsKey([string] $Run.action)) { $d.desktop.opened_practice[[string] $Run.action] } else { $d.desktop.opened[[string] $Run.action] }); $Session.notice_for = Get-UiCardWord -Card $Session.card }
+            elseif ($Session.notice -and (Get-UiCardWord -Card $Session.card) -cne $Session.notice_for) { $Session.notice = $null }   # the desktop is no longer as that line left it
         }
         'verify' {
             $Session.verify = [ordered]@{ ok = ($result -eq 'ok'); text = $(if ($result -eq 'ok') { [string] $d.remove.verify_ok } else { '' }) }

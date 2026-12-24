@@ -30,6 +30,20 @@ function Get-RequiredValue {
     return [string] $V[$Key]
 }
 
+function Write-SignedInAccount {
+    # Who is signed in, for the page's top line: a progress event and nothing else (no log line, no read-back: it is a name).
+    # The names are the CLI's own; an older CLI has no tenant name. $null for -Account: nobody is signed in.
+    param([AllowNull()] $Account, [Parameter(Mandatory)][hashtable] $V)
+    $kind = [string] (Get-StampData 'terraform').progress.account_kind
+    if ($null -eq $Account) { Write-StampProgress -Kind $kind -Id 'operator' -State out; return }
+    $read = { param($From, [string[]] $Names) foreach ($n in $Names) { $x = [string] (Get-ReadbackField -Object $From -Name $n); if ($x) { return $x } }; return '' }
+    $who = Get-ReadbackField -Object $Account -Name 'user'
+    $user = $(if ($null -ne $who) { & $read $who @('name') } else { '' })
+    $fits = (& $read $Account @('tenantId')) -ieq [string] $V['tenant_id'] -and (& $read $Account @('id')) -ieq [string] $V['subscription_id']
+    $desktopUser = [string] $V['desktop_user_upn']
+    Write-StampProgress -Kind $kind -Id 'operator' -State $(if ($fits) { 'in' } else { 'wrong' }) -More ([ordered]@{ user = $user; tenant = (& $read $Account @('tenantDisplayName', 'tenantDefaultDomain')); other_user = [bool] ($user -and $desktopUser -and $user -ine $desktopUser) })
+}
+
 function Assert-SignedInAccount {
     # Design 18.1 D1 (the J-carry): the signed-in tenantId AND subscription id both equal the values file, or refuse naming both.
     param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][hashtable] $V)
@@ -37,6 +51,7 @@ function Assert-SignedInAccount {
     $wantSub = Get-RequiredValue -V $V -Key 'subscription_id'
     $acct = $Arm.GetAccount()
     if ($null -eq $acct) { throw (New-Refusal 'account-unreadable' 'refused: the signed-in account could not be read (az account show returned nothing); nothing runs against an unknown tenant') }
+    Write-SignedInAccount -Account $acct -V $V
     $gotTenant = [string] (Get-ReadbackField -Object $acct -Name 'tenantId')
     $gotSub = [string] (Get-ReadbackField -Object $acct -Name 'id')
     $tenantOk = $gotTenant -ieq $wantTenant
