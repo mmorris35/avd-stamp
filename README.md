@@ -50,7 +50,7 @@ To look around first, without a tenant: `./ui.ps1 -Offline` shows the same page 
 
 ## What it costs
 
-When the desktop is mostly off, its disk is the largest part of the bill: as much as about 100 hours of the machine.
+When the desktop is mostly off, its disk is the largest part of the bill: as much as about 100 hours of the machine (a Standard_D4as_v5, 0.172 US dollars an hour in westus2, list price of 2026-12-24).
 
 | | While the desktop is on | While it is off |
 |---|---|---|
@@ -192,7 +192,7 @@ sequenceDiagram
     S->>E: read back every object
     S-->>O: read-back OK / MISSING (non-zero on any MISSING)
     O->>S: stamp enforce (type "enforce")
-    S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>(break-glass sign-in test: planned)
+    S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>and a recent sign-in of every emergency account
     S->>E: switch policies to enforced
     S->>E: read back
     S-->>O: read-back, mode, profile
@@ -358,7 +358,7 @@ flowchart TD
     LOC -- no --> EXC["Runs, and the gap is named"]
 ```
 
-This is how it will be once the rules are enforced. Today they are in report-only mode. The compliant-device rule holds for everybody, the operator too, so enforcing it now would lock out a PC that is not in the tenant; the rule that lets in the one PC you chose is *(planned)*. Nobody is excluded except the emergency group: a module check refuses any other exclusion.
+This is how it will be once the rules are enforced. Today they are in report-only mode. The compliant-device rule holds for everybody, the operator too, so enforcing it now would lock out a PC that is not in the tenant; the rule that lets in the one PC you chose is *(planned)*. The operator is left out of the two device-class rules only, never of MFA or of the compliant-device rule. Nobody else is excluded except the emergency group: a module check refuses any other exclusion.
 
 ## Minimum licences (commercial cloud)
 
@@ -388,7 +388,7 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 - **Plan first.** `stamp plan` writes nothing. Every verb that changes the tenant first checks that the signed-in tenant is the one in the values file, and prints its domain. Nobody types a domain or an id; bootstrap writes the ids it makes into the values file.
 - **Staged enforcement.** Policies are created report-only, and enforced only by a separate `stamp enforce` after sign-in evidence shows the operator won't be locked out.
 - **The emergency group** is never managed by the stamp and is excluded from every policy by invariant.
-- **Break-glass:** the emergency group is read-only to Terraform. `stamp breakglass` finds the group and its accounts, and with `-Create` adds what is missing, outside the stamp's state. Their MFA (hardware OATH) is set up by the operator. *(Planned: a software MFA method allowed to start, and a sign-in test required before enforce.)*
+- **Break-glass:** the emergency group is read-only to Terraform. `stamp breakglass` finds the group and its accounts, and with `-Create` adds what is missing, outside the stamp's state. Their MFA (hardware OATH) is set up by the operator. `stamp enforce` refuses when one of them has had no sign-in for 90 days. *(Planned: a software MFA method allowed to start.)*
 - **Private by design:** the operator's mapping, values, exceptions and state never enter this repository. CI refuses state files, non-example tfvars, practice identifiers and private names.
 - **Nothing outside state is touched.** A conflicting existing object is a named refusal, and import is never automatic.
 
