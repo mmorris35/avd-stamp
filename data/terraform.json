@@ -48,7 +48,7 @@
     "stage_flags_dropped": ["-auto-approve"]
   },
   "root_variables": {
-    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced, encryption_at_host_enabled) arrive per call from lib/TerraformArgs.ps1, lib/Singletons.ps1 and lib/EncryptionAtHost.ps1, not from here.",
+    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced, encryption_at_host_enabled, agent_registration_needed) arrive per call from lib/TerraformArgs.ps1, lib/Singletons.ps1, lib/EncryptionAtHost.ps1 and lib/AgentRegistration.ps1, not from here.",
     "learn": "https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_var_name",
     "variables": {
       "tenant_id": { "values_key": "tenant_id", "required": true, "kind": "string" },

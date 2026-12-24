@@ -44,6 +44,12 @@
       "fact": "NOT PROVEN live: that the service refuses, without the force parameter, to assign a personal desktop that already belongs to another user. Learn documents force for a host with a session; it does not say what happens without it. The fake refuses, so that the stamp's handling is tested; the card's 'someone-else' word is the real check, and docs/first-connect.md records what the service does.",
       "error": "the session host is assigned to another user and force was not sent",
       "source": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (force: 'Force flag to update assign, unassign or reassign personal desktop'); the refusal itself is an assumption, marked as such"
+    },
+    "group_member_is_directory_object": {
+      "fact": "A group member reference names a directory object by its id. A device's deviceId is another value and names no directory object.",
+      "status": 404,
+      "error": "404 Request_ResourceNotFound: Resource does not exist or one of its queried reference-property objects are not present",
+      "source": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0 (body: '@odata.id': 'https://graph.microsoft.com/v1.0/directoryObjects/{id}') and https://learn.microsoft.com/en-us/graph/api/resources/device?view=graph-rest-1.0 (id: 'The unique identifier for the device. Inherited from directoryObject.'; deviceId: 'Unique identifier set by Azure Device Registration Service at the time of registration.'). The error text is Graph's usual answer for a reference that names no object; it was not seen live for this call."
     }
   }
 }

@@ -105,6 +105,12 @@
     "dir": "bundles",
     "log_file": "log.txt",
     "forbidden_patterns": ["(?i)password", "(?i)\\bbearer\\b", "eyJ[A-Za-z0-9_-]{8,}\\.", "BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)", "(?i)client_secret"],
+    "forbidden_names": ["secret-word", "auth-header", "signed-token", "key-or-certificate", "app-secret"],
+    "forbidden_names_comment": "The name of each forbidden pattern, in the same order. It is what a marker line and the refusal say in place of the text and of the pattern, so no name may match a pattern itself (tested). A run whose log or read-back matches keeps its bundle with the matching text left out, and is still refused by name (bundle-secret).",
+    "left_out_line": "(left out of this bundle: {name})",
+    "readback_left_out_line": "(left out of this bundle: the read-back file: {name})",
+    "block_start": "-----BEGIN ",
+    "block_end": "-----END ",
     "allowed_lines_comment": "Whole log lines the scan leaves out, because a resource's Terraform NAME holds a forbidden word (live run, 2026-12-23: the plan's list of changes names module.avd.random_password.admin). Each pattern matches one complete line that ends after the action, so the same name with anything added to it (a value, an attribute) is still a hit. Only the address and the action are ever on such a line (data/terraform.json summary.change_line and not_in_plan_line). A new resource with such a name fails a test until its line is listed here.",
     "allowed_lines": [
       "(?m)^(?:\\[stamp \\d{2}:\\d{2}:\\d{2}Z\\] )?(?:plan summary \\(run [0-9a-f]{12}\\): )?plan \\([a-z_]+\\): module\\.avd\\.random_password\\.admin: (?:create|update|delete|replace)\\r?$",

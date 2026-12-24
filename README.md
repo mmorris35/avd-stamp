@@ -1,10 +1,46 @@
 # avd-stamp
 
-> **Status: design, not yet built.** This README describes the agreed design. Nothing here is released code yet. Items marked *(planned)* are agreed but not yet in the reviewed design.
+> **Status: in development, no release yet.** On 2026-12-23 the first stamped desktop was built in a test tenant and opened, with the Windows App and in the browser. The sign-in rules were in report-only mode. Parts of the design below are not built yet. Items marked *(planned)* are agreed but not yet in the reviewed design.
 
 avd-stamp builds, or "stamps", a secure Azure Virtual Desktop (AVD) admin environment into a fresh Microsoft Entra tenant. It is configured to **CMMC Level 2 practices** from day one, using the operator's private mapping. Everything is infrastructure as code, so the whole stamp can be undone on demand.
 
 It never claims a tenant is "compliant" or "certified". The organisation's policies, attestations and assessment decide compliance. avd-stamp produces a configuration *aligned to CMMC Level 2 practices*.
+
+## How it works, in pictures
+
+You run the stamp on your own Windows PC, which does not have to belong to the tenant. The stamp builds a Windows desktop inside the tenant, and you do the tenant's admin work from that desktop.
+
+*These are generic Microsoft screenshots with sample names, not pictures of a stamped tenant. They show where each piece appears.*
+
+**1. Azure: the desktop is built.** You read the plan and type `yes`. The stamp makes the network, the virtual machine and the Azure Virtual Desktop host pool. The first live build took about 14 minutes.
+
+<img src="docs/images/1-azure-deployment.png" width="700" alt="Azure portal: a finished Azure Virtual Desktop deployment">
+
+**2. Entra: the sign-in rules.** The stamp makes Conditional Access policies, such as MFA with a set authentication strength. They start as report-only: they record what they would do and block nobody until you enforce them. Today, enforcing them also blocks connecting from a PC outside the tenant. The rule that allows it is not built yet.
+
+<img src="docs/images/2-entra-mfa-rule.png" width="480" alt="Microsoft Entra admin center: a new Conditional Access policy that requires an authentication strength, set to Report-only">
+
+**3. Entra: the desktop is a device in the tenant.** The new machine joins Microsoft Entra, so it shows up in the device list. Your own PC does not have to.
+
+<img src="docs/images/3-entra-devices.png" width="700" alt="Microsoft Entra admin center: the All devices list">
+
+**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock, and `stamp apply` puts them on the desktop as its last step. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
+
+<img src="docs/images/4-intune-settings.png" width="560" alt="Microsoft Intune admin center: a settings catalog profile with screen capture protection">
+
+**5. Connect.** `stamp connect` opens the desktop in the Windows App, or in your browser with `-Web`.
+
+<img src="docs/images/5-windows-app.png" width="700" alt="Windows App in the browser: a desktop with a Connect button">
+
+**6. Sign in.** You sign in with your account in the tenant. The first time, Microsoft asks whether to allow the remote desktop connection.
+
+<img src="docs/images/6-allow-connection.png" width="300" alt="Microsoft sign-in window: Allow remote desktop connection? No or Yes">
+
+**7. You are at a Windows desktop inside the tenant.** The faint QR codes in this picture are Microsoft's optional watermark, which the stamp does not turn on.
+
+<img src="docs/images/7-desktop.png" width="700" alt="A Windows 11 desktop in an Azure Virtual Desktop session window">
+
+Screenshots: Microsoft, from the Microsoft Learn documentation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), resized and one cropped. Sources: [docs/images/SOURCES.md](docs/images/SOURCES.md).
 
 ## What it stamps
 
@@ -199,7 +235,7 @@ Single sign-on to the desktop needs Windows Cloud Login turned on for the tenant
 
 **Encryption at host** is on from the first desktop, when the subscription feature `Microsoft.Compute/EncryptionAtHost` is registered. `stamp bootstrap` registers it under the operator's sign-in (a registration, not a purchase) and waits; if it is not registered in time, bootstrap says so and ends well, and `stamp plan` builds the desktop without it and says: "Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop." Once a desktop has it, no plan ever sends "off". The value a plan decided is kept in the plan record, and `stamp apply` passes that one.
 
-Nobody has connected to a stamped desktop yet: [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
+The first stamped desktop was opened on 2026-12-23. [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
 
 ## Watching a run
 
@@ -268,7 +304,7 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 
 ## Repository checks
 
-- `ci/neutral_names.py` refuses private names in files, commit messages and pull-request text. The list is hashed, so the names don't appear here.
+- `ci/neutral_names.py` refuses private names in files, commit messages and pull-request text. The list holds keyed hashes and the key is not in the repository, so the names can't be read or guessed from it. Without the key the check refuses. A pull request from a fork gets no key, so that check fails there: a maintainer reads the change and pushes it to a branch here.
 - `ci/repo_gate.py` refuses Terraform state and plan files, tfvars files other than `example.tfvars.json`, and compliance practice identifiers.
 - `ci/strength_order.py` plans `modules/authstrength` with the real msgraph provider, no sign-in and no network, against a state that holds the strength's combinations in another order: the module must plan no change, and a copy without its `ignore_changes` line must plan one.
 - Each gate has twins (`ci/test_*.py`) that must fail when the gate is removed.
@@ -279,3 +315,13 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 2. Spikes first: prove each Terraform provider can authenticate through the TPM-bound identity (write and delete one object per module family), and prove the key can't be exported or used without the operator present.
 3. Then modules, one at a time: the wrapper, state bootstrap, identity and AVD; Conditional Access and authentication strength; Intune; GSA, audit and the app slot; the UI.
 4. First live test on a cleaned test tenant (apply, enforce, undo, re-apply) before any other tenant.
+
+## The secure desktop: `stamp workstation`
+
+`stamp apply` ends by putting the desktop's device into the stamp's device group and assigning the stamp's Intune
+policies to that group. `pwsh ./stamp.ps1 workstation` runs that step alone and is safe to run again. If apply stops in
+it, the desktop still works, the log says `the desktop is there, its policies are not on it yet: run stamp workstation`,
+and the exit code is 2. Every device redirection is named in `data/avd.json` and read back from the live host pool;
+encryption at host is read back from the live virtual machine, and the plan refuses with
+`encryption-at-host-not-registered` when the subscription feature is not registered. The operator's live proof, in
+clicks: [docs/secure-desktop.md](docs/secure-desktop.md).

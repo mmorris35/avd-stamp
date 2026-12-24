@@ -58,6 +58,9 @@ module "avd" {
   # registered or the VM already has it.
   encryption_at_host_enabled = var.encryption_at_host_enabled
 
+  # Set by the wrapper too (lib/AgentRegistration.ps1): false when the desktop's agent has registered and its token has run out.
+  agent_registration_needed = var.agent_registration_needed
+
   tags = { (local.gates.verify_clean.tag_key) = var.resource_group_name }
 }
 
@@ -66,6 +69,8 @@ module "intune" {
 
   assignment_group_id = var.device_group_id
   compliance_values   = var.intune_compliance_values
+  # Which compliance settings the profile leaves out is data (data/intune.json compliance.left_out).
+  profile = var.profile
 }
 
 # The wrapper reads Security Defaults, records it in the state storage account and passes the recorded value as both

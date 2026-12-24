@@ -171,3 +171,9 @@ variable "encryption_at_host_enabled" {
   type        = bool
   default     = false
 }
+
+variable "agent_registration_needed" {
+  description = "Whether the plan makes a registration token for the desktop's agent. The wrapper passes it on every plan and apply (TF_VAR_agent_registration_needed, lib/AgentRegistration.ps1). The default is for the runs that do not plan the desktop (the enforce stages and destroy)."
+  type        = bool
+  default     = false
+}

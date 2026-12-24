@@ -41,14 +41,14 @@ Describe 'D1: plan passes the variables apply passes, from the one builder' {
         $r.plan.exit | Should -Be 0 -Because $r.plan.output
         $r.apply.exit | Should -Be 0 -Because $r.apply.output
         $r.planVars | Should -Be $r.applyVars
-        $r.planVars | Should -Be @('TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=true', 'TF_VAR_security_defaults_is_enabled=true')
+        $r.planVars | Should -Be @('TF_VAR_agent_registration_needed=true', 'TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=true', 'TF_VAR_security_defaults_is_enabled=true')
     }
     It 'stamped: a second plan and apply pass equal sets' {
         $w = New-TestWorld
         (Invoke-PlanThenApply -World $w).apply.exit | Should -Be 0
         $r = Invoke-PlanThenApply -World $w
         $r.apply.exit | Should -Be 0 -Because $r.apply.output
-        $r.planVars.Count | Should -Be 4
+        $r.planVars.Count | Should -Be 5
         $r.planVars | Should -Be $r.applyVars
     }
     It 'enforced: the sets are equal and hold the enforced value (Security Defaults off, the flag on)' {
@@ -59,7 +59,7 @@ Describe 'D1: plan passes the variables apply passes, from the one builder' {
         $r = Invoke-PlanThenApply -World $w
         $r.apply.exit | Should -Be 0 -Because $r.apply.output
         $r.planVars | Should -Be $r.applyVars
-        $r.planVars | Should -Be @('TF_VAR_ca_enforced=true', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
+        $r.planVars | Should -Be @('TF_VAR_agent_registration_needed=true', 'TF_VAR_ca_enforced=true', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
     }
     It 'plan never writes a record and never asks for a phrase, even with Security Defaults off and no record (owner''s check)' {
         $w = New-TestWorld
@@ -75,7 +75,7 @@ Describe 'D1: plan passes the variables apply passes, from the one builder' {
         # The note for a value with no record stays as it was.
         $p.output | Should -Match 'apply asks you to confirm that it was so before the stamp'
         # With no record the held value is the current one: both variables say false, as apply will after recording it.
-        @(Get-VariableSet -Calls @($s.calls) -Prefix 'plan tfvar ') | Should -Be @('TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
+        @(Get-VariableSet -Calls @($s.calls) -Prefix 'plan tfvar ') | Should -Be @('TF_VAR_agent_registration_needed=true', 'TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
     }
     It 'unit: the read-only helper holds no write and no prompt, and a record that exists is what it returns' {
         (Get-Command Get-SingletonHeldReadOnly).Definition | Should -Not -Match 'Confirm-TypedPhrase|Write-SingletonRecord|PutBlob|UpdateSingleton'
@@ -191,7 +191,7 @@ Describe 'D3: an address apply changed that the plan did not list is named, and 
 Describe 'A1: every fact the fakes refuse on has a source, and no limit comes from data' {
     It 'each fact in live-service.json names a Learn page, or the live error text and its date' {
         $facts = (Get-FakeLiveService).facts
-        @($facts.Keys | Sort-Object) | Should -Be @('encryption_at_host_feature_required', 'session_host_assign_before_registration', 'session_host_assigned_to_another', 'strength_and_policies_one_stage', 'strength_combinations_no_patch', 'strength_delete_referenced', 'strength_description_max', 'vm_join_duplicate_hostname')
+        @($facts.Keys | Sort-Object) | Should -Be @('encryption_at_host_feature_required', 'group_member_is_directory_object', 'session_host_assign_before_registration', 'session_host_assigned_to_another', 'strength_and_policies_one_stage', 'strength_combinations_no_patch', 'strength_delete_referenced', 'strength_description_max', 'vm_join_duplicate_hostname')
         foreach ($k in $facts.Keys) { [string] $facts[$k].source | Should -Match '^https://learn\.microsoft\.com/|^live (error text|run), 2026-12-23' -Because $k }
     }
     It 'the fakes read no limit from data: they never name data''s own description limit' {

@@ -18,8 +18,26 @@
       { "id": "assigned", "label": "Assigned", "read_from": "the session host's assigned user against the values file's desktop_user_upn" },
       { "id": "device_rules", "label": "Device rules (about the desktop, not the PC in front of you)", "read_from": "whether the stamp's compliance policy is assigned (Graph), then the desktop's Entra device isCompliant" },
       { "id": "last_seen", "label": "Last seen", "read_from": "the desktop's Entra device approximateLastSignInDateTime" },
-      { "id": "remote_sign_in", "label": "Remote sign-in", "read_from": "Windows Cloud Login's isRemoteDesktopProtocolEnabled, under the operator's sign-in" }
+      { "id": "remote_sign_in", "label": "Remote sign-in", "read_from": "Windows Cloud Login's isRemoteDesktopProtocolEnabled, under the operator's sign-in" },
+      { "id": "redirections", "label": "What crosses between the PC and the desktop", "read_from": "the host pool's property string (ARM), compared with data/avd.json rdp_properties, property by property" },
+      { "id": "disk", "label": "Disk", "read_from": "the virtual machine's securityProfile.encryptionAtHost (ARM)" },
+      { "id": "policies", "label": "Device policies", "read_from": "the desktop's Entra device in the stamp's device group, and each stamped Intune policy assigned to that group (Graph)" }
     ],
+    "redirections": {
+      "comment": "closed: the live string equals data and data sends every device redirection. open: the live string equals data, but data does not send a redirection Learn gives no value for (data/avd.json device_redirection, send false); the text names which are open by Learn's default and which are not known. changed: the live string is not data's; the text names what. A text longer than text_max names the count instead.",
+      "text_max": 120,
+      "closed": { "value": "closed", "text": "Closed except security keys and sound" },
+      "open": { "value": "open", "text": "{parts} The rest is closed, except security keys and sound", "open_part": "Open: {names}.", "unknown_part": "Not known: {names}." },
+      "changed": { "value": "changed", "text": "Not as the stamp set it: {names}", "many": "{count} properties" }
+    },
+    "disk": {
+      "on": { "value": "encrypted-at-host", "text": "Encrypted at the host" },
+      "off": { "value": "not-encrypted-at-host", "text": "Not encrypted at the host: run stamp plan and stamp apply" }
+    },
+    "policies": {
+      "on": { "value": "on", "text": "On this desktop ({assigned} of {total})" },
+      "not_on": { "value": "not-on", "text": "Not on this desktop yet: run stamp workstation" }
+    },
     "assigned": {
       "yours": { "value": "yours", "text": "Yours" },
       "someone_else": { "value": "someone-else", "text": "Someone else's" },
@@ -45,6 +63,7 @@
       "device_missing": "no Entra device carries the desktop's name yet",
       "device_ambiguous": "more than one Entra device carries the desktop's name",
       "compliance_policy_missing": "the stamp's compliance policy was not found",
+      "device_group_missing": "the values file holds no device group",
       "field_missing": "the answer did not hold the value",
       "not_checked": "not checked"
     }
