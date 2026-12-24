@@ -757,9 +757,12 @@ function ConvertTo-FakeSignerPair {
         $sign = { param([byte[]] $Bytes) $key.SignData($Bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss) }.GetNewClosure()
         New-ClientAssertion -Certificate $cert -ClientId $ClientId -Audience $Audience -LifetimeSeconds $LifetimeSeconds -SignBytes $sign -Algorithm 'PS256'
     }
+    # Provider: where the key lies, as the live signers read it from the key. The fake world's first keys are software keys.
+    $name = Get-FakeSignerName -Thumbprint $Certificate.Thumbprint
+    $provider = [string] (Get-SignerSettings).$(if ($name -ceq 'tpm') { 'tpm' } else { 'software' }).provider
     return [pscustomobject]@{
-        Signer = [pscustomobject]@{ Name = (Get-FakeSignerName -Thumbprint $Certificate.Thumbprint); NewAssertion = $newAssertion }
-        Info   = [pscustomobject]@{ Signer = 'fake'; KeySource = 'fake-world'; Certificate = $Certificate; Thumbprint = $Certificate.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $Certificate); NotAfter = $Certificate.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
+        Signer = [pscustomobject]@{ Name = $name; NewAssertion = $newAssertion }
+        Info   = [pscustomobject]@{ Signer = 'fake'; Provider = $provider; KeySource = 'fake-world'; Certificate = $Certificate; Thumbprint = $Certificate.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $Certificate); NotAfter = $Certificate.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
     }
 }
 

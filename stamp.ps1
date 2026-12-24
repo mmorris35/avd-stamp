@@ -9,7 +9,7 @@
   key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
   names this computer (default: its own name). key -List shows every computer on the identity: name, until when, which one
   is this one. key -Remove <name or thumbprint> takes one off, after a typed word; never the one in use here, never the last
-  valid one. The run lock is a file on this one PC: with several computers, two of them can stop, start and plan at the
+  valid one. The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the
   same time; only Terraform's own lock holds between PCs.
   workstation puts the desktop's Entra device into the stamp's device group (the operator's sign-in) and assigns the stamp's
   Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
@@ -98,7 +98,7 @@ function Get-CurrentStampRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $Key = @{})
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $KeyArgs = @{})
     # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
     # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
@@ -307,9 +307,9 @@ function Invoke-StampVerb {
         'key' {
             # lib/identity/Key.ps1: under the operator's sign-in only. -List reads; the other two hold the run lock, so neither
             # overlaps a plan, an apply or a stop on this PC (a plan that is running holds the old key).
-            if ([bool] $Key['list']) { Invoke-StampKeyList -Clients $Clients -V $V -Readback $Readback | Out-Null }
-            elseif ([bool] $Key['remove']) { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Remove-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Target ([string] $Key['target']) } | Out-Null }
-            else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $Key['name']) } | Out-Null }
+            if ([bool] $KeyArgs['list']) { Invoke-StampKeyList -Clients $Clients -V $V -Readback $Readback | Out-Null }
+            elseif ([bool] $KeyArgs['remove']) { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Remove-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Target ([string] $KeyArgs['target']) } | Out-Null }
+            else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $KeyArgs['name']) } | Out-Null }
         }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.
@@ -347,7 +347,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -Key @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name }
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name }
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     if ($timedRead) {

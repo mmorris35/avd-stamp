@@ -37,7 +37,7 @@
     "locks": "The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the same time; only Terraform's own lock holds between PCs.",
     "next": "Next: run stamp plan. When that plan is made, the old key can go: stamp key -Remove {old}",
     "next_no_old": "Next: run stamp plan.",
-    "other_computer": "This row belongs to another computer. That computer can't use the stamp any more once the row is gone, until someone runs stamp key on it.",
+    "other_computer": "This row belongs to another computer. A run that is going on there now would stop, and that computer can't use the stamp any more once the row is gone, until someone runs stamp key on it.",
     "own_old": "This row is this computer's own old key."
   }
 }

@@ -40,7 +40,8 @@ Set-StrictMode -Version Latest
                 }
                 elseif ($AnyOf) {
                     # Bootstrap's re-run: the key whose certificate the app registration already carries.
-                    $cert = Get-ChildItem -Path $storePath | Where-Object { $AnyOf -contains $_.Thumbprint -and $_.NotAfter.ToUniversalTime() -gt $now } | Sort-Object NotAfter -Descending | Select-Object -First 1
+                    # Only a key that lies in THIS signer's provider: with a TPM key's certificate in the same store, that key is the TPM signer's.
+                    $cert = Select-CertificatesInProvider -ProviderName ([string] $settings.provider) -Certificates @(Get-ChildItem -Path $storePath | Where-Object { $AnyOf -contains $_.Thumbprint -and $_.NotAfter.ToUniversalTime() -gt $now }) | Sort-Object NotAfter -Descending | Select-Object -First 1
                     if (-not $cert) { throw "refused: software-signer-cert-missing: none of the $($AnyOf.Count) certificate(s) the app registration carries is in $storePath and unexpired" }
                 }
                 elseif ($Create) {
@@ -63,6 +64,9 @@ Set-StrictMode -Version Latest
                 }
                 $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
                 if ($null -eq $key) { throw "refused: software-signer-no-private-key: $($cert.Thumbprint) has no usable RSA private key" }
+                # Where the key lies is read from the key, as the TPM signer does: a key in another provider is not this signer's.
+                $provider = if ($key -is [System.Security.Cryptography.RSACng]) { [string] $key.Key.Provider.Provider } else { '' }
+                if ($provider -cne [string] $settings.provider) { throw "refused: software-signer-wrong-provider: $($cert.Thumbprint) lives in '$provider', not the $($settings.provider)" }
                 $exportable = $true
                 if ($key -is [System.Security.Cryptography.RSACng]) {
                     $exportable = ($key.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None)
@@ -79,6 +83,7 @@ Set-StrictMode -Version Latest
                     NotAfter         = $cert.NotAfter.ToUniversalTime()
                     Exportable       = $false
                     TestOnly         = $false
+                    Provider         = $provider
                     Algorithm        = Select-SignerAlgorithm -Key $key -Order @($settings.algorithms | ForEach-Object { [string] $_ })
                 }
             }

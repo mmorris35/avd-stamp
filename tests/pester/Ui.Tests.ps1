@@ -103,11 +103,11 @@ Describe 'D (unit): data/ui.json is the page''s only source of words, actions an
         $actions = Get-UiActions
         $actions.Count | Should -BeGreaterThan 5
         foreach ($name in @($actions.Keys)) { [string] $actions[$name].verb | Should -BeIn $verbs -Because "action $name" }
-        @($Data.never.verbs | Sort-Object) | Should -Be @('bootstrap', 'breakglass', 'enforce')
+        @($Data.never.verbs | Sort-Object) | Should -Be @('bootstrap', 'breakglass', 'enforce', 'key')
         foreach ($name in @($actions.Keys)) { [string] $actions[$name].verb | Should -Not -BeIn @($Data.never.verbs); $name | Should -Not -BeIn @($Data.never.verbs) }
         { Assert-UiData } | Should -Not -Throw
     }
-    It 'twin: <verb> added to the page''s list stops the server before it listens, by name' -ForEach @(@{ verb = 'enforce' }, @{ verb = 'bootstrap' }, @{ verb = 'breakglass' }) {
+    It 'twin: <verb> added to the page''s list stops the server before it listens, by name' -ForEach @(@{ verb = 'enforce' }, @{ verb = 'bootstrap' }, @{ verb = 'breakglass' }, @{ verb = 'key' }) {
         $rows = (Get-UiData).actions
         try {
             $rows["do-$verb"] = @{ verb = $verb; arguments = @(); title = 'x'; state_while = 'working' }

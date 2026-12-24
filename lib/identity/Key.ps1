@@ -446,8 +446,13 @@ function Get-StampSignInRow {
     $days = ($until - $Now.ToUniversalTime()).TotalDays
     if ($days -le 0) { $word = $texts.ended }
     elseif ($days -le [int] $texts.warn_days) { $word = $texts.ends_soon }
-    elseif ([string] $pair.Signer.Name -ceq [string] (Get-KeyRules).signer) { $word = $texts.chip }
-    else { $word = $texts.file }
+    else {
+        # Where the key lies is read from the KEY (its provider, as the signer read it), never from a signer's name.
+        $place = Get-SignerNameOfProvider -ProviderName ([string] (Get-LiveField $pair.Info 'Provider'))
+        if ($place -ceq 'tpm') { $word = $texts.chip }
+        elseif ($place -ceq 'software') { $word = $texts.file }
+        else { return (New-CardRow -Id 'stamp_sign_in' -Value $null -Text $null -Reason ([string] $texts.unknown_place_reason).Replace('{date}', $date) -ReadUtc $ReadUtc) }
+    }
     $text = ([string] $word.text).Replace('{date}', $date)
     # The old key can go once a plan was made with the new one (and it has not been taken off yet).
     try {

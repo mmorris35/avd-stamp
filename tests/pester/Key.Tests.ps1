@@ -428,11 +428,11 @@ Describe 'the status card''s row "Stamp''s own sign-in" (unit: the certificate o
         $script:now = [datetime]::UtcNow
         function New-OnlySignerClients {
             # A client set with NOTHING but the signer: any network call would fail on a member that is not there.
-            param([string] $SignerName, [double] $DaysLeft)
+            param([string] $SignerName, [double] $DaysLeft, [string] $Provider = [string] (Get-SignerSettings).$SignerName.provider)
             $rsa = [System.Security.Cryptography.RSA]::Create(2048)
             $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=card test', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
             $cert = $req.CreateSelfSigned($script:now.AddDays(-40), $script:now.AddDays($DaysLeft))
-            $pair = [pscustomobject]@{ Signer = [pscustomobject]@{ Name = $SignerName }; Info = [pscustomobject]@{ Certificate = $cert; Thumbprint = $cert.Thumbprint } }
+            $pair = [pscustomobject]@{ Signer = [pscustomobject]@{ Name = $SignerName }; Info = [pscustomobject]@{ Certificate = $cert; Thumbprint = $cert.Thumbprint; Provider = $Provider } }
             $signer = [pscustomobject]@{ P = $pair }
             $signer | Add-Member ScriptMethod Find { param($values) $null = $values; return $this.P }
             return [pscustomobject]@{ signer = $signer }
@@ -452,6 +452,29 @@ Describe 'the status card''s row "Stamp''s own sign-in" (unit: the certificate o
     It 'a software key says that it is a file on this PC; the warning days are data' {
         (Get-StampSignInRow -Clients (New-OnlySignerClients -SignerName 'software' -DaysLeft 20) -V $V -ReadUtc $now -Now $now).text | Should -BeLike 'A file on this PC, until *'
         [int] $texts.warn_days | Should -Be 14
+    }
+    It 'where the key lies is read from the key''s provider, never from the signer''s name (twin: a software signer holding a TPM key)' {
+        $tpmProvider = [string] (Get-SignerSettings).tpm.provider; $softProvider = [string] (Get-SignerSettings).software.provider
+        (Get-StampSignInRow -Clients (New-OnlySignerClients -SignerName 'software' -DaysLeft 200 -Provider $tpmProvider) -V $V -ReadUtc $now -Now $now).value | Should -Be 'sign-in-chip'
+        (Get-StampSignInRow -Clients (New-OnlySignerClients -SignerName 'tpm' -DaysLeft 200 -Provider $softProvider) -V $V -ReadUtc $now -Now $now).value | Should -Be 'sign-in-file'
+        $row = Get-StampSignInRow -Clients (New-OnlySignerClients -SignerName 'tpm' -DaysLeft 200 -Provider 'Some Other Provider') -V $V -ReadUtc $now -Now $now
+        $row.value | Should -Be 'no-evidence' -Because 'a place the stamp does not know is no claim'
+        $row.reason | Should -Match 'where it lies could not be read'
+        Get-SignerNameOfProvider -ProviderName $tpmProvider | Should -Be 'tpm'
+        Get-SignerNameOfProvider -ProviderName $softProvider | Should -Be 'software'
+        Get-SignerNameOfProvider -ProviderName '' | Should -Be ''
+    }
+    It 'with both certificates in one store, each signer takes only the key that lies in its own provider' {
+        $a = [pscustomobject]@{ Thumbprint = 'A' * 40; Place = [string] (Get-SignerSettings).software.provider }
+        $b = [pscustomobject]@{ Thumbprint = 'B' * 40; Place = [string] (Get-SignerSettings).tpm.provider }
+        $of = { param($Certificate) $Certificate.Place }
+        @(Select-CertificatesInProvider -Certificates @($b, $a) -ProviderName ([string] (Get-SignerSettings).software.provider) -ProviderOf $of).Thumbprint | Should -Be @('A' * 40)
+        @(Select-CertificatesInProvider -Certificates @($b, $a) -ProviderName ([string] (Get-SignerSettings).tpm.provider) -ProviderOf $of).Thumbprint | Should -Be @('B' * 40)
+        @(Select-CertificatesInProvider -Certificates @($b) -ProviderName ([string] (Get-SignerSettings).software.provider) -ProviderOf $of).Count | Should -Be 0 -Because 'twin: the software signer never takes the TPM''s key'
+        # The software signer's own code asks through that function, and refuses a named key in another provider by name.
+        $code = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'signers' 'software.ps1') -Raw
+        $code | Should -Match 'Select-CertificatesInProvider -ProviderName \(\[string\] \$settings\.provider\)'
+        $code | Should -Match 'software-signer-wrong-provider'
     }
     It 'no key on this PC is no evidence with what to run, never a claim' {
         $none = [pscustomobject]@{ signer = [pscustomobject]@{} }
@@ -510,6 +533,9 @@ Describe 'the real certificate store (Windows only)' -Skip:(-not $IsWindows) {
             $mine.Count | Should -Be 1
             $mine[0].Thumbprint | Should -Be $info.Thumbprint
             $mine[0].Signer | Should -Be 'software'
+            $info.Provider | Should -Be ([string] (Get-SignerSettings).software.provider) -Because 'read from the key'
+            Get-SignerKeyProviderName -Certificate $info.Certificate | Should -Be ([string] (Get-SignerSettings).software.provider)
+            (Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; ClientId = $clientId; AnyOf = @($info.Thumbprint) }).Thumbprint | Should -Be $info.Thumbprint
             @(Get-LocalSignerCertificates -ClientId ([guid]::NewGuid().ToString())).Count | Should -Be 0 -Because 'another client id''s certificates are not ours'
             $keyName = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($info.Certificate).Key.KeyName
             [System.Security.Cryptography.CngKey]::Exists($keyName) | Should -BeTrue
@@ -528,6 +554,9 @@ Describe 'the real certificate store (Windows only)' -Skip:(-not $IsWindows) {
         catch { Set-ItResult -Skipped -Because "skipped: no TPM (the provider is there but made no key: $($_.Exception.GetBaseException().GetType().Name))"; return }
         try {
             @(Get-LocalSignerCertificates -ClientId $clientId | Where-Object { $_.Signer -eq 'tpm' }).Count | Should -Be 1
+            # Both kinds in one store: the software signer does not take the TPM's key, by thumbprint or from a list.
+            { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; ClientId = $clientId; Thumbprint = $info.Thumbprint } } | Should -Throw '*software-signer-wrong-provider*'
+            { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; ClientId = $clientId; AnyOf = @($info.Thumbprint) } } | Should -Throw '*software-signer-cert-missing*'
             Remove-LocalSignerCertificate -ClientId $clientId -Thumbprint $info.Thumbprint | Should -BeTrue
         }
         finally { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -DeleteKey -Force -ErrorAction SilentlyContinue }
@@ -538,5 +567,23 @@ Describe 'on a host that is not Windows there is no store: nothing is local, and
     It 'Get-LocalSignerCertificates returns nothing, and a delete is refused by name' {
         @(Get-LocalSignerCertificates -ClientId ([guid]::NewGuid().ToString())).Count | Should -Be 0
         { Remove-LocalSignerCertificate -ClientId ([guid]::NewGuid().ToString()) -Thumbprint ('A' * 40) } | Should -Throw '*signer-cert-not-local*'
+    }
+}
+
+Describe 'what the operator reads matches the data' {
+    BeforeAll { $script:readme = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'README.md') -Raw; $script:help = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'stamp.ps1') -Raw }
+    It 'the README and the help text (the header of stamp.ps1) carry the sentence about the run lock, word for word from data' {
+        $readme | Should -Match ([regex]::Escape([string] $KeyRules.lines.locks))
+        ($help -replace '\s+', ' ') | Should -Match ([regex]::Escape([string] $KeyRules.lines.locks))
+    }
+    It 'the README names the copy of the values file among this PC''s files, the numbers in data, and what is not there yet' {
+        $readme | Should -Match 'These files belong to this PC:\*\* the values file; its copy `<values file>\.bak`'
+        $readme | Should -Match "certificate for $([int] (Get-StampData 'signers').tpm.certificate_lifetime_days) days"
+        $readme | Should -Match "from $([int] (Get-StampData 'connect').card.stamp_sign_in.warn_days) days before the end"
+        $readme | Should -Match "waits up to $([int] $KeyRules.proof.minutes) minutes"
+        $readme | Should -Match 'does not check whether Terraform''s state is locked'
+    }
+    It 'the three uses are numbered steps with the exact lines' {
+        foreach ($line in 'pwsh ./stamp.ps1 key -Values <path>', 'pwsh ./stamp.ps1 key -Name <a name for this computer> -Values <path>', 'pwsh ./stamp.ps1 key -List -Values <path>', 'pwsh ./stamp.ps1 key -Remove <name or thumbprint> -Values <path>') { $readme | Should -Match ([regex]::Escape($line)) }
     }
 }

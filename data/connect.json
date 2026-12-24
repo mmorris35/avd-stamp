@@ -31,7 +31,8 @@
       "ends_soon": { "value": "sign-in-ends-soon", "text": "Stamp's own sign-in ends on {date}: run stamp key" },
       "ended": { "value": "sign-in-ended", "text": "Stamp's own sign-in ended on {date}: run stamp key" },
       "old_can_go": "The old key can go now: stamp key -Remove",
-      "no_key_reason": "no key of the stamp on this PC: run stamp key"
+      "no_key_reason": "no key of the stamp on this PC: run stamp key",
+      "unknown_place_reason": "the stamp's key on this PC is valid until {date}, but where it lies could not be read from the key"
     },
     "redirections": {
       "comment": "closed: the live string equals data and data sends every device redirection. open: the live string equals data, but data does not send a redirection Learn gives no value for (data/avd.json device_redirection, send false); the text names which are open by Learn's default and which are not known. changed: the live string is not data's; the text names what. A text longer than text_max names the count instead.",

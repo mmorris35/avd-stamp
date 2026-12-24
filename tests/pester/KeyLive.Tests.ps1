@@ -163,7 +163,7 @@ Describe 'stamp key through the live clients, every answer a 200' {
         [string] $sent[1].displayName | Should -Be 'stamp computer DESK-ALPHA'
         [string] $sent[1].type | Should -Be 'AsymmetricX509Cert'
         [string] $sent[1].usage | Should -Be 'Verify'
-        $patch[0].headers['Authorization'] | Should -BeLike 'Bearer operator-*' -Because 'the change is made under the operator''s sign-in'
+        $patch[0].headers['Authorization'] | Should -BeLike ('Bearer ' + 'operator-*') -Because 'the change is made under the operator''s sign-in'
     }
     It 'the token requests are the real ones: one per resource in data, each with an assertion the NEW certificate verifies' {
         $tokens = @($calls | Where-Object { $_.url -like '*oauth2/v2.0/token' })

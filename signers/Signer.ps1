@@ -79,24 +79,55 @@ function New-TpmKeyParameters {
     }
 }
 
+function Get-SignerKeyProviderName {
+    # Where a certificate's private key lies: the name of its CNG key storage provider, read from the KEY itself. '' when the
+    # key can't be opened or is not a CNG key. Never decided by a signer's name or a certificate's subject.
+    param([Parameter(Mandatory)][System.Security.Cryptography.X509Certificates.X509Certificate2] $Certificate)
+    try {
+        $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($Certificate)
+        if ($key -is [System.Security.Cryptography.RSACng]) { return [string] $key.Key.Provider.Provider }
+    } catch { $null = $_ }
+    return ''
+}
+
+function Get-SignerNameOfProvider {
+    # The signer whose keys lie in that provider (data/signers.json <signer>.provider), or '' for any other place.
+    param([AllowNull()][AllowEmptyString()][string] $ProviderName)
+    if ([string]::IsNullOrWhiteSpace($ProviderName)) { return '' }
+    $settings = Get-SignerSettings
+    foreach ($name in 'software', 'tpm') { if ([string] $settings.$name.provider -ceq $ProviderName) { return $name } }
+    return ''
+}
+
+function Select-CertificatesInProvider {
+    # Of the given certificates, the ones whose private key lies in the named provider. -ProviderOf (tests) answers for the
+    # key instead of the read from the key. Callers wrap the result in @().
+    param([AllowEmptyCollection()][object[]] $Certificates = @(), [Parameter(Mandatory)][string] $ProviderName, [scriptblock] $ProviderOf)
+    if (-not $ProviderOf) { $ProviderOf = { param($Certificate) Get-SignerKeyProviderName -Certificate $Certificate } }
+    return @($Certificates | Where-Object { $null -ne $_ -and [string] (& $ProviderOf $_) -ceq $ProviderName })
+}
+
 function Get-LocalSignerCertificates {
     <#
       .SYNOPSIS
-      The stamp's own certificates on THIS PC for one client id, of every signer in signers/: rows @{ Signer; Thumbprint;
-      NotBefore; NotAfter (UTC) }, newest first. Read from the current user's store by the subject each signer gives its
-      certificates (data/signers.json <signer>.subject_prefix + the client id); only certificates with a private key count.
+      The stamp's own certificates on THIS PC for one client id: rows @{ Signer; Thumbprint; NotBefore; NotAfter (UTC) },
+      newest first. Read from the current user's store by the subject the signers give their certificates (data/signers.json
+      <signer>.subject_prefix + the client id); only certificates with a private key count. Signer says where the KEY lies,
+      read from its provider (Get-SignerNameOfProvider), never from the subject; a key in any other place is left out.
       No network call. A host that is not Windows has no store and returns nothing. Callers wrap the result in @().
     #>
     param([Parameter(Mandatory)][string] $ClientId)
     if (-not $IsWindows) { return @() }
     $settings = Get-SignerSettings
+    $subjects = @('software', 'tpm' | ForEach-Object { "$($settings.$_.subject_prefix) $ClientId" -replace '^CN=', '' })
+    $stores = @('software', 'tpm' | ForEach-Object { "Cert:\$($settings.$_.store_location)\$($settings.$_.store_name)" } | Sort-Object -Unique)
     $rows = @()
-    foreach ($name in 'software', 'tpm') {
-        $s = $settings.$name
-        $want = ("$($s.subject_prefix) $ClientId" -replace '^CN=', '')
-        foreach ($c in @(Get-ChildItem -Path "Cert:\$($s.store_location)\$($s.store_name)")) {
+    foreach ($store in $stores) {
+        foreach ($c in @(Get-ChildItem -Path $store)) {
             if (-not $c.HasPrivateKey) { continue }
-            if ($c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $want) { continue }
+            if ($subjects -cnotcontains $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)) { continue }
+            $name = Get-SignerNameOfProvider -ProviderName (Get-SignerKeyProviderName -Certificate $c)
+            if (-not $name) { continue }
             $rows += [pscustomobject]@{ Signer = $name; Thumbprint = [string] $c.Thumbprint; NotBefore = $c.NotBefore.ToUniversalTime(); NotAfter = $c.NotAfter.ToUniversalTime() }
         }
     }
