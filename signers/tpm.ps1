@@ -43,7 +43,7 @@ Set-StrictMode -Version Latest
         }
         else { $Provider = New-PlatformKeyProvider -Settings $settings }
         if (-not $Provider.IsAvailable()) {
-            throw "refused: tpm-signer-unavailable: the $($settings.provider) is not available on this host (no TPM key storage provider, or not Windows); the TPM signer never falls back to the software signer. Where the profile allows the software signer (data/profiles.json allowed_signers), choose it by putting `"signer`": `"software`" into the values file"
+            throw "refused: tpm-signer-unavailable: the $($settings.provider) is not available on this host (no TPM key storage provider, or not Windows); the TPM signer never falls back to the software signer. Where the profile allows the software signer (data/profiles.json), choose it by putting `"signer`": `"software`" into the values file"
         }
         $subject = if ($ClientId) { "$($settings.subject_prefix) $ClientId" } else { [string] $settings.subject_prefix }
         $storePath = "Cert:\$($settings.store_location)\$($settings.store_name)"
