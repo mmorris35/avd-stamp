@@ -198,7 +198,16 @@ Describe 'C1 (end-to-end on the fakes): stamp.ps1 -Progress <file>' {
         $r = Invoke-Stamp -Verb 'apply' -Values $w.values -Typed @($Typed.apply) -ExtraArgs @('-Progress', $file)
         $r.exit | Should -Be 0 -Because $r.output
         $events = @(Read-ProgressEvents -Path $file)
-        @($events | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage apply started', 'confirm apply started', 'end apply done')
+        @($events | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage apply started', 'confirm apply started', 'stage workstation started', 'end apply done')
+    }
+    It 'a plan that is made twice (the desktop''s registration token has run out) is one run in the progress file: one start, one end, no resource' {
+        (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb 'apply' -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.agent_token_expired = $true }
+        $r = Invoke-Stamp -Verb 'plan' -Values $w.values -ExtraArgs @('-Progress', $file)
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match ([regex]::Escape([string] (Get-StampData 'avd').agent.registration.plan_again_line))
+        @(Read-ProgressEvents -Path $file | Where-Object { $_.id -notlike 'terraform *' } | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage plan started', 'end plan done')
     }
     It 'a refusal ends with state failed and the refusal''s name, never its sentence' {
         (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 0
