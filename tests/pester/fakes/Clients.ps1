@@ -759,7 +759,8 @@ function ConvertTo-FakeSignerPair {
     }
     # Provider: where the key lies, as the live signers read it from the key. The fake world's first keys are software keys.
     $name = Get-FakeSignerName -Thumbprint $Certificate.Thumbprint
-    $provider = [string] (Get-SignerSettings).$(if ($name -ceq 'tpm') { 'tpm' } else { 'software' }).provider
+    $settings = Get-SignerSettings
+    $provider = if ($name -ceq 'tpm') { [string] $settings.tpm.provider } else { [string] $settings.software.provider }
     return [pscustomobject]@{
         Signer = [pscustomobject]@{ Name = $name; NewAssertion = $newAssertion }
         Info   = [pscustomobject]@{ Signer = 'fake'; Provider = $provider; KeySource = 'fake-world'; Certificate = $Certificate; Thumbprint = $Certificate.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $Certificate); NotAfter = $Certificate.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
