@@ -2,7 +2,7 @@
 
 A **pre-S1 test harness**, never the product path. It deploys ONLY `modules/avd` into one dedicated resource group with the operator's own Azure CLI sign-in (`use_cli = true`), and tears it down. Nothing in Entra, Intune or Conditional Access is touched: `entra_join` is the literal `false` in `main.tf` (no variable exists for it), there are no role assignments and no user assignment to the application group, and the root has no azuread or msgraph provider. The product root (`../../providers.tf`) keeps the OIDC-only providers of J1.
 
-Mike's ask (2026-12-20): "Can we test just the AVD spinup and teardown on one of my existing tenants? The stuff that requires no license?" This is that test: the host pool, workspace, application group, network, Log Analytics and one Trusted Launch session host with the AVD agent registered. Connecting to the desktop needs a licence and is not part of the rehearsal.
+The owner's ask (2026-12-20): test only the spin-up and teardown of the desktop on an existing tenant, without anything that needs a licence. This is that test: the host pool, workspace, application group, network, Log Analytics and one Trusted Launch session host with the AVD agent registered. Connecting to the desktop needs a licence and is not part of the rehearsal.
 
 ## Files
 

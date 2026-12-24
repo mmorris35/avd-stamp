@@ -1,30 +1,35 @@
 #!/usr/bin/env python3
-"""Twins for ci/neutral_names.py. They use a made-up list (never the real one), so no listed name
-appears in this file."""
+"""Twins for ci/neutral_names.py. They use a made-up list and a made-up key (never the real ones), so
+no listed name appears in this file."""
+import hashlib
 import os
+import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import neutral_names as nn  # noqa: E402
 
 
-def made_up_list():
-    handle = tempfile.NamedTemporaryFile("w", delete=False, suffix=".sha256")
-    handle.write("# test list\n")
-    for name in ("zork", "acme widget"):
-        handle.write(nn.entry_for(name) + "\n")
+KEY = bytes.fromhex("0123456789abcdef" * 4)
+OTHER_KEY = bytes.fromhex("fedcba9876543210" * 4)
+
+
+def made_up_file(key=KEY):
+    handle = tempfile.NamedTemporaryFile("w", delete=False, suffix=".hmac")
+    handle.write(nn.list_text(["zork", "acme widget", ""], key))
     handle.close()
-    return nn.load(handle.name)
+    return handle.name
 
 
 class Twins(unittest.TestCase):
     def setUp(self):
-        self.words, self.multi = made_up_list()
+        self.words, self.multi = nn.load(KEY, made_up_file())
 
     def hits(self, text):
-        return nn.hits_in(text, self.words, self.multi)
+        return nn.hits_in(text, self.words, self.multi, KEY)
 
     def test_a_single_word_is_refused_as_a_whole_token(self):
         # Mutant: compare raw text without lowercasing fails here.
@@ -61,15 +66,65 @@ class Twins(unittest.TestCase):
         self.assertEqual(self.hits("Read-only Conditional Access rehearsal."), [])
 
     def test_entry_for_kinds(self):
-        self.assertTrue(nn.entry_for("Zork").endswith(" 4 word"))
-        self.assertTrue(nn.entry_for("Acme-Widget").endswith(" 10 multi"))
+        self.assertTrue(nn.entry_for("Zork", KEY).endswith(" word"))
+        self.assertTrue(nn.entry_for("Acme-Widget", KEY).endswith(" multi 10"))
+
+
+class Key(unittest.TestCase):
+    def key_from(self, value, file_text=None):
+        home = tempfile.mkdtemp()
+        if file_text is not None:
+            os.makedirs(os.path.join(home, ".config", "avd-stamp"))
+            with open(os.path.join(home, ".config", "avd-stamp", "neutral-names.key"), "w", encoding="utf-8") as handle:
+                handle.write(file_text)
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home, nn.KEY_VARIABLE: value}):
+            return nn.load_key()
+
+    def test_no_key_refuses(self):
+        # Mutant: return "clean" when the key is missing fails here. An unset Actions secret arrives as an empty string.
+        with self.assertRaisesRegex(SystemExit, "REFUSED neutral-names-key: no key"):
+            self.key_from("")
+
+    def test_no_key_refuses_through_the_command_line(self):
+        # Mutant: main() catches the refusal and answers 0 fails here.
+        with mock.patch.dict(os.environ, {"HOME": tempfile.mkdtemp(), nn.KEY_VARIABLE: ""}):
+            with self.assertRaises(SystemExit) as stop:
+                nn.main(["--text", __file__])
+        self.assertNotIn(stop.exception.code, (0, None))
+
+    def test_a_key_that_is_not_64_hex_refuses_without_showing_it(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.key_from("not-a-key")
+        self.assertIn("not 64 hex", str(stop.exception))
+        self.assertNotIn("not-a-key", str(stop.exception))
+
+    def test_the_variable_or_the_private_file(self):
+        self.assertEqual(self.key_from(KEY.hex()), KEY)
+        self.assertEqual(self.key_from("", KEY.hex() + "\n"), KEY)
+
+    def test_another_key_refuses(self):
+        # Mutant: drop the check entry (another key matches nothing, so everything passes) fails here.
+        with self.assertRaisesRegex(SystemExit, "made with another key"):
+            nn.load(OTHER_KEY, made_up_file())
+
+    def test_a_guess_without_the_key_is_not_in_the_list(self):
+        # Mutant: plain sha256 instead of the keyed hash fails here.
+        text = open(made_up_file(), encoding="utf-8").read()
+        for guess in ("zork", "acmewidget"):
+            self.assertNotIn(hashlib.sha256(guess.encode()).hexdigest(), text)
 
 
 class RealList(unittest.TestCase):
-    def test_the_real_list_loads_and_the_tree_is_clean(self):
-        words, multi = nn.load()
-        self.assertTrue(words and multi)
-        self.assertEqual(nn.hits_in("Read-only Conditional Access rehearsal", words, multi), [])
+    def test_every_line_of_the_real_list_has_the_shape(self):
+        # No key here: the gate itself proves the key. A length is given for "multi" only.
+        lines = [line for line in open(nn.LIST, encoding="utf-8").read().splitlines() if not line.startswith("#")]
+        self.assertRegex(lines[0], r"^[0-9a-f]{64} check$")
+        self.assertGreater(len(lines), 1)
+        for line in lines[1:]:
+            self.assertTrue(re.fullmatch(r"[0-9a-f]{64} (word|multi [0-9]+)", line), "a line without the shape")
+
+    def test_the_guessable_list_is_gone(self):
+        self.assertFalse(os.path.exists("ci/denylist.sha256"))
 
 
 if __name__ == "__main__":
