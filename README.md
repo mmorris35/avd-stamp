@@ -22,7 +22,7 @@ It never claims a tenant is "compliant" or "certified". The organisation's polic
 **Not built yet:**
 
 - a choice of security features per desktop, from a plain desktop to the CMMC-aligned set, and saving that choice as a file;
-- the stamp's own key in the PC's TPM. Today it is a software key in your Windows profile;
+- moving the stamp's own key of an install that exists into the PC's TPM. A new install makes its key in the TPM; one made before keeps its software key in your Windows profile, and nothing renews it yet;
 - a sign-in rule that lets in only the PC you choose;
 - an app with an icon in the Start menu. Today you start the page from PowerShell;
 - Global Secure Access, so the CMMC-aligned set is not complete yet;
@@ -171,7 +171,7 @@ flowchart LR
     UI -- "Connect" --> HP
 ```
 
-The stamp's management calls run as its own app identity. Today that identity's key is a software key in the operator's Windows profile, marked as not exportable. A copy of the tool alone has no key, so it can't sign in. Moving the key into the PC's TPM is planned.
+The stamp's management calls run as its own app identity. A new install makes that identity's key in the PC's TPM (the Microsoft Platform Crypto Provider) and asks for it as not exportable; that it really can't be taken out has not been tested on a real PC yet. No PIN is asked, so a program running as you on this PC can use the key. An install made before has a software key in the operator's Windows profile, marked as not exportable; moving it into the TPM is planned. Where the PC has no TPM, the stamp refuses and says how to choose the software key. A copy of the tool alone has no key, so it can't sign in.
 
 ## The run: plan, apply report-only, enforce
 

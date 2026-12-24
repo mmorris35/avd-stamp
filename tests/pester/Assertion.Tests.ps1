@@ -1,4 +1,4 @@
-# Check 4: the assertion. PS256, x5t#S256, aud = token endpoint, iss = sub = client id, jti, nbf/iat, exp <= iat + 300.
+# Check 4: the assertion. alg from the data list (PS256 first; RS256 where the key refuses PSS, design 18.3), x5t#S256, aud = token endpoint, iss = sub = client id, jti, nbf/iat, exp <= iat + 300.
 BeforeAll {
     . (Join-Path $PSScriptRoot 'IdentityHelpers.ps1')
     $script:Pair = New-TestSignerPair
@@ -60,13 +60,28 @@ Describe 'verification against the public certificate (unit, twins)' {
         $r.Reasons | Should -BeNullOrEmpty
         $r.Valid | Should -BeTrue
     }
-    It 'twin: a wrong alg (RS256, PKCS#1 signature) is detected' {
-        $hdr = ConvertTo-Hashtable $script:Decoded.Header; $hdr['alg'] = 'RS256'
+    It 'twin: an alg outside the data list (ES256, with a PKCS#1 signature) is detected' {
+        $hdr = ConvertTo-Hashtable $script:Decoded.Header; $hdr['alg'] = 'ES256'
         $bad = New-TamperedJwt -Header $hdr -Claims (ConvertTo-Hashtable $script:Decoded.Claims) -Padding 'Pkcs1'
         $r = Test-ClientAssertion -Jwt $bad -Certificate $script:Pair.Info.Certificate -ClientId $script:TestClientId -Audience $script:Audience
         $r.Valid | Should -BeFalse
-        ($r.Reasons -join ' ') | Should -Match "alg: 'RS256' is not PS256"
+        ($r.Reasons -join ' ') | Should -Match "alg: 'ES256' is not one of PS256, RS256"
         ($r.Reasons -join ' ') | Should -Match 'signature'
+    }
+    It 'twin: a listed alg whose signature uses the other padding (RS256 header, PSS bytes) is detected' {
+        $hdr = ConvertTo-Hashtable $script:Decoded.Header; $hdr['alg'] = 'RS256'
+        $bad = New-TamperedJwt -Header $hdr -Claims (ConvertTo-Hashtable $script:Decoded.Claims) -Padding 'Pss'
+        $r = Test-ClientAssertion -Jwt $bad -Certificate $script:Pair.Info.Certificate -ClientId $script:TestClientId -Audience $script:Audience
+        $r.Valid | Should -BeFalse
+        ($r.Reasons -join ' ') | Should -Match 'signature: RS256'
+    }
+    It 'design 18.3: an RS256 assertion (PKCS#1 v1.5, the algorithm the operator''s TPM accepts) verifies, and the header names it' {
+        $hdr = ConvertTo-Hashtable $script:Decoded.Header; $hdr['alg'] = 'RS256'
+        $rs = New-TamperedJwt -Header $hdr -Claims (ConvertTo-Hashtable $script:Decoded.Claims) -Padding 'Pkcs1'
+        $r = Test-ClientAssertion -Jwt $rs -Certificate $script:Pair.Info.Certificate -ClientId $script:TestClientId -Audience $script:Audience
+        $r.Valid | Should -BeTrue -Because ($r.Reasons -join '; ')
+        $r.Header.alg | Should -BeExactly 'RS256'
+        @((Get-AssertionSettings).algorithms) | Should -Be @('PS256', 'RS256')
     }
     It 'twin: an expired assertion is detected' {
         $r = Test-ClientAssertion -Jwt $script:Jwt -Certificate $script:Pair.Info.Certificate -ClientId $script:TestClientId -Audience $script:Audience -Now ([datetime]::UtcNow.AddSeconds(301))

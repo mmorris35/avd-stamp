@@ -67,3 +67,16 @@ Describe 'no tenant values or secrets in the tree' {
         $gi | Should -Match '(?m)^\*\.tfvars\.json'
     }
 }
+
+Describe 'the S2 proof script touches no tenant' {
+    It 's2-spike/Test-S2TpmKey.ps1 parses, dot-sources only the signer, and makes no network or CLI call (read-only to any tenant)' {
+        $path = Join-Path $RepoRoot 's2-spike' 'Test-S2TpmKey.ps1'
+        $tokens = $null; $errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $tokens, [ref] $errors)
+        @($errors).Count | Should -Be 0
+        $raw = Get-Content -LiteralPath $path -Raw
+        $raw | Should -Not -Match '(?i)Invoke-WebRequest|Invoke-RestMethod|HttpClient|login\.microsoftonline|graph\.microsoft\.com|\baz\b|Start-Process|New-StampClients|Get-StampSignerPair'
+        $raw | Should -Match 'Select-SignerAlgorithm|Test-ClientAssertion'
+        $raw | Should -Match "Get-Signer -Name 'tpm'"
+    }
+}
