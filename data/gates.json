@@ -86,6 +86,7 @@
       { "name": "identity", "targets": ["module.tenant_singletons", "module.intune", "module.ca", "module.authstrength"], "reason": "identity policies and the held singleton leave state first" },
       { "name": "all", "targets": [], "reason": "everything else, the AVD resources last" }
     ],
+    "revert_failed_line": "undo stopped before it removed anything. Still in place now: {on} of {total} sign-in rules are on, and Security Defaults (Microsoft's basic sign-in protection) is {security_defaults}. Fix the cause named below, then run stamp undo again",
     "destroy_stage_failed_line": "undo stopped: destroy stage '{stage}' failed and no later stage ran. What was not removed is still there and still recorded. Fix the cause named above, then run stamp undo again. Do not run cycle.ps1: it would apply first.",
     "protection": {
       "comment": "W4 (review B3): what protection remains after undo is printed BEFORE the destroy confirmation from reads, never a guess: the Security Defaults value the record will restore, enabled MFA-granting Conditional Access policies outside the stamp, and the break-glass members. If neither CA MFA outside the stamp nor Security Defaults would remain, the extra phrase (data/confirmations.json undo_leaves_no_mfa) is required or nothing is destroyed. The print repeats after undo from the read-back.",
