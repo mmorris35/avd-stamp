@@ -1,10 +1,68 @@
 # avd-stamp
 
-> **Status: in development, no release yet.** On 2026-12-23 the first stamped desktop was built in a test tenant and opened, with the Windows App and in the browser. The sign-in rules were in report-only mode. Parts of the design below are not built yet. Items marked *(planned)* are agreed but not yet in the reviewed design.
+> **Status: in development, no release yet.** One desktop runs in a test tenant. It was built on 2026-12-23. On 2026-12-24 its disk was encrypted at the host, its device policies were assigned to it, and it was turned off and on again from the page. The sign-in rules are in report-only mode. [What works today, and what is not built yet](#what-works-today) says which parts you can rely on. Items marked *(planned)* are not built.
 
 avd-stamp builds, or "stamps", a secure Azure Virtual Desktop (AVD) admin environment into a fresh Microsoft Entra tenant. It is configured to **CMMC Level 2 practices** from day one, using the operator's private mapping. Everything is infrastructure as code, so the whole stamp can be undone on demand.
 
 It never claims a tenant is "compliant" or "certified". The organisation's policies, attestations and assessment decide compliance. avd-stamp produces a configuration *aligned to CMMC Level 2 practices*.
+
+## What works today
+
+| Part | State |
+|---|---|
+| The desktop: network, virtual machine, host pool, your access | built and used in a test tenant |
+| Disk encrypted at the host | on, read back from the live machine |
+| Device policies: compliance, screen lock, no local administrator account, no Microsoft accounts | assigned to the desktop, 4 of 4 |
+| Clipboard, drives, printers, USB, phones, cameras, webcam and microphone between the PC and the desktop | closed at the host pool; security keys and sound cross on purpose |
+| The page: sign in, plan, build, status, stop, start and connect, remove | works on Windows |
+| Sign-in rules (Conditional Access) | made in report-only mode; enforcing them would block a PC outside the tenant, because the rule that allows it is not built |
+| Undo | plan, apply, undo and the check for leftovers ran live in a test tenant, on a new desktop. Removing one that has been in use has not been tried |
+| One program on the desktop, through Intune (`stamp app`) | built, not yet used on a real desktop |
+
+**Not built yet:**
+
+- a choice of security features per desktop, from a plain desktop to the CMMC-aligned set, and saving that choice as a file;
+- the stamp's own key in the PC's TPM. Today it is a software key in your Windows profile;
+- a sign-in rule that lets in only the PC you choose;
+- an app with an icon in the Start menu. Today you start the page from PowerShell;
+- Global Secure Access, so the CMMC-aligned set is not complete yet;
+- everything marked *(planned)* under [What it stamps](#what-it-stamps).
+
+The stamp itself runs on Windows only.
+
+## Every day
+
+You start the page with one line, from the folder you cloned:
+
+```
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./ui.ps1 -Values <path to your values file>
+```
+
+A window called Stamp opens. Leave the PowerShell window open while you use it.
+
+1. **Start and connect** turns the desktop on, waits until it is ready, and opens it.
+2. **Stop** asks once, turns the desktop off and says *Off* when Azure has confirmed it. The charge for the machine ends; [small costs stay](#what-it-costs).
+3. Shutting Windows down from inside does **not** end the charge. The page says *Stopped, but still billed*, and Stop ends it.
+
+**Lock your PC when you leave it.** Windows App remembers your account, so whoever uses your unlocked PC can open the desktop without a password.
+
+To look around first, without a tenant: `./ui.ps1 -Offline` shows the same page with made-up data.
+
+## What it costs
+
+When the desktop is mostly off, its disk is the largest part of the bill: as much as about 100 hours of the machine.
+
+| | While the desktop is on | While it is off |
+|---|---|---|
+| The virtual machine | by the time it runs | nothing |
+| Its disk | yes | yes, the same: 17.92 US dollars a month in westus2, list price of 2026-12-24 for a Premium P10 disk |
+| The storage account that holds the stamp's state | very little | very little |
+| Data that leaves Azure | by volume | nothing to speak of |
+| Log Analytics | by volume; the stamp sends no logs to it yet | the same |
+
+The network, the subnet and the network security group carry no charge of their own. The stamp makes no Azure Firewall, no NAT gateway, no VPN gateway and no public IP address, which are the network parts that cost money by the hour. Licences are separate: see [Minimum licences](#minimum-licences-commercial-cloud).
+
+What you really pay is in the Azure portal: Cost Management > Cost analysis, filtered by the stamp's resource group and the state resource group.
 
 ## How it works, in pictures
 
@@ -24,11 +82,11 @@ You run the stamp on your own Windows PC, which does not have to belong to the t
 
 <img src="docs/images/3-entra-devices.png" width="700" alt="Microsoft Entra admin center: the All devices list">
 
-**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock, and `stamp apply` puts them on the desktop as its last step. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
+**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock, and `stamp apply` assigns them to the desktop as its last step. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
 
 <img src="docs/images/4-intune-settings.png" width="560" alt="Microsoft Intune admin center: a settings catalog profile with screen capture protection">
 
-**5. Connect.** `stamp connect` opens the desktop in the Windows App, or in your browser with `-Web`.
+**5. Connect.** Start and connect on the page, or `stamp connect` in the terminal, turns the desktop on if it is off and opens it in the Windows App, or in your browser if you choose that.
 
 <img src="docs/images/5-windows-app.png" width="700" alt="Windows App in the browser: a desktop with a Connect button">
 
@@ -46,24 +104,23 @@ Screenshots: Microsoft, from the Microsoft Learn documentation, [CC BY 4.0](http
 
 - **An AVD admin desktop:**
   - a personal host pool with Direct assignment and Start VM on Connect;
-  - a Windows 11 Enterprise VM with Trusted Launch, no public IP, Entra joined and Intune enrolled;
-  - RDP with Entra single sign-on and every redirection off;
-  - a scaling plan that deallocates the VM when idle.
-- **Conditional Access:**
+  - a Windows 11 Enterprise VM with Trusted Launch, encryption at host, no public IP, Entra joined and Intune enrolled;
+  - RDP with Entra single sign-on, and every device redirection named and closed except security keys and sound;
+  - a scaling plan that turns the VM off when idle *(planned)*.
+- **Conditional Access, in report-only mode:**
   - MFA through a pinned, all-multifactor authentication strength;
   - a compliant device;
   - block legacy authentication and unknown platforms;
   - sign-in frequency;
-  - admin portals for admins only;
+  - MFA for admins on the admin portals, and terms of use if you give one;
   - sign-ins only from Autopilot Windows devices and the stamped VM.
 - **Intune:**
   - a Windows compliance policy;
-  - settings-catalog policies (removable storage, FIPS, screen lock and more);
-  - an update ring;
-  - Defender onboarding, antivirus and attack surface reduction;
-  - the operator's own app, delivered to the VM as a Win32 app.
-- **Global Secure Access:** the Microsoft traffic profile and Conditional Access signaling, with a compliant-network control.
-- **Audit:** the unified audit log, and Entra logs to Log Analytics with retention.
+  - three settings-catalog policies: screen lock after inactivity, local administrator disabled, Microsoft accounts blocked;
+  - more settings, such as removable storage and FIPS, an update ring, Defender onboarding, antivirus and attack surface reduction *(planned)*;
+  - the operator's own program on the desktop, as a Win32 app (`stamp app`).
+- **Audit:** a Log Analytics workspace. Sending the audit and sign-in logs to it, with retention, is *(planned)*.
+- **Global Secure Access:** the Microsoft traffic profile and Conditional Access signaling *(planned)*.
 
 ## Architecture
 
@@ -84,8 +141,8 @@ flowchart LR
         CA["Conditional Access<br/>+ authentication strength"]
         BG["Emergency group<br/>(read-only to Terraform)"]
         INT["Intune<br/>compliance, settings, apps"]
-        GSA["Global Secure Access<br/>Microsoft traffic + signaling"]
-        DEF["Defender"]
+        GSA["Global Secure Access, planned<br/>Microsoft traffic + signaling"]
+        DEF["Defender, planned"]
     end
 
     subgraph SUB["Azure subscription"]
@@ -123,13 +180,13 @@ sequenceDiagram
     autonumber
     actor O as Operator
     participant S as stamp
-    participant F as Freshness gate (planned)
+    participant F as Freshness gate
     participant E as Entra / Intune / Azure
     O->>S: stamp plan (writes nothing)
     S->>E: read tenant, licences, emergency group, existing objects
     S-->>O: plan + preconditions (named refusals) + gates
     O->>S: stamp apply (say yes to the plan)
-    S->>F: dated security review on file and matching this catalog? (planned)
+    S->>F: dated security review on file and matching this catalog?
     F-->>S: OK, or refuse by name
     S->>E: create everything, Conditional Access REPORT-ONLY
     S->>E: read back every object
@@ -138,7 +195,7 @@ sequenceDiagram
     S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>(break-glass sign-in test: planned)
     S->>E: switch policies to enforced
     S->>E: read back
-    S-->>O: read-back, EXCEPTIONS (n), mode, profile
+    S-->>O: read-back, mode, profile
 ```
 
 ### The gates, enforce, undo and the cycle (J7)
@@ -180,16 +237,16 @@ sequenceDiagram
     participant E as Entra / Intune / Azure
     O->>S: stamp undo
     S->>E: all policies to REPORT-ONLY, read back
-    S->>E: restore recorded prior values (GSA settings, Security Defaults)
+    S->>E: restore recorded prior values (Security Defaults)
     S-->>O: destroy plan + "what protection remains after undo"
     O->>S: type the undo phrase (and the extra one if no MFA would remain)
     S->>E: terraform destroy (only what is in state)
-    S->>E: verify-clean: nothing tagged or created by the stamp is left (planned)
+    S->>E: verify-clean: nothing tagged or created by the stamp is left
     S-->>O: final read-back
-    Note over O,E: Later, a separate confirmed step: stamp decommission<br/>removes the stamp's own app identity (undo never deletes<br/>the identity it runs as). Planned: break-glass accounts<br/>the stamp created are removed last.
+    Note over O,E: Later, a separate confirmed step, planned: stamp decommission<br/>removes the stamp's own app identity (undo never deletes<br/>the identity it runs as). Planned: break-glass accounts<br/>the stamp created are removed last.
 ```
 
-Licences the stamp assigned sit outside state. They're returned only on a typed confirmation per user, so mail never breaks by surprise. *(Planned: accounts the stamp discovered rather than created are never changed or deleted.)*
+*(Planned: licences the stamp assigned sit outside state and are returned only on a typed confirmation per user, so mail never breaks by surprise. Accounts the stamp discovered rather than created are never changed or deleted.)*
 
 ## Profiles, and modes *(modes planned)*
 
@@ -202,11 +259,11 @@ stateDiagram-v2
     state CustomerEnclave {
         [*] --> NewTenantOnly
         NewTenantOnly --> Stamped
-        Stamped --> HandedOver: stamp handover<br/>(customer admins proven first)
+        Stamped --> HandedOver: stamp handover, planned<br/>(customer admins proven first)
     }
     state PersonalResearch {
         [*] --> TempStamped
-        TempStamped --> Expired: expires_on passed<br/>(reminder only)
+        TempStamped --> Expired: expires_on passed, planned<br/>(reminder only)
         TempStamped --> Clean: stamp undo + verify-clean
         Expired --> Clean: stamp undo + verify-clean
     }
@@ -219,8 +276,8 @@ stateDiagram-v2
     TempStamped --> Mode
 ```
 
-- **customer-enclave:** long-lived, and only in a new tenant. Handover moves administration to the customer's own admins and break-glass custodians, and the operator's access is removed only after the customer's admins are proven to sign in.
-- **personal-research:** temporary. Destroy when done, with a final check that nothing the stamp created is left. The optional expiry date is a reminder only and never auto-destroys.
+- **customer-enclave** *(closed until the location fence is built)*: long-lived, and only in a new tenant. Handover *(planned)* moves administration to the customer's own admins and break-glass custodians, and the operator's access is removed only after the customer's admins are proven to sign in.
+- **personal-research:** temporary. Destroy when done, with a final check that nothing the stamp created is left. An optional expiry date, as a reminder that never destroys anything, is *(planned)*.
 - **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings from the pre-run freshness review, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
 
 ## Opening the desktop
@@ -294,14 +351,14 @@ flowchart TD
     MFA -- yes --> DEV{"Device?"}
     DEV -- "Autopilot Windows,<br/>compliant" --> ALLOW2["Allowed"]
     DEV -- "the stamped AVD VM" --> ALLOW3["Allowed"]
-    DEV -- "operator account<br/>(named exception, listed in EXCEPTIONS)" --> ALLOW4["Allowed on any device,<br/>with phishing-resistant MFA"]
+    DEV -- "the PC you chose<br/>(planned)" --> ALLOW4["Allowed, with MFA<br/>(planned)"]
     DEV -- "anything else: other Windows,<br/>macOS, iOS, Android, Linux, unknown" --> BLOCK2["Blocked"]
-    APPID["Stamp app identity<br/>(workload, not a user)"] --> LOC{"Workload-identity CA<br/>location fence licensed?"}
+    APPID["Stamp app identity<br/>(workload, not a user)"] --> LOC{"Workload-identity CA<br/>location fence, planned:<br/>licensed?"}
     LOC -- yes --> FENCE["Only from the named location"]
-    LOC -- no --> EXC["Runs; gap listed in EXCEPTIONS,<br/>enforce needs a typed phrase"]
+    LOC -- no --> EXC["Runs, and the gap is named"]
 ```
 
-The operator is never excluded from the MFA policies, only from the device-class policies, and must use phishing-resistant MFA. That exception is printed on every read-back. Only the stamp's app identity is bound to the operator's machine; the operator's own user account is not. Nobody else may be excluded except the emergency group: a module check refuses any other exclusion.
+This is how it will be once the rules are enforced. Today they are in report-only mode. The compliant-device rule holds for everybody, the operator too, so enforcing it now would lock out a PC that is not in the tenant; the rule that lets in the one PC you chose is *(planned)*. Nobody is excluded except the emergency group: a module check refuses any other exclusion.
 
 ## Minimum licences (commercial cloud)
 
@@ -311,13 +368,14 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 |---|---|
 | AVD with Windows 11 Enterprise, per user | Microsoft 365 Business Premium, E3, E5, A3, A5 or F3; or Windows Enterprise E3/E5; or Windows VDA per user (Learn: AVD licensing) |
 | Conditional Access and authentication strengths | Microsoft Entra ID P1 (included in the plans above that carry it) |
-| Global Secure Access as used here (Microsoft traffic profile, compliant network) | Entra ID P1. No separate Internet Access licence is needed |
+| `stamp plan`, in every mode: reading the roles of the emergency accounts | **Microsoft Entra ID P2 or ID Governance.** Without one of them plan refuses |
+| Global Secure Access *(planned)* (Microsoft traffic profile, compliant network) | Entra ID P1. No separate Internet Access licence is needed |
 | Intune and Defender | included in Business Premium or E3/E5 *(not yet cited)* |
 | Azure | any subscription; pay-as-you-go is fine |
 | Break-glass accounts | none (kept unlicensed) |
 
 **Optional:**
-- Workload Identities Premium, for a location fence on the stamp's app identity. Without it the stamp still runs, and lists the gap.
+- Workload Identities Premium, for a location fence on the stamp's app identity *(planned)*.
 
 **SECURE mode adds:**
 - Entra ID P2 or ID Governance, for Privileged Identity Management;
@@ -330,7 +388,7 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 - **Plan first.** `stamp plan` writes nothing. Every verb that changes the tenant first checks that the signed-in tenant is the one in the values file, and prints its domain. Nobody types a domain or an id; bootstrap writes the ids it makes into the values file.
 - **Staged enforcement.** Policies are created report-only, and enforced only by a separate `stamp enforce` after sign-in evidence shows the operator won't be locked out.
 - **The emergency group** is never managed by the stamp and is excluded from every policy by invariant.
-- **Break-glass:** the emergency group is read-only to the stamp, and its accounts and their MFA (hardware OATH) are set up by the operator, outside the stamp's state. *(Planned: discovering or creating break-glass accounts, a software MFA method allowed to start, and a sign-in test required before enforce.)*
+- **Break-glass:** the emergency group is read-only to Terraform. `stamp breakglass` finds the group and its accounts, and with `-Create` adds what is missing, outside the stamp's state. Their MFA (hardware OATH) is set up by the operator. *(Planned: a software MFA method allowed to start, and a sign-in test required before enforce.)*
 - **Private by design:** the operator's mapping, values, exceptions and state never enter this repository. CI refuses state files, non-example tfvars, practice identifiers and private names.
 - **Nothing outside state is touched.** A conflicting existing object is a named refusal, and import is never automatic.
 
@@ -344,10 +402,20 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 
 ## Status and roadmap
 
-1. Design agreed and reviewed.
-2. Spikes first: prove each Terraform provider can authenticate through the TPM-bound identity (write and delete one object per module family), and prove the key can't be exported or used without the operator present.
-3. Then modules, one at a time: the wrapper, state bootstrap, identity and AVD; Conditional Access and authentication strength; Intune; GSA, audit and the app slot; the UI.
-4. First live test on a cleaned test tenant (apply, enforce, undo, re-apply) before any other tenant.
+Done:
+
+1. The design, the wrapper, the state account, the stamp's identity, the desktop, the sign-in rules in report-only mode, the device policies, undo and the page.
+2. The first live cycle in a test tenant: plan, apply, read back, undo, check for leftovers.
+3. The first desktop that is really used, with stop, start and connect.
+
+Next, in this order:
+
+1. The stamp's key in the PC's TPM.
+2. A choice of security features per desktop, which can be saved to a file and loaded again.
+3. An app with an icon, no PowerShell window.
+4. The sign-in rule for one chosen PC, then enforcing the sign-in rules.
+5. Global Secure Access, which the CMMC-aligned set needs before it is complete.
+6. Documents for a customer, made from the same data: what will be built, which settings they can choose, and what was built.
 
 ## The secure desktop: `stamp workstation`
 
