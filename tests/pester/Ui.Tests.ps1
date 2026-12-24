@@ -360,7 +360,9 @@ Describe 'D2 and D3 (end-to-end over HTTP, a real ui.ps1 -Offline): who may talk
     }
     It 'no file but the page''s three is served: <path>' -ForEach @(@{ path = '/data/ui.json' }, @{ path = '/stamp.ps1' }, @{ path = '/..%2Fstamp.ps1' }, @{ path = '/ui/../stamp.ps1' }, @{ path = '/index.html' }) {
         $r = Send-Ui -Ui $ui -Path $path
-        $r.Status | Should -BeIn @(400, 404)
+        # 403 too: on Windows the escaped path '/..%2Fstamp.ps1' is answered 403, not 400 or 404. What matters is the next line: no file comes back.
+        if ($r.Status -eq 403) { Write-Information -MessageData "note: $path was answered 403 with: $($r.Text)" -InformationAction Continue }
+        $r.Status | Should -BeIn @(400, 403, 404)
         $r.Text | Should -Not -Match 'param\(|schema_version'
     }
     It 'a typed line with nothing waiting for one is refused in words; a body over the limit is refused' {
