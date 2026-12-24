@@ -161,6 +161,17 @@ function New-FakeState {
         host_keeps_word     = $false
         user_sessions       = @()
         user_sessions_throw = $false
+        # stamp app. win32_apps: the Win32 apps as Intune holds them (assignments and content versions with them). The upload goes to
+        # a file beside this state; the commit decrypts it as the service does and refuses what does not fit. app_reads: how many
+        # looks at the desktop still show the old state after an assignment (a restart sets it to 0). installed: product code ->
+        # version on the desktop. app_file_state: a word GetFile answers instead; app_publish_never; app_forbidden: 403.
+        win32_apps          = @()
+        installed           = [ordered]@{}
+        app_reads           = 1
+        app_file_state      = ''
+        app_publish_never   = $false
+        app_forbidden       = $false
+        app_look_throws     = $false
         assigned_vm_id      = ''
         tf_values           = [ordered]@{}
         # Workstation. host_pool_rdp: the host pool's property string as ARM answers it ($null: no host pool yet);
@@ -539,6 +550,25 @@ function New-FakeClients {
         $s = Read-FakeState
         if ($s.user_sessions_throw) { throw (New-Refusal 'forbidden' 'refused: ARM ListUserSessions answered 403 AuthorizationFailed (fake)') }
         @($s.user_sessions | ForEach-Object { [string] $_ }) }
+    $arm | Add-Member ScriptMethod RestartVirtualMachine { param($vmId) $null = $vmId; $s = Read-FakeState; $s.calls += @('POST vm restart'); $s.app_reads = 0; Save-FakeState $s }
+    # The Intune agent on the desktop, seen through the one look: what is assigned and published is installed after app_reads looks.
+    $arm | Add-Member ScriptMethod ReadInstalledVersion { param($vmId, $upgradeCode)
+        $null = $vmId
+        $s = Read-FakeState
+        if ($s.app_look_throws) { throw (New-Refusal 'app-look' 'refused: the look at the desktop gave no answer (fake)') }
+        if ([int] $s.app_reads -gt 0) { $s.app_reads = [int] $s.app_reads - 1 }
+        else {
+            foreach ($a in @($s.win32_apps | Where-Object { $_.publishingState -eq 'published' -and @($_.assignments).Count -eq 1 })) {
+                $m = $a.msiInformation
+                if ([string] $a.assignments[0].intent -eq 'required') {
+                    # A major upgrade takes the versions with the same upgrade code away and puts the new one there.
+                    foreach ($k in @($s.installed.Keys)) { if ([string] $s.installed[$k].upgrade -ieq [string] $m.upgradeCode) { $s.installed.Remove($k) } }
+                    $s.installed[[string] $m.productCode] = [ordered]@{ version = [string] $m.productVersion; upgrade = [string] $m.upgradeCode }
+                } elseif ($s.installed.Contains([string] $m.productCode)) { $s.installed.Remove([string] $m.productCode) }   # uninstall: only the product code Intune knows
+            }
+        }
+        Save-FakeState $s
+        $have = @($s.installed.Values | Where-Object { [string] $_.upgrade -ieq [string] $upgradeCode } | ForEach-Object { [string] $_.version } | Sort-Object); if ($have.Count -gt 0) { $have -join ', ' } else { 'none' } }
     # GET the host pool: properties.customRdpProperty as the service holds it; $null when there is no host pool.
     $arm | Add-Member ScriptMethod GetHostPoolRdpProperties { param($hostPoolId)
         $s = Read-FakeState
@@ -575,7 +605,55 @@ function New-FakeClients {
         if ($held) { return (Find-FakeSignerPair -AnyOf $held) }
         if ($create) { return (New-FakeSignerPair) }
         throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key' }
-    return @{ graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
+    # Intune's Win32 apps, as strict as the service: no assignment before the app is published, no content without a commit whose
+    # encryption info fits the uploaded bytes.
+    $apps = [pscustomobject]@{ kind = 'fake'; name = 'Apps' }
+    $apps | Add-Member ScriptMethod List { $s = Read-FakeState; if ($s.app_forbidden) { throw (New-Refusal 'forbidden' 'refused: Intune apps List answered 403 Forbidden (fake)') }; @($s.win32_apps) }
+    $apps | Add-Member ScriptMethod Get { param($id) (Get-FakeApp -State (Read-FakeState) -Id $id) }
+    $apps | Add-Member ScriptMethod Create { param($body)
+        $s = Read-FakeState
+        $a = [ordered]@{ id = [guid]::NewGuid().ToString(); publishingState = 'notPublished'; committedContentVersion = $null; lastModifiedDateTime = '2026-12-21T12:00:00Z'; assignments = @(); versions = [ordered]@{} }
+        foreach ($k in $body.Keys) { $a[$k] = $body[$k] }
+        $s.win32_apps = @($s.win32_apps) + @($a); $s.calls += @('POST app'); Save-FakeState $s; $a.id }
+    $apps | Add-Member ScriptMethod Update { param($id, $body)
+        $s = Read-FakeState; $a = Get-FakeApp -State $s -Id $id
+        if ($body.Contains('committedContentVersion') -and -not ($a.versions.Contains([string] $body.committedContentVersion) -and $a.versions[[string] $body.committedContentVersion].state -eq 'commitFileSuccess')) { throw (New-Refusal 'http-400' 'refused: Intune apps Update answered 400: the content version is not committed (fake)') }
+        foreach ($k in $body.Keys) { $a[$k] = $body[$k] }
+        if ($a.committedContentVersion -and -not $s.app_publish_never) { $a.publishingState = 'published' }
+        $s.calls += @("PATCH app $($body.msiInformation.productVersion)"); Save-FakeState $s }
+    $apps | Add-Member ScriptMethod Delete { param($id) $s = Read-FakeState; $s.win32_apps = @($s.win32_apps | Where-Object { $_.id -ne $id }); $s.calls += @('DELETE app'); Save-FakeState $s }
+    $apps | Add-Member ScriptMethod ListAssignments { param($id) @((Get-FakeApp -State (Read-FakeState) -Id $id).assignments) }
+    $apps | Add-Member ScriptMethod Assign { param($id, $body)
+        $s = Read-FakeState; $a = Get-FakeApp -State $s -Id $id
+        if ($a.publishingState -ne 'published') { throw (New-Refusal 'http-400' 'refused: Intune apps Assign answered 400: the app is not published (fake)') }
+        $a.assignments = @($body.mobileAppAssignments); $s.calls += @("POST app assign $($body.mobileAppAssignments[0].intent)"); Save-FakeState $s }
+    $apps | Add-Member ScriptMethod CreateVersion { param($id)
+        $s = Read-FakeState; $a = Get-FakeApp -State $s -Id $id
+        $n = [string] (1 + $a.versions.Count); $a.versions[$n] = [ordered]@{ state = ''; blocks = [ordered]@{}; file = $null }; Save-FakeState $s; $n }
+    $apps | Add-Member ScriptMethod CreateFile { param($id, $version, $body)
+        $s = Read-FakeState; $v = (Get-FakeApp -State $s -Id $id).versions[[string] $version]
+        $v.file = $body; $v.state = 'azureStorageUriRequestPending'; Save-FakeState $s; "file-$version" }
+    $apps | Add-Member ScriptMethod GetFile { param($id, $version, $file)
+        $null = $file
+        $s = Read-FakeState; $v = (Get-FakeApp -State $s -Id $id).versions[[string] $version]
+        $now = $(if ($s.app_file_state) { [string] $s.app_file_state } else { [string] $v.state })
+        if ($v.state -eq 'azureStorageUriRequestPending') { $v.state = 'azureStorageUriRequestSuccess' } elseif ($v.state -eq 'commitFilePending') { $v.state = 'commitFileSuccess' }
+        Save-FakeState $s
+        [ordered]@{ state = $now; address = "https://fake.blob.core.windows.net/$id/$version`?sig=fake" } }
+    $apps | Add-Member ScriptMethod UploadBlock { param($address, $block, [byte[]] $bytes) [System.IO.File]::WriteAllBytes((Get-FakeBlobPath -Address $address -Block $block), $bytes) }
+    $apps | Add-Member ScriptMethod CommitBlocks { param($address, $blocks)
+        $all = [System.IO.MemoryStream]::new()
+        foreach ($b in $blocks) { $part = [System.IO.File]::ReadAllBytes((Get-FakeBlobPath -Address $address -Block $b)); $all.Write($part, 0, $part.Length) }
+        [System.IO.File]::WriteAllBytes((Get-FakeBlobPath -Address $address -Block 'all'), $all.ToArray()) }
+    $apps | Add-Member ScriptMethod CommitFile { param($id, $version, $file, $body)
+        $null = $file
+        $s = Read-FakeState; $v = (Get-FakeApp -State $s -Id $id).versions[[string] $version]
+        $why = Test-FakeAppContent -Path (Get-FakeBlobPath -Address "https://fake.blob.core.windows.net/$id/$version`?sig=fake" -Block 'all') -File $v.file -Info $body.fileEncryptionInfo
+        $v.state = $(if ($why) { 'commitFileFailed' } else { 'commitFilePending' }); $s.calls += @("commit $(if ($why) { $why } else { 'ok' })"); Save-FakeState $s }
+    # The MSI reader: a fake MSI is a JSON file with the properties.
+    $msi = [pscustomobject]@{ kind = 'fake'; name = 'Msi' }
+    $msi | Add-Member ScriptMethod Read { param([string] $Path) Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable }
+    return @{ apps = $apps; msi = $msi; graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }
@@ -822,6 +900,43 @@ function Invoke-FakeBootstrapRequest {
         }
         default { throw "fake bootstrap client: unexpected $Method $path" }
     }
+}
+
+function Get-FakeApp {
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][string] $Id)
+    $hit = @($State.win32_apps | Where-Object { $_.id -eq $Id })
+    if ($hit.Count -ne 1) { throw (New-Refusal 'not-found' 'refused: Intune apps answered 404 ResourceNotFound (fake)') }
+    return $hit[0]
+}
+
+function Get-FakeBlobPath {
+    param([Parameter(Mandatory)][string] $Address, [Parameter(Mandatory)][string] $Block)
+    $dir = Join-Path (Split-Path -Parent (Get-FakeStatePath)) ('blob' + ((([uri] $Address).AbsolutePath) -replace '[^A-Za-z0-9\-]', '-'))
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    return (Join-Path $dir ($Block -replace '[^A-Za-z0-9]', '_'))
+}
+
+function Test-FakeAppContent {
+    # What the service does with an uploaded file: sizes, the HMAC over IV and cipher text, the decryption, the digest of the zip,
+    # and the setup file in it. Written from Microsoft's sample, not from lib/App.ps1. Returns '' or what does not fit.
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $File, [Parameter(Mandatory)] $Info)
+    $all = [System.IO.File]::ReadAllBytes($Path)
+    if ($all.Length -ne [long] $File.sizeEncrypted) { return 'sizeEncrypted' }
+    $hmac = [System.Security.Cryptography.HMACSHA256]::new([Convert]::FromBase64String([string] $Info.macKey))
+    $mac = $hmac.ComputeHash($all, 32, $all.Length - 32)
+    if ([Convert]::ToBase64String($mac) -cne [string] $Info.mac -or [Convert]::ToBase64String($all[0..31]) -cne [string] $Info.mac) { return 'mac' }
+    if ([Convert]::ToBase64String($all[32..47]) -cne [string] $Info.initializationVector) { return 'iv' }
+    $aes = [System.Security.Cryptography.Aes]::Create(); $aes.Mode = 'CBC'; $aes.Padding = 'PKCS7'
+    $key = [Convert]::FromBase64String([string] $Info.encryptionKey)
+    if ($key.Length -ne 32) { return 'key length' }
+    try { $plain = $aes.CreateDecryptor($key, [byte[]] $all[32..47]).TransformFinalBlock($all, 48, $all.Length - 48) } catch { return 'decrypt' }
+    if ($plain.Length -ne [long] $File.size) { return 'size' }
+    if ([Convert]::ToBase64String([System.Security.Cryptography.SHA256]::Create().ComputeHash($plain)) -cne [string] $Info.fileDigest) { return 'digest' }
+    if ([string] $Info.profileIdentifier -cne 'ProfileVersion1' -or [string] $Info.fileDigestAlgorithm -cne 'SHA256') { return 'profile' }
+    $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new($plain))
+    if (@($zip.Entries).Count -ne 1 -or $zip.Entries[0].FullName -cne 'package.msi') { return 'zip' }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($zip.Entries[0], "$Path.msi", $true)
+    return ''
 }
 
 function Invoke-FakePowerAction {

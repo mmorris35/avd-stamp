@@ -47,6 +47,7 @@ function New-LiveRequest {
         [Parameter(Mandatory)][string] $Url,
         [hashtable] $Headers = @{},
         [AllowNull()][AllowEmptyString()][string] $Body,
+        [AllowNull()][byte[]] $Bytes,
         [string] $ContentType = 'application/json',
         [Parameter(Mandatory)][string] $Resource,
         [Parameter(Mandatory)][string] $What
@@ -55,7 +56,9 @@ function New-LiveRequest {
     foreach ($k in @($Headers.Keys)) {
         if ($k -ieq 'Authorization') { throw (New-Refusal 'request-header' "refused: $What tried to set Authorization itself; the transport owns the token") }
     }
-    return [ordered]@{ method = $Method; url = $Url; headers = $Headers; body = $Body; content_type = $ContentType; resource = $Resource; what = $What }
+    $request = [ordered]@{ method = $Method; url = $Url; headers = $Headers; body = $Body; content_type = $ContentType; resource = $Resource; what = $What }
+    if ($null -ne $Bytes) { $request['bytes'] = $Bytes }   # a file's content (the upload of a program), sent as it is
+    return $request
 }
 
 function Get-LiveHttpClient {
@@ -89,7 +92,10 @@ function Invoke-LiveHttpTransport {
             if ($k -ieq 'Content-Type') { continue }
             $null = $msg.Headers.TryAddWithoutValidation([string] $k, [string] $Request.headers[$k])
         }
-        if ($null -ne $Request.body -and $Request.method -ne 'GET') {
+        if ($null -ne (Get-LiveField $Request 'bytes')) {
+            $msg.Content = [System.Net.Http.ByteArrayContent]::new([byte[]] $Request.bytes)
+            $msg.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new([string] $Request.content_type)
+        } elseif ($null -ne $Request.body -and $Request.method -ne 'GET') {
             $msg.Content = [System.Net.Http.StringContent]::new([string] $Request.body, [System.Text.Encoding]::UTF8, [string] $Request.content_type)
         }
         $response = $client.SendAsync($msg, $cts.Token).GetAwaiter().GetResult()
@@ -172,12 +178,14 @@ function Send-LiveRequest {
     $attempt = 0
     while ($true) {
         $attempt++
-        $token = $Client.TokenProvider.Get([string] $Request.resource)
-        if ([string]::IsNullOrWhiteSpace([string] $token)) { throw (New-Refusal 'token-empty' "refused: no access token for $($Request.resource) ($($Request.what))") }
+        # Resource 'none': the address carries its own right (an upload address of Azure Storage); no token of ours is sent.
+        $token = $(if ([string] $Request.resource -ceq 'none') { $null } else { $Client.TokenProvider.Get([string] $Request.resource) })
+        if ([string] $Request.resource -cne 'none' -and [string]::IsNullOrWhiteSpace([string] $token)) { throw (New-Refusal 'token-empty' "refused: no access token for $($Request.resource) ($($Request.what))") }
         $headers = @{}
         foreach ($k in @($Request.headers.Keys)) { $headers[[string] $k] = [string] $Request.headers[$k] }
-        $headers['Authorization'] = "Bearer $token"
+        if ($null -ne $token) { $headers['Authorization'] = "Bearer $token" }
         $wire = [ordered]@{ method = $Request.method; url = $Request.url; headers = $headers; body = $Request.body; content_type = $Request.content_type; what = $Request.what }
+        if ($Request.Contains('bytes')) { $wire['bytes'] = $Request.bytes }
         $token = $null
         try { $response = & $Client.Transport $wire }
         catch { throw (New-Refusal 'request-failed' "refused: $($Request.what) ($($Request.method) $(($Request.url -split '\?')[0])) could not be sent: $($_.Exception.GetType().Name)") }

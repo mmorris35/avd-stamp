@@ -206,13 +206,19 @@ function Get-StampIntunePolicies {
     }
 }
 
+function New-DeviceGroupTarget {
+    # The one form of an Intune assignment's target the stamp ever writes: a group, with its type from data (stamp app uses it too).
+    param([Parameter(Mandatory)][string] $GroupId)
+    return @{ '@odata.type' = [string] (Get-StampData 'intune').assignment.target_type; groupId = $GroupId }
+}
+
 function Set-StampIntuneAssignments {
     # The ONE place the stamp's Intune policies are assigned to the device group (the one body, target type from data):
     # stamp workstation and stamp enforce both call it. -SkipAssigned leaves a policy that already reads assigned to exactly
     # this group alone, so a second run writes nothing. Returns @{ total; written }. The caller reads the assignments back.
     param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][string] $GroupId, [switch] $SkipAssigned)
     $targetType = [string] (Get-StampData 'intune').assignment.target_type
-    $body = @{ assignments = @(@{ target = @{ '@odata.type' = $targetType; groupId = $GroupId } }) }
+    $body = @{ assignments = @(@{ target = (New-DeviceGroupTarget -GroupId $GroupId) }) }
     $policies = Get-StampIntunePolicies -Graph $Graph
     $written = 0
     foreach ($p in @($policies.compliance)) {

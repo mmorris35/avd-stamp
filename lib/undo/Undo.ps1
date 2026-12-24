@@ -89,6 +89,9 @@ function Invoke-Undo {
     if ($assigned.Count -gt 0) { throw (New-Refusal 'intune-unassign-readback' "refused: $($assigned.Count) Intune polic$(if ($assigned.Count -eq 1) { 'y' } else { 'ies' }) still read back assigned; nothing is destroyed") }
     Write-StampLog "undo: $($assignedBefore.Count) Intune assignment set(s) removed; $($compliance.Count + $catalog.Count) object(s) read back unassigned"
 
+    # Step 3b: the programs stamp app put into Intune (lib/App.ps1), before the desktop goes.
+    Remove-StampAppsForUndo -Apps $Clients.apps -GroupId (Get-RequiredValue -V $V -Key 'device_group_id')
+
     # Step 4: terraform destroy in the data stages (identity first, everything else with AVD last).
     $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }); reason = [string] $st.reason } })
     # B: a destroy stage that fails says what to do, in one line worded in data: which stage stopped, that no later stage ran,
@@ -119,6 +122,7 @@ function Invoke-VerifyClean {
     while ($true) {
         $polls++
         $left = @($Clients.graph.ListStampObjects() | Where-Object { $null -ne $_ })
+        $left += @(Get-StampApps -Apps $Clients.apps | ForEach-Object { [ordered]@{ id = [string] (Get-ReadbackField -Object $_ -Name 'id'); type = 'win32LobApp' } })
         $resources = @($Clients.arm.ListStampResources($rg, $tag) | Where-Object { $null -ne $_ })
         if ($left.Count -eq 0 -and $resources.Count -eq 0) { break }
         $elapsed = ([datetime] $clock.Now()) - $started

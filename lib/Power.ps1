@@ -65,8 +65,8 @@ function Get-SettledPower {
 
 function Invoke-PowerAction {
     # The one place that asks Azure to change the power. A 403 names the role that is missing; anything else is the refusal it was.
-    param([Parameter(Mandatory)][scriptblock] $Action)
-    try { $null = & $Action }
+    param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][ValidateSet('DeallocateVirtualMachine', 'StartVirtualMachine', 'RestartVirtualMachine')][string] $Action, [Parameter(Mandatory)][string] $VmId)
+    try { $null = $Arm.PSObject.Methods[$Action].Invoke($VmId) }
     catch {
         $ex = $_.Exception
         while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
@@ -116,7 +116,7 @@ function Invoke-StampStop {
             Confirm-TypedPhrase -Name $phrase | Out-Null
             Write-PowerStep -Step 'stopping'
             try {
-                Invoke-PowerAction -Action { $Clients.arm.DeallocateVirtualMachine($ids.virtual_machine) }
+                Invoke-PowerAction -Arm $Clients.arm -Action DeallocateVirtualMachine -VmId $ids.virtual_machine
                 if (-not (Wait-DesktopPower -Clients $Clients -VmId $ids.virtual_machine -Until @([string] $rules.released) -CapMinutes ([int] $rules.stop_minutes))) {
                     throw (New-Refusal 'desktop-stop-late' ([string] $rules.refusals.stop_late).Replace('{minutes}', [string] $rules.stop_minutes))
                 }
@@ -180,7 +180,7 @@ function Start-StampDesktop {
                 $notReady = ($null -ne $sessionHost -and @((Get-ConnectRules).connect_ready.ready_statuses) -cnotcontains [string] $sessionHost.status)
                 if (@($rules.off) -ccontains $word) {
                     Write-PowerStep -Step 'starting'
-                    Invoke-PowerAction -Action { $Clients.arm.StartVirtualMachine($ids.virtual_machine) }
+                    Invoke-PowerAction -Arm $Clients.arm -Action StartVirtualMachine -VmId $ids.virtual_machine
                     if (-not (Wait-DesktopPower -Clients $Clients -VmId $ids.virtual_machine -Until @($rules.on) -CapMinutes ([int] $rules.start_minutes) -FellBack @($rules.off))) {
                         throw (New-Refusal 'desktop-start-late' ([string] $rules.refusals.start_late).Replace('{minutes}', [string] $rules.start_minutes))
                     }

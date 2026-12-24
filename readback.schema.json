@@ -43,7 +43,8 @@
         "connect",
         "start",
         "stop",
-        "workstation"
+        "workstation",
+        "app"
       ]
     },
     "clients": {
