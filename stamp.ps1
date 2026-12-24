@@ -4,13 +4,15 @@
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
   stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect | workstation
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect | start | stop | workstation
   workstation puts the desktop's Entra device into the stamp's device group (the operator's sign-in) and assigns the stamp's
   Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
   file's subscription, then the account guard. status reads only and writes a read-back with a card (power, desktop ready,
-  assigned, device rules, remote sign-in) and connect_ready. connect checks connect_ready, then opens the desktop
-  on this machine: the Windows App link where its handler is registered, else (or with -Web) the web client in the browser.
+  assigned, device rules, remote sign-in) and connect_ready. connect checks connect_ready, starts the desktop when it is off,
+  and opens it on this machine: the Windows App link where its handler is registered, else (or with -Web) the web client in the browser.
+  start does that start and opens nothing. stop asks once, then turns the desktop off so that Azure stops charging for the
+  machine, and ends well only when Azure says it is deallocated (lib/Power.ps1).
   breakglass discovers the emergency-access group and its members under the OPERATOR's delegated sign-in and reports
   counts; -Create adds what is missing (outside Terraform state) and shows each new password once, on the terminal only.
   Every rule the wrapper applies (allowed profiles and modes, typed phrases, the freshness window, the state
@@ -62,7 +64,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'status', 'connect', 'workstation')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'status', 'connect', 'start', 'stop', 'workstation')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -227,13 +229,13 @@ function Invoke-StampVerb {
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
             } | Out-Null
             # The last step, after the state account is closed: the desktop's device into its group, the policies on it.
-            Invoke-WorkstationAfterApply -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir
+            Invoke-WorkstationAfterApply -Clients $Clients -V $V -Readback $Readback -Account $account -StateDir $stateDir
         }
         'workstation' {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
-            Invoke-StampWorkstation -Clients $Clients -V $V -Readback $Readback -Current $current -StateDir $stateDir
+            Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampWorkstation -Clients $Clients -V $V -Readback $Readback -Current $current -StateDir $stateDir }
         }
         'undo' {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
@@ -280,9 +282,15 @@ function Invoke-StampVerb {
             Write-StatusCard -Card (Get-StatusCard -Clients $Clients -V $V -Current $current) -Readback $Readback
         }
         'connect' {
-            # B3: connect_ready first (the same rule status uses), then the desktop is opened on this machine.
+            # B3: connect_ready first (the same rule status uses), a start when the desktop is off, then it is opened on this machine.
             if (-not $current) { Write-StatusCard -Card (Get-StatusCard -Clients $Clients -V $V -Current $current) -Readback $Readback; throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is no desktop to connect to') }
-            Invoke-StampConnect -Clients $Clients -V $V -Readback $Readback -Current $current -Web:$WebClient
+            Invoke-StampConnect -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir -Web:$WebClient
+        }
+        'start' {
+            Start-StampDesktop -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir | Out-Null
+        }
+        'stop' {
+            Invoke-StampStop -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
         }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.

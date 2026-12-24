@@ -41,6 +41,8 @@
         "signin",
         "status",
         "connect",
+        "start",
+        "stop",
         "workstation"
       ]
     },

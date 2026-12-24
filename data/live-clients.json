@@ -118,6 +118,30 @@
     "calls": {
       "ListStampResources": { "method": "GET", "path": "/subscriptions/{subscription_id}/resourceGroups/{rg}/resources?$filter=tagName eq '{tag}'", "api_version": "2021-04-01", "learn": "https://learn.microsoft.com/en-us/rest/api/resources/resources/list-by-resource-group?view=rest-resources-2021-04-01 ($filter tagName eq 'tag1'; nextLink paging)" },
       "GetVirtualMachine": { "method": "GET", "path": "{id}?$expand=instanceView", "resource_type": "Microsoft.Compute/virtualMachines", "api_version": "2024-07-01", "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/get ($expand=instanceView: properties.instanceView.statuses[].code 'PowerState/running'; properties.vmId, the VM's unique id; properties.securityProfile.encryptionAtHost)", "why": "stamp status (Power) and stamp plan (encryption at host on the VM that exists); as the stamp identity, inside its resource group" },
+      "DeallocateVirtualMachine": {
+        "method": "POST",
+        "path": "{id}/deallocate",
+        "resource_type": "Microsoft.Compute/virtualMachines",
+        "api_version": "2024-07-01",
+        "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/deallocate?view=rest-compute-2024-07-01 (200 or 202; no body. The hibernate parameter is never sent)",
+        "why": "stamp stop; as the stamp identity, on the one virtual machine with the stamp's tag"
+      },
+      "StartVirtualMachine": {
+        "method": "POST",
+        "path": "{id}/start",
+        "resource_type": "Microsoft.Compute/virtualMachines",
+        "api_version": "2024-07-01",
+        "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/start?view=rest-compute-2024-07-01 (200 or 202; no body)",
+        "why": "stamp start, and stamp connect when the desktop is off"
+      },
+      "ListUserSessions": {
+        "method": "GET",
+        "path": "{id}/userSessions",
+        "resource_type": "Microsoft.DesktopVirtualization/hostPools",
+        "api_version": "2024-04-03",
+        "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/user-sessions/list-by-host-pool?view=rest-desktopvirtualization-2024-04-03 (value[].properties.sessionState; nextLink paging)",
+        "why": "stamp stop: whether someone has work open on the desktop. Only the state word is read, never the user's name"
+      },
       "GetSessionHost": { "method": "GET", "path": "{id}/sessionHosts/{name}", "resource_type": "Microsoft.DesktopVirtualization/hostPools", "api_version": "2024-04-03", "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/session-hosts/get?view=rest-desktopvirtualization-2024-04-03 (properties.status, lastHeartBeat, assignedUser)", "why": "stamp status (Desktop ready, Assigned)" },
       "GetDesktop": { "method": "GET", "path": "{id}/desktops/{name}", "resource_type": "Microsoft.DesktopVirtualization/applicationGroups", "api_version": "2024-04-03", "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/desktops/get?view=rest-desktopvirtualization-2024-04-03 (properties.objectId: the resourceid of the connect link)", "why": "stamp connect" },
       "GetHostPool": { "method": "GET", "path": "{id}", "resource_type": "Microsoft.DesktopVirtualization/hostPools", "api_version": "2024-04-03", "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/host-pools/get?view=rest-desktopvirtualization-2024-04-03 (properties.customRdpProperty: the host pool's property string)", "why": "stamp readback and stamp status (the redirections, compared with data/avd.json rdp_properties)" },

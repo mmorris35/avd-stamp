@@ -42,6 +42,10 @@
       "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing",
       "texts": { "running": "Running", "starting": "Starting", "stopping": "Stopping", "stopped": "Stopped, but still billed", "deallocating": "Turning off", "deallocated": "Off" }
     },
+    "desktop_ready": {
+      "comment": "While the machine is off, Azure Virtual Desktop can go on saying Available for some minutes: the row then shows this instead of the service's word.",
+      "while_off": { "value": "while-off", "text": "Not while it is off" }
+    },
     "assigned": {
       "yours": { "value": "yours", "text": "Yours" },
       "someone_else": { "value": "someone-else", "text": "Someone else's" },
@@ -73,19 +77,67 @@
     }
   },
   "connect_ready": {
-    "comment": "The ONE readiness rule, used by stamp status and stamp connect. It uses three rows only: Assigned must be the assigned_required word; and either Power is one of power_on and Desktop ready is one of ready_statuses, or Power is one of power_off (the session host then reads Shutdown or Unavailable, and Start VM on Connect starts it). One of the three unread: not ready. Device rules and Remote sign-in inform and never block. ready_statuses holds NeedsAssistance because Learn says of it: 'In this state, users can connect to VMs, but their user experience may degrade.' outside_pc: once the stamp's sign-in rules are enforced (the stamp's current record says enforced) and until the rule that lets a PC outside the tenant in exists in the stamp (rule_exists), not ready, with the reason below.",
+    "comment": "The ONE readiness rule, used by stamp status and stamp connect. It uses three rows only: Assigned must be the assigned_required word; and either Power is one of power.on and Desktop ready is one of ready_statuses, or Power is one of power.off or power.moving (stamp connect then starts the desktop, or waits for it, before it opens it). One of the three unread: not ready. Device rules and Remote sign-in inform and never block. ready_statuses holds NeedsAssistance because Learn says of it: 'In this state, users can connect to VMs, but their user experience may degrade.' outside_pc: once the stamp's sign-in rules are enforced (the stamp's current record says enforced) and until the rule that lets a PC outside the tenant in exists in the stamp (rule_exists), not ready, with the reason below.",
     "status_learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/troubleshoot-statuses-checks (session host statuses: Available; Needs Assistance; Shutdown; Unavailable ...)",
     "rows_used": ["assigned", "power", "desktop_ready"],
     "assigned_required": "yours",
-    "power_on": ["running"],
     "ready_statuses": ["Available", "NeedsAssistance"],
-    "power_off": ["stopped", "deallocated"],
     "outside_pc": { "rule_exists": false, "reason": "the sign-in rules block a PC outside this tenant" },
     "reasons": {
       "unread": "{label} could not be read",
       "not_assigned": "the desktop is not assigned to the desktop user (Assigned: {value})",
       "not_ready_status": "the desktop is running but Azure Virtual Desktop reports it as {value}",
       "power_other": "the desktop's power state is {value}"
+    }
+  },
+  "power": {
+    "comment": "stamp stop, stamp start and the start stamp connect does first (lib/Power.ps1). on, off and moving sort the instance view's power words; a word that is in none of them is refused by name. stopped is off but still charged for: only released ends the charge for the machine. poll_seconds is the time between two reads; stop_minutes, start_minutes and ready_minutes are how long each wait lasts before it is refused by its own name (a retry then reads first and never sends a second start to a desktop that runs). steps: the line a step writes to the log and the id of its progress event. sessions: which session states mean that nobody has work open; any other word, a new one included, counts as open. phrases: the confirmation asked for in each case (data/confirmations.json).",
+    "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing (power states and billing: Stopped is billed, Deallocated is not; Deallocating is not billed; disks are billed in every state)",
+    "sessions_learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/user-sessions/list-by-host-pool?view=rest-desktopvirtualization-2024-04-03 (properties.sessionState: Unknown, Active, Disconnected, Pending, LogOff, UserProfileDiskMounted)",
+    "on": ["running"],
+    "off": ["stopped", "deallocated"],
+    "released": "deallocated",
+    "moving": ["starting", "stopping", "deallocating"],
+    "poll_seconds": 10,
+    "stop_minutes": 10,
+    "start_minutes": 10,
+    "ready_minutes": 10,
+    "steady_minutes": 4,
+    "steady_comment": "After a start, a ready word that stood this long without a break counts, even when the heartbeat did not move: the heartbeat of a session host that was not joined was seen to stand still (rehearsal, 2026-12-21), and nobody has measured a joined one yet. The log says which of the three proofs counted, with both heartbeats, so that the first live starts measure it.",
+    "steps": {
+      "settling": { "id": "desktop settling", "line": "power: the desktop is starting or stopping already; waiting until that is done" },
+      "stopping": { "id": "desktop stopping", "line": "stop: asked Azure to turn the desktop off; waiting until it says deallocated" },
+      "starting": { "id": "desktop starting", "line": "start: asked Azure to start the desktop; waiting until it runs" },
+      "readying": { "id": "desktop readying", "line": "start: the desktop runs; waiting until Azure Virtual Desktop says it is ready" }
+    },
+    "lines": {
+      "off": "stop: the desktop is off (deallocated). Azure charges nothing for the machine now; the disk still costs a little",
+      "already_off": "stop: the desktop was off already (deallocated); nothing to do",
+      "on": "start: the desktop runs and is ready",
+      "ready_by": {
+        "word": "start: ready after {seconds} s: the word was not ready first and is now (heartbeat before {before}, now {now})",
+        "heartbeat": "start: ready after {seconds} s: a new heartbeat (before {before}, now {now})",
+        "steady": "start: ready after {seconds} s: the word stood without a break; the heartbeat did not move (before {before}, now {now})"
+      },
+      "already_on": "start: the desktop runs already; nothing to start"
+    },
+    "sessions": {
+      "not_open": ["LogOff", "UserProfileDiskMounted"],
+      "count_line": "stop: {count} open session(s) on the desktop",
+      "unread_line": "stop: could not check for open sessions",
+      "phrases": { "none": "stop", "open": "stop_open_session", "unread": "stop_sessions_unread" }
+    },
+    "refusals": {
+      "missing": "refused: no virtual machine or no host pool with the stamp's tag was found in the resource group",
+      "ambiguous": "refused: {count} virtual machines in the resource group carry the stamp's tag, so none is picked",
+      "unread": "refused: the desktop's power state could not be read, so nothing was changed",
+      "unknown": "refused: the desktop's power state is '{value}', which this stamp does not know, so nothing was changed",
+      "role": "refused: Azure answered 403. The stamp identity needs the Contributor role on the stamp's resource group; run stamp bootstrap again",
+      "settle_late": "refused: the desktop was starting or stopping already and was not done after {minutes} minutes",
+      "stop_late": "refused: Azure took the stop but did not say deallocated within {minutes} minutes",
+      "start_late": "refused: Azure took the start but the desktop did not run within {minutes} minutes",
+      "start_failed": "refused: Azure took the start and turned the desktop off again; often there is no room for this size in the region at the moment",
+      "ready_late": "refused: the desktop runs, but Azure Virtual Desktop did not say it was ready within {minutes} minutes"
     }
   },
   "remote_sign_in": {

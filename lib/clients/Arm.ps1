@@ -57,12 +57,12 @@ function New-ArmClientRequest {
             $path = ([string] $call.path).Replace('{subscription_id}', $sub.ToLowerInvariant()).Replace('{rg}', $rg).Replace('{tag}', $tag).Replace(' ', '%20')
             return New-LiveRequest -Method 'GET' -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM ListStampResources $rg"
         }
-        { $_ -in @('GetVirtualMachine', 'GetSessionHost', 'GetDesktop', 'GetWorkspace', 'GetHostPool') } {
-            # A read of one resource by the ARM id the stamp-tagged listing returned (and, for a child, the data or VM name).
+        { $_ -in @('GetVirtualMachine', 'DeallocateVirtualMachine', 'StartVirtualMachine', 'ListUserSessions', 'GetSessionHost', 'GetDesktop', 'GetWorkspace', 'GetHostPool') } {
+            # One call on one resource, with the method data names and no body, by the ARM id the stamp-tagged listing returned (and, for a child, the data or VM name).
             $id = Test-ArmResourceId -Id ([string] $Arguments.id) -Type ([string] $call.resource_type)
             $path = ([string] $call.path).Replace('{id}', $id)
             if ($path.Contains('{name}')) { $path = $path.Replace('{name}', (Test-ArmName ([string] $Arguments.name) 'resource name')) }
-            return New-LiveRequest -Method 'GET' -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM $Name"
+            return New-LiveRequest -Method ([string] $call.method) -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM $Name"
         }
         default { throw (New-Refusal 'arm-call-unknown' "refused: '$Name' is listed in data but New-ArmClientRequest does not build it") }
     }
@@ -85,6 +85,13 @@ function New-LiveArmClient {
         if ($null -eq $h) { return $null }
         $p = Get-LiveField $h 'properties'
         [ordered]@{ status = [string] (Get-LiveField $p 'status'); last_heartbeat = [string] (Get-LiveField $p 'lastHeartBeat'); assigned_user = [string] (Get-LiveField $p 'assignedUser') } }
+    # stamp stop and stamp start (lib/Power.ps1). Azure answers 200 or 202 and goes on by itself: the caller reads the power
+    # state afterwards.
+    $arm | Add-Member ScriptMethod DeallocateVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'DeallocateVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
+    $arm | Add-Member ScriptMethod StartVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'StartVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
+    # The state word of every session on the host pool's desktop, and nothing else of it.
+    $arm | Add-Member ScriptMethod ListUserSessionStates { param($hostPoolId)
+        @(Invoke-LivePagedList -Client $this.Transport -Request (New-ArmClientRequest -Name 'ListUserSessions' -Values $this.Values -Arguments @{ id = $hostPoolId }) | ForEach-Object { [string] (Get-LiveField (Get-LiveField $_ 'properties') 'sessionState') }) }
     $arm | Add-Member ScriptMethod GetDesktopObjectId { param($applicationGroupId)
         $d = Invoke-ArmGetOrNull -Arm $this -Name 'GetDesktop' -Arguments @{ id = $applicationGroupId; name = [string] (Get-StampData 'avd').desktop.name }
         if ($null -eq $d) { return $null }

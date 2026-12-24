@@ -259,7 +259,18 @@ function Get-UiCardView {
         }
         $rows += , $row
     }
-    return [ordered]@{ stamped = [bool] $card.stamped; rows = @($rows); ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
+    $word = [string] (@($rows | Where-Object { [string] $_['id'] -ceq 'power' } | ForEach-Object { $_['value'] }) | Select-Object -First 1)
+    $power = $(if ($word -and $d.power.ContainsKey($word)) { $d.power[$word] } else { $d.power.default })
+    return [ordered]@{ stamped = [bool] $card.stamped; power = $power; rows = @($rows); ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
+}
+
+function Get-UiRunTitle {
+    # What a run is doing now: its newest step that data desktop.steps has words for, else the action's title.
+    param([Parameter(Mandatory)] $Run)
+    $steps = (Get-UiData).desktop.steps
+    $seen = @(Read-UiEvents -Path $Run.progress | Where-Object { [string] $_.kind -eq 'stage' -and $steps.ContainsKey([string] $_.id) })
+    if ($seen.Count -gt 0) { return [string] $steps[[string] $seen[-1].id] }
+    return [string] (Get-UiActions)[[string] $Run.action].title
 }
 
 function Get-UiPendingConfirm {
@@ -311,7 +322,7 @@ function Get-UiState {
     elseif ($null -ne $current) {
         if ($current.ContainsKey('state') -and [string] $current.state -ne 'applied') { $key = 'built_unfinished' }
         elseif ($null -ne $Session.plan -and @($Session.plan.changes).Count -gt 0) { $key = 'planned_change' }   # a desktop is there, and a plan to change it
-        elseif ($null -ne $Session.card -and $Session.card.ready) { $key = 'ready' }
+        elseif ($null -ne $Session.card -and $Session.card.ready) { $key = [string] $Session.card.power.state }
         else { $key = 'built' }
     }
     elseif ($Session.removed) { $key = 'removed' }
@@ -352,7 +363,7 @@ function Get-UiState {
         screen    = $state.screen
         button    = $button
         problem   = $problem
-        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = [string] $actions[[string] $run.action].title; time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
+        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = (Get-UiRunTitle -Run $run); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
         confirm   = $confirm
         notice    = $Session.notice
         signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $signin.text; tone = [string] $signin.tone }
@@ -367,7 +378,7 @@ function Get-UiState {
         tones     = $d.tones
         texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
             build = [ordered]@{ about = $d.build.about; need_plan = $d.build.need_plan; button = $d.build.button }; check = [ordered]@{ about = $d.check.about; button = $d.check.button; none_yet = $d.check.none_yet }
-            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.connect; connect_web = $d.desktop.connect_web; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; read_at = $d.desktop.read_at; no_evidence_word = $d.desktop.no_evidence_word; refresh_seconds = $d.desktop.refresh_seconds }
+            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.power.default.connect; connect_web = $d.desktop.connect_web; stop = $d.desktop.stop; stop_about = $d.desktop.stop_about; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; read_at = $d.desktop.read_at; no_evidence_word = $d.desktop.no_evidence_word; refresh_seconds = $d.desktop.refresh_seconds }
             remove = [ordered]@{ button = $d.remove.button; nothing_line = $d.remove.nothing_line; after_line = $d.remove.after_line; verify_ok = $d.remove.verify_ok; verify_title = $d.remove.verify_title }
             confirm = [ordered]@{ title = $d.confirm.title; type_line = $d.confirm.type_line; send = $d.confirm.send; not_now = $d.confirm.not_now; must_be_typed = $d.confirm.must_be_typed }
             log = [ordered]@{ show = $d.log.show; caution = $d.log.caution; empty = $d.log.empty }; see_log = $d.messages.see_log }
@@ -496,7 +507,7 @@ function Complete-UiRun {
         'check' { if ($null -ne $readback) { $Session.check = Get-UiCheckView -Readback $readback } }
         'card' {
             if ($null -ne $readback) { $card = Get-UiCardView -Readback $readback; if ($null -ne $card) { $Session.card = $card } }
-            if ($result -eq 'ok' -and $d.desktop.opened.ContainsKey([string] $Run.action)) { $Session.notice = [string] $(if ($Session.practice) { $d.desktop.opened.practice } else { $d.desktop.opened[[string] $Run.action] }) }
+            if ($result -eq 'ok' -and $d.desktop.opened.ContainsKey([string] $Run.action)) { $Session.notice = [string] $(if ($Session.practice -and $d.desktop.opened_practice.ContainsKey([string] $Run.action)) { $d.desktop.opened_practice[[string] $Run.action] } else { $d.desktop.opened[[string] $Run.action] }) }
         }
         'verify' {
             $Session.verify = [ordered]@{ ok = ($result -eq 'ok'); text = $(if ($result -eq 'ok') { [string] $d.remove.verify_ok } else { '' }) }
@@ -678,7 +689,11 @@ function Get-UiWindowNews {
     # a window that had arrived). A program that ends before the page arrives may only have handed it to another process.
     param([Parameter(Mandatory)] $Session)
     if ($Session.window_state -eq 'waiting') {
-        if ($null -eq $Session.token) { $Session.window_state = 'open'; return 'arrived' }
+        if ($null -eq $Session.token) {
+            $Session.window_state = 'open'
+            if ($null -ne $Session.window -and $Session.window.HasExited) { $Session.window.Dispose(); $Session.window = $null }   # it handed the page on: nothing here can say when that window closes
+            return 'arrived'
+        }
         if ($Session.window_clock.Elapsed.TotalSeconds -ge [double] (Get-UiData).window.arrive_seconds) { $Session.window_state = ''; return 'missing' }
         return ''
     }

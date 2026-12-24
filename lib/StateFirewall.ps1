@@ -55,6 +55,14 @@ function Invoke-WithStateFirewall {
     } finally { $lock.Dispose() }
 }
 
+function Invoke-WithRunLock {
+    # The same lock for a step that needs no state account: stop, start and the workstation step never overlap a plan, an apply
+    # or an undo, whether each was started in a terminal or by the page.
+    param([Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir, [Parameter(Mandatory)][scriptblock] $Body)
+    $lock = Lock-StateAccount -Account $Account -StateDir $StateDir
+    try { return & $Body } finally { $lock.Dispose() }
+}
+
 function Lock-StateAccount {
     param([Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
     $dir = Get-FirewallRecordDir -StateDir $StateDir
