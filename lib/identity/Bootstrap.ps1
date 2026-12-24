@@ -333,7 +333,7 @@ function Invoke-StampBootstrap {
     # The key, after every read that can refuse: the one an existing app already carries, or a new one when there is no app.
     $pair = Get-BootstrapSignerPair -Signer $Clients.signer -V $V -Application $bootstrapExistingState.application
     $thumbprint = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
-    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, valid from $($pair.Info.Certificate.NotBefore.ToUniversalTime().ToString('yyyy-MM-dd HH:mm'))Z, expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-dd'))"
+    Write-StampLog "signer: $($pair.Signer.Name); certificate $thumbprint, valid from $($pair.Info.Certificate.NotBefore.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')), expires $(([datetime] $pair.Info.NotAfter).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
 
     $providerWrites = Complete-ResourceProviders -Client $client -Clock $Clients.clock -Rules $rules -Missing $missingProviders -SubscriptionId $subscriptionId
     $stampGroupWrites = Complete-StampResourceGroup -Client $client -Rules $rules -Snapshot $stateSnapshot -SubscriptionId $subscriptionId -Readback $Readback

@@ -30,6 +30,34 @@ function Get-RequiredValue {
     return [string] $V[$Key]
 }
 
+function Read-SignedInAccount {
+    # Who is signed in with the CLI, for a caller that goes on without a sign-in: @{ state; account }. 'out' only when the
+    # CLI says that nobody is; any other failure is 'unread', which says nothing about the person.
+    param([Parameter(Mandatory)] $Client)
+    try { return [ordered]@{ state = 'read'; account = (New-BootstrapAccountReader -Client $Client).GetAccount() } }
+    catch {
+        $ex = $_.Exception
+        while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+        if ($ex -is [StampRefusal] -and [string] $ex.Reason -ceq 'operator-not-signed-in') { return [ordered]@{ state = 'out'; account = $null } }
+        Write-StampLog "signed-in account: $(Get-ReadFailure -ErrorRecord $_)"
+        return [ordered]@{ state = 'unread'; account = $null }
+    }
+}
+
+function Write-SignedInAccount {
+    # Who is signed in, for the page's top line: a progress event and nothing else (no log line, no read-back: it is a name).
+    # The names are the CLI's own; an older CLI has no tenant name. $null for -Account: nobody is signed in.
+    param([AllowNull()] $Account, [Parameter(Mandatory)][hashtable] $V)
+    $kind = [string] (Get-StampData 'terraform').progress.account_kind
+    if ($null -eq $Account) { Write-StampProgress -Kind $kind -Id 'operator' -State out; return }
+    $read = { param($From, [string[]] $Names) foreach ($n in $Names) { $x = [string] (Get-ReadbackField -Object $From -Name $n); if ($x) { return $x } }; return '' }
+    $who = Get-ReadbackField -Object $Account -Name 'user'
+    $user = $(if ($null -ne $who) { & $read $who @('name') } else { '' })
+    $fits = (& $read $Account @('tenantId')) -ieq [string] $V['tenant_id'] -and (& $read $Account @('id')) -ieq [string] $V['subscription_id']
+    $desktopUser = [string] $V['desktop_user_upn']
+    Write-StampProgress -Kind $kind -Id 'operator' -State $(if ($fits) { 'in' } else { 'wrong' }) -More ([ordered]@{ user = $user; tenant = (& $read $Account @('tenantDisplayName', 'tenantDefaultDomain')); other_user = [bool] ($user -and $desktopUser -and $user -ine $desktopUser) })
+}
+
 function Assert-SignedInAccount {
     # Design 18.1 D1 (the J-carry): the signed-in tenantId AND subscription id both equal the values file, or refuse naming both.
     param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][hashtable] $V)
@@ -37,6 +65,7 @@ function Assert-SignedInAccount {
     $wantSub = Get-RequiredValue -V $V -Key 'subscription_id'
     $acct = $Arm.GetAccount()
     if ($null -eq $acct) { throw (New-Refusal 'account-unreadable' 'refused: the signed-in account could not be read (az account show returned nothing); nothing runs against an unknown tenant') }
+    Write-SignedInAccount -Account $acct -V $V
     $gotTenant = [string] (Get-ReadbackField -Object $acct -Name 'tenantId')
     $gotSub = [string] (Get-ReadbackField -Object $acct -Name 'id')
     $tenantOk = $gotTenant -ieq $wantTenant
@@ -49,17 +78,18 @@ function Assert-SignedInAccount {
 }
 
 function Get-EnabledServicePlans {
-    # Service plan names carried by an enabled SKU with units, provisioned (data/gates.json licences). Returns @{ skus; plans }.
+    # The ids of the service plans an enabled SKU with units carries, provisioned (data/gates.json licences). Ids, because
+    # Microsoft's own list spells one plan's name in several ways. Returns @{ skus; plans }.
     param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Rules)
     $skus = @($Graph.ListSubscribedSkus() | Where-Object { $null -ne $_ })
-    $plans = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $plans = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($sku in $skus) {
         if ([string] (Get-ReadbackField -Object $sku -Name 'capabilityStatus') -cne [string] $Rules.capability_status) { continue }
         $prepaid = Get-ReadbackField -Object $sku -Name 'prepaidUnits'
         if ($null -eq $prepaid -or [int] (Get-ReadbackField -Object $prepaid -Name 'enabled') -le 0) { continue }
         foreach ($sp in @(Get-ReadbackField -Object $sku -Name 'servicePlans')) {
             if ($null -ne $sp -and [string] (Get-ReadbackField -Object $sp -Name 'provisioningStatus') -ceq [string] $Rules.provisioning_status) {
-                $null = $plans.Add([string] (Get-ReadbackField -Object $sp -Name 'servicePlanName'))
+                $null = $plans.Add([string] (Get-ReadbackField -Object $sp -Name 'servicePlanId'))
             }
         }
     }
@@ -73,12 +103,17 @@ function Assert-LicencesPresent {
     $have = Get-EnabledServicePlans -Graph $Graph -Rules $rules
     if ($have.skus -eq 0) { throw (New-Refusal 'licence-none' 'refused: subscribedSkus returned no SKU; the tenant holds no licence the stamp can check (data/gates.json licences)') }
     $required = @($rules.required_service_plans.Keys | Sort-Object)
-    $missing = @(foreach ($k in $required) { if (-not $have.plans.Contains($k)) { "$k ($($rules.required_service_plans[$k].name))" } })
+    $missing = @(foreach ($k in $required) {
+            $row = $rules.required_service_plans[$k]
+            $does = [ordered]@{ $k = [string] $row.service_plan_id }
+            if ($row.ContainsKey('instead')) { foreach ($o in @($row.instead.plans.Keys | Sort-Object)) { $does[$o] = [string] $row.instead.plans[$o].service_plan_id } }   # another plan that Microsoft accepts for the same thing
+            if (@($does.Values | Where-Object { $have.plans.Contains($_) }).Count -eq 0) { "$($does.Keys -join ' or ') ($($row.name))" }
+        })
     if ($missing.Count -gt 0) {
         throw (New-Refusal 'licence-missing' "refused: no enabled SKU with units carries service plan(s) $($missing -join ', ') (data/gates.json licences.required_service_plans; $($have.skus) SKU(s) read)")
     }
     $anyOf = @($rules.any_of_service_plans.plans.Keys | Sort-Object)
-    $present = @($anyOf | Where-Object { $have.plans.Contains($_) })
+    $present = @($anyOf | Where-Object { $have.plans.Contains([string] $rules.any_of_service_plans.plans[$_].service_plan_id) })
     if ($present.Count -eq 0) {
         throw (New-Refusal 'licence-p2-missing' "refused: none of $($anyOf -join ', ') is present; the break-glass permanent-role read uses the PIM APIs, which need Microsoft Entra ID P2 or Microsoft Entra ID Governance (NB13; data/gates.json licences.any_of_service_plans)")
     }

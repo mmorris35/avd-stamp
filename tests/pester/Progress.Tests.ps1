@@ -199,9 +199,9 @@ Describe 'C1 (end-to-end on the fakes): stamp.ps1 -Progress <file>' {
         $r.exit | Should -Be 0 -Because $r.output
         $events = @(Read-ProgressEvents -Path $file)
         # the fake apply writes one started and one done event per resource (ui.ps1 -Offline watches them), after the confirm
-        @($events | Where-Object { $_.kind -ne 'resource' } | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage apply started', 'confirm apply started', 'stage workstation started', 'end apply done')
+        @($events | Where-Object { $_.kind -ne 'resource' } | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage apply started', 'account operator in', 'confirm apply started', 'stage workstation started', 'end apply done')
         $kinds = @($events | ForEach-Object { [string] $_.kind })
-        ($kinds -join ' ') | Should -Match '^stage confirm( resource)+ stage end$'
+        ($kinds -join ' ') | Should -Match '^stage account confirm( resource)+ stage end$'
         $resources = @($events | Where-Object { $_.kind -eq 'resource' })
         @($resources | Where-Object { $_.state -eq 'started' }).Count | Should -Be @($resources | Where-Object { $_.state -eq 'done' }).Count
         @($resources | Where-Object { $_.state -eq 'started' }).Count | Should -Be ([int] (Get-LatestReadback -World $w).counts.resources_changed)
@@ -213,7 +213,7 @@ Describe 'C1 (end-to-end on the fakes): stamp.ps1 -Progress <file>' {
         $r = Invoke-Stamp -Verb 'plan' -Values $w.values -ExtraArgs @('-Progress', $file)
         $r.exit | Should -Be 0 -Because $r.output
         $r.output | Should -Match ([regex]::Escape([string] (Get-StampData 'avd').agent.registration.plan_again_line))
-        @(Read-ProgressEvents -Path $file | Where-Object { $_.id -notlike 'terraform *' } | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage plan started', 'end plan done')
+        @(Read-ProgressEvents -Path $file | Where-Object { $_.id -notlike 'terraform *' } | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage plan started', 'account operator in', 'end plan done')
     }
     It 'a refusal ends with state failed and the refusal''s name, never its sentence' {
         (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 0

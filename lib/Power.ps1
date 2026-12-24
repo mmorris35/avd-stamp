@@ -101,8 +101,8 @@ function Invoke-StampStop {
     <#
       .SYNOPSIS
       stamp stop: turns the stamp's one desktop off so that Azure stops charging for the machine (deallocate). It asks once,
-      saying whether somebody has work open there. A desktop that was shut down from inside Windows is still charged for, and
-      this ends that too. It ends well only when Azure answers that the machine is deallocated. Under the run lock.
+      saying whether somebody has work open there. A desktop that was shut down from inside Windows is still charged for;
+      this ends that too, without a question. It ends well only when Azure answers that the machine is deallocated. Under the run lock.
     #>
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
     $rules = Get-PowerRules
@@ -112,8 +112,8 @@ function Invoke-StampStop {
         $word = Get-SettledPower -Clients $Clients -VmId $ids.virtual_machine
         if ($word -ceq [string] $rules.released) { Write-StampLog ([string] $rules.lines.already_off) }
         else {
-            $phrase = if (@($rules.on) -ccontains $word) { Get-StopPhraseName -Arm $Clients.arm -HostPoolId $ids.host_pool } else { [string] $rules.sessions.phrases.none }
-            Confirm-TypedPhrase -Name $phrase | Out-Null
+            # A desktop that Windows has shut down holds nobody's work any more: ending its charge needs no question.
+            if (@($rules.on) -ccontains $word) { Confirm-TypedPhrase -Name (Get-StopPhraseName -Arm $Clients.arm -HostPoolId $ids.host_pool) | Out-Null }
             Write-PowerStep -Step 'stopping'
             try {
                 Invoke-PowerAction -Arm $Clients.arm -Action DeallocateVirtualMachine -VmId $ids.virtual_machine

@@ -54,6 +54,7 @@
     "workstation": { "verb": "workstation", "arguments": [], "title": "Putting the policies on the desktop", "state_while": "working", "then": "status", "proves_sign_in": true },
     "status": { "verb": "status", "arguments": [], "title": "Reading the desktop's status", "state_while": "working", "view": "card" },
     "status-timed": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "view": "card" },
+    "status-front": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "soon": true, "view": "card" },
     "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "proves_sign_in": true, "view": "card" },
     "connect-web": { "verb": "connect", "arguments": ["-Web"], "title": "Opening the desktop in the browser", "state_while": "working", "proves_sign_in": true, "view": "card" },
     "stop": { "verb": "stop", "arguments": [], "title": "Turning the desktop off", "state_while": "working", "view": "card" },
@@ -75,7 +76,7 @@
     "planned": { "sentence": "The plan is ready. Nothing is built yet.", "tone": "info", "button": { "label": "Look at the plan", "screen": "plan" }, "screen": "plan" },
     "planned_change": { "sentence": "The plan is ready. Nothing has changed yet.", "tone": "info", "button": { "label": "Look at the plan", "screen": "plan" }, "screen": "plan" },
     "working": { "sentence": "Working on it.", "tone": "working", "button": null, "screen": null },
-    "confirm": { "sentence": "Waiting for you to confirm.", "tone": "ask", "button": null, "screen": null },
+    "confirm": { "sentence": "Waiting for your answer.", "tone": "ask", "button": null, "screen": null },
     "building": { "sentence": "Building your desktop.", "tone": "working", "button": null, "screen": "build" },
     "built": { "sentence": "Your desktop is built.", "note": true, "tone": "ok", "button": { "label": "See your desktop", "screen": "desktop" }, "screen": "desktop" },
     "built_unfinished": { "sentence": "The last build did not finish.", "tone": "problem", "button": { "label": "Make a plan to finish it", "action": "plan" }, "screen": "plan" },
@@ -104,7 +105,7 @@
     "missing": { "icon": "cross", "word": "Missing" }
   },
   "signin": {
-    "comment": "Signed in or not, and right tenant or wrong tenant. No name is ever shown. A refusal with one of these names sets the state; a good end of an action with proves_sign_in sets 'in'.",
+    "comment": "Signed in or not, and right tenant or wrong tenant. A refusal with one of these names sets the state; a good end of an action with proves_sign_in sets 'in'.",
     "states": {
       "unknown": { "text": "Not checked yet. Signing in checks it.", "tone": "unknown" },
       "in": { "text": "Signed in, to the right tenant.", "tone": "ok" },
@@ -115,7 +116,16 @@
       "operator-not-signed-in": "out", "account-unreadable": "out", "signin-failed": "out", "az-cli-missing": "out",
       "wrong-tenant": "wrong", "tenant-mismatch": "wrong", "signin-subscription": "wrong"
     },
-    "about": "Signing in opens your normal browser, not this window. Pick the account that belongs to this desktop. The page never sees your name or password.",
+    "account_comment": "The line at the top of every screen: who is signed in and where. The name is shown to the person at this PC and goes nowhere else: not into the log, a read-back, a bundle or a public picture. By the state above, for a name that is known; without one the state's own text stands there. other_user is added when the desktop belongs to another account.",
+    "account": {
+      "in": { "line": "Signed in as {who}", "tone": "" },
+      "wrong": { "line": "Signed in as {who}. That is not the tenant or subscription this desktop belongs to", "tone": "warn" },
+      "out": { "line": "Not signed in", "tone": "" },
+      "unknown": { "line": "Not checked yet who is signed in", "tone": "" }
+    },
+    "who": "{user}, {tenant}",
+    "other_user": "The desktop belongs to another account.",
+    "about": "Signing in opens your normal browser, not this window. Pick the account that belongs to this desktop. The page never sees your password. Stamp keeps this sign-in for itself: other work you do with Azure on this PC keeps its own.",
     "button": "Sign in"
   },
   "plan": {
@@ -123,8 +133,15 @@
     "about": "A plan works out what will be made. It changes nothing.",
     "button": "Make a plan",
     "again": "Make a new plan",
-    "count_line": "This plan will make or change {total} things.",
-    "count_line_one": "This plan will make or change 1 thing.",
+    "count_line": "This plan will {parts}.",
+    "count_and": " and ",
+    "count_parts": {
+      "make": { "one": "make 1 new thing", "many": "make {n} new things" },
+      "change": { "one": "change 1 thing", "many": "change {n} things" }
+    },
+    "names_comment": "With no more than name_up_to things made or changed, each stands there by its own name; with more, the groups and their numbers do.",
+    "name_up_to": 6,
+    "name_words": { "make": "New", "change": "Changes" },
     "removals_comment": "A delete or a replace is never inside count_line's number: each is a line of its own, by its action in the plan record. swapped: a delete of a resource named in swappable, when the same plan makes it again under another key. Only a resource that ever has ONE key belongs there (the device rule set, when a setting is left out); one with many keys (the sign-in rules) never does, because a deleted rule and another new rule are not a swap. desktop_lost: the record says that the desktop or its pool goes (stamp plan decides that, data/terraform.json summary.desktop_addresses); then the normal Build button is not there, and stamp apply asks for its own typed phrase.",
     "removal_actions": {
       "delete": { "word": "Deleted", "tone": "warn" },
@@ -258,7 +275,7 @@
     "connect_web": "Open in your normal browser instead",
     "refresh": "Refresh",
     "stop": "Stop",
-    "stop_about": "Stop turns the desktop off, and Azure stops charging for the machine. The disk still costs a little. Shutting Windows down from inside does not end the charge.",
+    "stop_about": "Stop turns the desktop off, and Azure stops charging for the machine. Small costs stay: the disk and a little storage. Shutting Windows down from inside does not end the charge.",
     "power_comment": "By the power row's value word: the state shown at the top once the desktop can be connected to, the words on the Connect button, and whether Stop is offered. A word that is not here (and a card that was not read) gets default.",
     "power": {
       "default": { "state": "ready", "connect": "Connect", "stop": false },
@@ -276,7 +293,12 @@
       "desktop starting": "Starting the desktop. This takes a few minutes",
       "desktop readying": "The desktop is on. Waiting until it is ready for you"
     },
+    "refresh_comment": "While the page is in front it asks for a timed read every refresh_seconds. For soon_minutes after a change, or after the window came to the front (someone has perhaps just closed the desktop), every soon_seconds.",
     "refresh_seconds": 60,
+    "soon_seconds": 15,
+    "soon_minutes": 5,
+    "checked": "Checked {time} ago",
+    "checking": "Checking now",
     "not_ready_title": "Connect is not ready yet:",
     "read_at": "read {time}",
     "no_evidence_word": "Not known",
@@ -300,7 +322,7 @@
     "opened": {
       "connect": "The desktop was opened on this PC.",
       "connect-web": "The desktop was opened in your browser.",
-      "stop": "The desktop was turned off. Azure stopped charging for the machine; the disk still costs a little."
+      "stop": "The desktop was turned off. Azure stopped charging for the machine. Small costs stay: the disk and a little storage."
     },
     "opened_practice": {
       "connect": "Practice mode: this would open the desktop now. Nothing was opened.",
@@ -318,6 +340,7 @@
   "confirm": {
     "comment": "A verb asks for a phrase by NAME (its confirm progress event). The page shows the prompt of that name from data/confirmations.json and the words to type, and sends back exactly what the person typed. button: ONLY for a phrase named here, a button may send the words; undo and the extra phrases are never here. button_about is what the page says instead of the terminal's prompt, where that points at lines the page does not show.",
     "title": "Please confirm",
+    "waiting": "Nothing has changed yet. The question is below",
     "type_line": "To go on, type exactly this and press Enter:",
     "send": "Send",
     "not_now": "Not now",
@@ -327,7 +350,10 @@
   },
   "log": {
     "show": "Show the log",
-    "caution": "This may show tenant names.",
+    "caution": "Local time. This may show tenant names.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "title_line": "--- {title}, {time} ---",
     "empty": "Nothing to show yet. The quiet status checks are not listed here.",
     "max_lines": 4000
   },

@@ -123,7 +123,7 @@
       "readying": { "id": "desktop readying", "line": "start: the desktop runs; waiting until Azure Virtual Desktop says it is ready" }
     },
     "lines": {
-      "off": "stop: the desktop is off (deallocated). Azure charges nothing for the machine now; the disk still costs a little",
+      "off": "stop: the desktop is off (deallocated). Azure charges nothing for the machine now. Small costs stay: the disk and a little storage",
       "already_off": "stop: the desktop was off already (deallocated); nothing to do",
       "on": "start: the desktop runs and is ready",
       "ready_by": {

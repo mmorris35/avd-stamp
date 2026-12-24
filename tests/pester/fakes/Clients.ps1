@@ -86,7 +86,7 @@ function New-FakeState {
         role_eligibility    = @()
         assign_role_throws  = $false
         # J7. account: what `az account show` returns (tenantId, id) for the signed-in operator (design 18.1 D1 guard).
-        account             = [ordered]@{ tenantId = $TenantId; id = '44444444-4444-4444-4444-444444444444' }
+        account             = [ordered]@{ tenantId = $TenantId; id = '44444444-4444-4444-4444-444444444444'; tenantDisplayName = 'Practice Company'; user = [ordered]@{ name = 'you@practice.example'; type = 'user' } }
         # subscribed_skus: GET /subscribedSkus rows (skuPartNumber, capabilityStatus, prepaidUnits.enabled, servicePlans[].servicePlanName/provisioningStatus).
         subscribed_skus     = @()
         # sign_ins: GET /auditLogs/signIns rows (id, createdDateTime, userId, status.errorCode, appliedConditionalAccessPolicies[].id/displayName/result).
