@@ -197,7 +197,7 @@ function Invoke-Enforce {
     # Order (review B1), step 1: Terraform, the only writer of CA state, applies the CA stage with the enforced flag on;
     # every stamped policy is read back enabled; the flag is recorded so every later apply holds enabled.
     $caVars = Get-CaEnforcedTerraformVariables -Enforced $true
-    $caApplied = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), $caVars)
+    $caApplied = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), $caVars, @())   # @(): no delete or replace is allowed here
     $Readback.counts.resources_changed = [int] $caApplied.resources_changed
     $after = @(Get-StampCaPolicies -Graph $graph)
     $notEnabled = @($after | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $enabled })
@@ -239,7 +239,7 @@ function Invoke-Enforce {
     $tfVars["TF_VAR_$($stage.allow_change_variable)"] = 'true'
     foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $true).GetEnumerator()) { $tfVars[$kv.Key] = $kv.Value }   # the target pulls module.ca in: the flag rides along
     $stages = @([ordered]@{ name = [string] $stage.name; arguments = @('apply', '-input=false', '-auto-approve') + @($stage.targets | ForEach-Object { "-target=$_" }); reason = [string] $stage.comment })
-    $applied = $Clients.terraform.Apply([string] $Current.applied_run_id, $stages, $tfVars)
+    $applied = $Clients.terraform.Apply([string] $Current.applied_run_id, $stages, $tfVars, @())
     $Readback.counts.resources_changed += [int] $applied.resources_changed
     $back = Get-SingletonCurrentValue -Graph $graph -Def $def
     if ($back -ne $enforcedValue) { throw (New-Refusal 'sd-off-readback' "refused: Security Defaults reads back isEnabled=$back after the switch to $enforcedValue; the Conditional Access policies ARE enabled, so MFA is enforced; investigate before running enforce again") }

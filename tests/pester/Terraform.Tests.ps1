@@ -155,7 +155,7 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
     It 'Apply with the data stages: per stage plan -out (targets and -parallelism kept, -auto-approve dropped), show -json, then apply <planfile> with no planning option; init once per client; resources_changed summed' {
         $set = New-TfSet
         $stages = @(Get-TerraformApplyStages)
-        $r = $set.clients.terraform.Apply('run0', $stages, [ordered]@{ TF_VAR_ca_enforced = 'false'; TF_VAR_security_defaults_current = 'true' })
+        $r = $set.clients.terraform.Apply('run0', $stages, [ordered]@{ TF_VAR_ca_enforced = 'false'; TF_VAR_security_defaults_current = 'true' }, @())
         $calls = @($set.terraform.Calls)
         @($calls | ForEach-Object { $_.verb }) | Should -Be @('version', 'init', 'plan', 'show', 'apply', 'plan', 'show', 'apply')
         $caPlan = $calls[2]; $caApply = $calls[4]; $allPlan = $calls[5]; $allApply = $calls[7]
@@ -450,10 +450,35 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         $tf = New-ScriptedTerraform -PlanFixture 'plan-all-actions.json'
         $set = New-TfSet -Terraform $tf
         $stages = @(Get-TerraformApplyStages)
-        $r = $set.clients.terraform.Apply('p1', $stages, [ordered]@{ TF_VAR_ca_enforced = 'false' })
+        $r = $set.clients.terraform.Apply('p1', $stages, [ordered]@{ TF_VAR_ca_enforced = 'false' }, @($set.clients.terraform.Plan($set.values, @{}).changes))
         $r.resources_changed | Should -Be 8
         @($r.changes | ForEach-Object { $_.stage } | Sort-Object -Unique) | Should -Be @('all', 'ca')
         @($r.changes).Count | Should -Be 8
+    }
+    It 'Apply refuses a delete or replace that the recorded plan does not list (<name>): plan-changed, and no apply process starts for that stage' -ForEach @(
+        @{ name = 'nothing listed'; edit = { param($rows) @() } }
+        @{ name = 'the replace is listed as an update'; edit = { param($rows) @($rows | ForEach-Object { [ordered]@{ address = $_.address; action = $(if ($_.action -eq 'replace') { 'update' } else { $_.action }) } }) } }
+        @{ name = 'the delete is not listed'; edit = { param($rows) @($rows | Where-Object { $_.action -ne 'delete' }) } }
+    ) {
+        $tf = New-ScriptedTerraform -PlanFixture 'plan-all-actions.json'
+        $set = New-TfSet -Terraform $tf
+        $rows = @($set.clients.terraform.Plan($set.values, @{}).changes)
+        $planned = @(& $edit $rows)
+        $e = { $set.clients.terraform.Apply('p1', @(Get-TerraformApplyStages), @{}, $planned) } | Should -Throw -PassThru
+        $ex = $e.Exception; while ($null -ne $ex.InnerException -and $ex -isnot [StampRefusal]) { $ex = $ex.InnerException }
+        $ex.Reason | Should -Be 'plan-changed'
+        $ex.Message | Should -Match "Nothing of the step 'ca' was done"
+        @($set.terraform.Calls | Where-Object { $_.verb -eq 'apply' }).Count | Should -Be 0
+    }
+    It 'a caller that gives Apply no list of planned changes is refused before any process, live and fake; a listed delete and replace go on, and an unlisted create or update does too' {
+        $tf = New-ScriptedTerraform -PlanFixture 'plan-all-actions.json'
+        $set = New-TfSet -Terraform $tf
+        { $set.clients.terraform.Apply('p1', @(Get-TerraformApplyStages), @{}) } | Should -Throw '*no list of the changes*'
+        @($set.terraform.Calls).Count | Should -Be 0
+        { (New-FakeClients).terraform.Apply('p1', @(Get-TerraformApplyStages), @{}) } | Should -Throw '*no list of the changes*'
+        $planned = @($set.clients.terraform.Plan($set.values, @{}).changes | Where-Object { $_.action -in 'delete', 'replace' })
+        $planned.Count | Should -Be 2
+        $set.clients.terraform.Apply('p1', @(Get-TerraformApplyStages), @{}, $planned).resources_changed | Should -Be 8
     }
     It 'B: a destroy stage that fails is marked with its name, so undo can say which stage stopped' {
         $tf = New-ScriptedTerraform -Exit @{ plan = 1 } -ErrorText 'Error: boom'
