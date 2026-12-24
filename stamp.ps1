@@ -3,7 +3,7 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Progress <file>]
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
   verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
   file's subscription, then the account guard. status reads only and writes a read-back with a card (power, desktop ready,
@@ -17,6 +17,8 @@
   -Progress <file> appends one JSON line per event while the verb runs (the verb starting, each Terraform step, each resource
   as Terraform starts and finishes it, the name of a phrase about to be asked for, the end): data/terraform.json progress.
   A progress file that cannot be written is a warning, never a stop. Without the switch nothing changes.
+  apply -ExpectPlan <run id> refuses plan-not-shown when the newest plan on file is another one (the page passes the plan it
+  has shown). status -Timed is a timed read: no run bundle, and only the newest status read-back is kept.
   Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb.
 #>
 [CmdletBinding()]
@@ -25,7 +27,9 @@ param(
     [string] $Values = (Join-Path '.stamp' 'values.json'),
     [switch] $Create,
     [switch] $Web,
-    [string] $Progress
+    [string] $Progress,
+    [string] $ExpectPlan,
+    [switch] $Timed
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -84,7 +88,7 @@ function Get-LatestPlanRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient)
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan)
     # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
     # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
@@ -139,6 +143,8 @@ function Invoke-StampVerb {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
             $plan = Get-LatestPlanRecord -StateDir $stateDir
             if (-not $plan) { throw (New-Refusal 'plan-missing' 'refused: no plan on record; run stamp plan first') }
+            # D4: the caller names the plan it has shown; the newest plan on file must be that one. The rule is here, not in a page.
+            if ($ExpectedPlan -and [string] $plan.run_id -cne $ExpectedPlan) { throw (New-Refusal 'plan-not-shown' "refused: the newest plan on file (run $($plan.run_id)) is not the plan that was shown (run $ExpectedPlan); make a plan again and look at it before building") }
             # J7 owner N1: BEFORE the typed confirmation, the recorded plan summary names every Conditional Access policy whose
             # state this apply would change ("will re-enable: <names>" / "will set report-only: <names>"), so a policy someone
             # set by hand is never changed back silently. A plan record from before the summary existed says so.
@@ -275,6 +281,7 @@ function Invoke-StampVerb {
 }
 
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
+$timedRead = ($Timed -and $Verb -eq 'status')
 $clients = $null
 $readback = $null
 $readbackDir = $null
@@ -289,11 +296,16 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
-    $bundle = Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $path
-    Write-StampLog "bundle $bundle"
+    if ($timedRead) {
+        # D4: a timed read makes no run bundle, and only the newest status read-back is kept.
+        Get-ChildItem -LiteralPath $readbackDir -Filter "readback-$Verb-*.json" | Where-Object { $_.FullName -ne $path } | Remove-Item -Force -ErrorAction SilentlyContinue
+    } else {
+        $bundle = Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $path
+        Write-StampLog "bundle $bundle"
+    }
     Write-StampProgress -Kind ([string] $progressKinds.end_kind) -Id $Verb -State done -Seconds $runClock.Elapsed.TotalSeconds
 } catch {
     # A refusal thrown inside a client method arrives wrapped (MethodInvocationException): walk to the root cause.
@@ -301,12 +313,12 @@ try {
     while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
     if ($ex -is [StampRefusal]) {
         Write-Error -Message $ex.Message -ErrorAction Continue
-        if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'refused' -Refusal $ex.Reason; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
+        if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'refused' -Refusal $ex.Reason; if (-not $timedRead) { Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 2
         Write-StampProgress -Kind ([string] $progressKinds.end_kind) -Id $Verb -State failed -Seconds $runClock.Elapsed.TotalSeconds -More ([ordered]@{ reason = [string] $ex.Reason })
     } else {
         Write-Error -Message "error: $($_.Exception.Message)" -ErrorAction Continue
-        if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed'; Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
+        if ($readbackDir) { try { $p = Write-Readback -Readback $readback -Dir $readbackDir -Result 'failed'; if (-not $timedRead) { Write-RunBundle -StateDir (Split-Path -Parent $readbackDir) -RunId $runId -ReadbackPath $p | Out-Null } } catch { Write-StampLog "WARNING: read-back or bundle not written: $($_.Exception.Message)" } }
         $exit = 1
         Write-StampProgress -Kind ([string] $progressKinds.end_kind) -Id $Verb -State failed -Seconds $runClock.Elapsed.TotalSeconds
     }

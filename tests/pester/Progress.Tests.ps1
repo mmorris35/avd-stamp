@@ -198,7 +198,13 @@ Describe 'C1 (end-to-end on the fakes): stamp.ps1 -Progress <file>' {
         $r = Invoke-Stamp -Verb 'apply' -Values $w.values -Typed @($Typed.apply) -ExtraArgs @('-Progress', $file)
         $r.exit | Should -Be 0 -Because $r.output
         $events = @(Read-ProgressEvents -Path $file)
-        @($events | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage apply started', 'confirm apply started', 'end apply done')
+        # the fake apply writes one started and one done event per resource (ui.ps1 -Offline watches them), after the confirm
+        @($events | Where-Object { $_.kind -ne 'resource' } | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @('stage apply started', 'confirm apply started', 'end apply done')
+        $kinds = @($events | ForEach-Object { [string] $_.kind })
+        ($kinds -join ' ') | Should -Match '^stage confirm( resource)+ end$'
+        $resources = @($events | Where-Object { $_.kind -eq 'resource' })
+        @($resources | Where-Object { $_.state -eq 'started' }).Count | Should -Be @($resources | Where-Object { $_.state -eq 'done' }).Count
+        @($resources | Where-Object { $_.state -eq 'started' }).Count | Should -Be ([int] (Get-LatestReadback -World $w).counts.resources_changed)
     }
     It 'a refusal ends with state failed and the refusal''s name, never its sentence' {
         (Invoke-Stamp -Verb 'plan' -Values $w.values).exit | Should -Be 0

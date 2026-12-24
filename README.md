@@ -215,6 +215,21 @@ Nobody has connected to a stamped desktop yet: [docs/first-connect.md](docs/firs
 
 Terraform's output is read line by line as it comes; the patterns that turn a line into a resource event are in `data/terraform.json`. Only the address, the action and the seconds are taken from a line, so no id and no attribute value reaches the file. A line that matches nothing makes no event. A progress file that cannot be written is one warning in the log and never stops a run. Without the switch nothing changes.
 
+## The page
+
+`ui.ps1 -Values <path>` starts a small server on this PC and opens one page in the browser: Sign in, Plan, Build, Check, Your desktop, Remove. At the top there is one sentence that says where things stand and one button for the next thing to do.
+
+- **It runs the same verbs.** The page starts `stamp.ps1 <verb>` as a child process and shows what the verb wrote: its progress events, its read-back and its plan record. It calls nothing else and decides nothing: every label, order, state sentence and allowed action is in `data/ui.json`.
+- **Build shows where it is.** "12 of 33 done", from the plan's list, with the plain name of the item it is on and how long that item has been running; when several run at once, the one that has run longest. Build is offered only for a plan this window has shown (`stamp apply -ExpectPlan <run id>` refuses `plan-not-shown` otherwise).
+- **It never starts** `enforce`, `bootstrap` or `breakglass`. The page says "Sign-in rules: test mode" from the read-back.
+- **Typed words stay typed.** Removing asks for its words and the page never fills them in. Only building's "yes" can be sent by a button.
+- **A refusal is shown by its name**, with a plain message and what to do next from `data/ui.json`. The stamp's own sentence, which can hold tenant names, is only in the log. "Show the log" is one click away on every screen, under the line "This may show tenant names."
+- **Your desktop** shows the card from `stamp status`, row by row; a row the page does not know shows by its own name. The device rules row is about the stamped desktop, not the PC in front of you. The status is read when the screen opens, on Refresh, and every 60 seconds while the screen is in front (`stamp status -Timed`: no run bundle, only the newest read-back kept).
+- **Who can talk to it.** It listens on 127.0.0.1 only, on a free port. The address it prints works once and is swapped for a cookie; without the cookie every route answers 403. The `Host` header must be ours and a button must carry our `Origin`, so another website cannot drive it. Nothing is loaded from the internet. The only things the page can send are an action name from the list in `data/ui.json` and a typed line.
+- **The window.** Press Enter in the `ui.ps1` window for a new one-time address: the old one stops working, and a run in progress goes on. Closing the browser does not stop a run. There is no Stop button, because a killed run leaves the state locked; Ctrl+C in the window during a run warns once first.
+
+`ui.ps1 -Offline` is the same page on made-up data, for showing it or trying it: a banner across the top of every screen says "Practice mode: made-up data. Nothing here touches a tenant", and Connect says what it would open and opens nothing.
+
 ## Who can connect
 
 ```mermaid
