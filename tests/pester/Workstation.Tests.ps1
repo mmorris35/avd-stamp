@@ -52,19 +52,19 @@ Describe 'B: every device redirection is named, not left to a default' {
     It 'B1 (unit): off is off; the two that are on are on by choice; nothing else is on' {
         $byName = @{}; foreach ($p in $Rdp.device_redirection) { $byName[[string] $p.name] = $p }
         foreach ($n in 'redirectclipboard', 'redirectprinters', 'redirectsmartcards', 'redirectcomports', 'redirectlocation', 'audiocapturemode') { "$($byName[$n].type):$($byName[$n].value)" | Should -Be 'i:0' -Because $n; $byName[$n].state | Should -Be 'off'; $byName[$n].send | Should -BeTrue }
-        foreach ($n in 'drivestoredirect', 'usbdevicestoredirect') { "$($byName[$n].type):$($byName[$n].value)" | Should -Be 's:' -Because $n; $byName[$n].state | Should -Be 'off'; $byName[$n].send | Should -BeTrue }
+        foreach ($n in 'drivestoredirect', 'usbdevicestoredirect', 'camerastoredirect', 'devicestoredirect') { "$($byName[$n].type):$($byName[$n].value)" | Should -Be 's:' -Because $n; $byName[$n].state | Should -Be 'off'; $byName[$n].send | Should -BeTrue }
         "$($byName.redirectwebauthn.type):$($byName.redirectwebauthn.value)" | Should -Be 'i:1'
         "$($byName.audiomode.type):$($byName.audiomode.value)" | Should -Be 'i:0'
         @($Rdp.device_redirection | Where-Object { $_.state -eq 'on-by-choice' } | ForEach-Object { [string] $_.what } | Sort-Object) | Should -Be @('security keys', 'sound')
         @($Rdp.device_redirection | Where-Object { $_.state -notin @('off', 'on-by-choice', 'not-documented') }).Count | Should -Be 0
-        (Get-StampData 'connect').card.redirections.closed.text | Should -Be 'Closed except security keys and sound'
+        (Get-StampData 'connect').card.redirections.closed.text | Should -Be 'Closed at the host pool, webcam and microphone too. Only security keys and sound cross'
     }
     It 'B2 (unit): a text property is sent as none only with Learn''s own words for none; one Learn gives no value for is not sent and says why' {
         foreach ($p in @($Rdp.device_redirection | Where-Object { $_.type -eq 's' })) {
-            if ($p.send) { [string] $p.value | Should -Be '' -Because $p.name; [string] $p.learn_quote | Should -Match "Don't redirect any" -Because $p.name }
+            if ($p.send) { [string] $p.value | Should -Be '' -Because $p.name; [string] $p.learn_quote | Should -Match "Don't redirect any|disables (camera redirection|redirection of plug and play devices)" -Because $p.name }
             else { $p.state | Should -Be 'not-documented' -Because $p.name; [string] $p.why_not_sent | Should -Match 'No value is guessed' -Because $p.name; [string] $p.unsent_effect | Should -BeIn @('open', 'not-known') }
         }
-        @($Rdp.device_redirection | Where-Object { -not $_.send } | ForEach-Object { [string] $_.name } | Sort-Object) | Should -Be @('camerastoredirect', 'devicestoredirect')
+        @($Rdp.device_redirection | Where-Object { -not $_.send } | ForEach-Object { [string] $_.name } | Sort-Object).Count | Should -Be 0 -Because 'Learn names the empty value for every one of them'
         foreach ($p in $Rdp.device_redirection) { [string] $p.learn | Should -Match '^https://learn\.microsoft\.com/'; [string] $p.learn_quote | Should -Not -BeNullOrEmpty }
     }
     It 'B3 (unit): the comparison is property by property, in any order' {
@@ -75,7 +75,12 @@ Describe 'B: every device redirection is named, not left to a default' {
         (Compare-RdpProperties -Live $live.Replace('redirectclipboard:i:0;', '')).missing | Should -Be @('redirectclipboard')
         (Compare-RdpProperties -Live $live.Replace('redirectclipboard:i:0', 'redirectclipboard:i:1')).different | Should -Be @('redirectclipboard')
         (Compare-RdpProperties -Live $live.Replace('drivestoredirect:s:', 'drivestoredirect:s:*')).different | Should -Be @('drivestoredirect')
-        (Compare-RdpProperties -Live ($live + 'devicestoredirect:s:*;')).unexpected | Should -Be @('devicestoredirect')
+        foreach ($n in 'camerastoredirect', 'devicestoredirect') {
+            $live | Should -Match "(^|;)${n}:s:;"
+            (Compare-RdpProperties -Live $live.Replace(";${n}:s:;", ";")).missing | Should -Be @($n)
+            (Compare-RdpProperties -Live $live.Replace(";${n}:s:;", ";${n}:s:*;")).different | Should -Be @($n)
+        }
+        (Compare-RdpProperties -Live ($live + 'somethingnew:s:*;')).unexpected | Should -Be @('somethingnew')
         (Compare-RdpProperties -Live ($live + 'keyboardhook:i:2;')).ok | Should -BeTrue   # named in data as not a redirection: never judged
         (Compare-RdpProperties -Live '').ok | Should -BeFalse
         (Compare-RdpProperties -Live $null).missing.Count | Should -Be (@($Rdp.values).Count + @($Rdp.device_redirection | Where-Object { $_.send }).Count)
@@ -107,13 +112,19 @@ Describe 'B: every device redirection is named, not left to a default' {
             Edit-FakeState { param($s) $s.host_pool_read_throws = $true }
             (Invoke-Stamp -Verb readback -Values $w.values).exit | Should -Not -Be 0
         }
-        It 'B3: status has ONE row for it: what is open is named (Learn gives no value for none for two of them)' {
+        It 'B3: status has ONE row for it, and it says that the webcam and the microphone are closed too' {
             $r = Invoke-Stamp -Verb status -Values $w.values
             $r.exit | Should -Be 0 -Because $r.output
             $row = Get-CardRow $w 'redirections'
-            $row.value | Should -Be 'open'
-            $row.text | Should -Be 'Open: phones and cameras as storage. Not known: webcams. The rest is closed, except security keys and sound'
+            $row.value | Should -Be 'closed'
+            $row.text | Should -Be 'Closed at the host pool, webcam and microphone too. Only security keys and sound cross'
             @((Get-Card $w).rows | Where-Object { $_.id -eq 'redirections' }).Count | Should -Be 1
+        }
+        It 'B3: a desktop the earlier version built: status names the two that are not closed yet, until the next build' {
+            Edit-FakeState { param($s) $s.host_pool_rdp = ([string] $s.host_pool_rdp).Replace(';camerastoredirect:s:;devicestoredirect:s:;', ';') }
+            (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
+            (Get-CardRow $w 'redirections').value | Should -Be 'changed'
+            (Get-CardRow $w 'redirections').text | Should -Be 'Not as the stamp set it: webcams, phones and cameras as storage'
         }
         It 'B3: status says what was changed when the live string is not data''s, and no evidence when it was not read' {
             Edit-FakeState { param($s) $s.host_pool_rdp = ([string] $s.host_pool_rdp).Replace('redirectclipboard:i:0', 'redirectclipboard:i:1').Replace('drivestoredirect:s:;', '') }

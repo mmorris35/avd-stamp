@@ -49,7 +49,7 @@
   },
   "rdp_properties": {
     "source": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties (page updated 2026-11-17; read 2026-12-23): enablerdsaadauth:i:1 = Entra single sign-on. Every property under the page's heading 'Device redirection' is named below, in the page's order.",
-    "comment": "The host pool's property string is values, then every device_redirection entry with send true, as name:type:value, joined with ';' (modules/avd). Nothing is left to a default: Learn leaves smart cards, COM ports, WebAuthn and MTP/PTP devices ON when they are not named. state: off, on-by-choice (a person's own security key works inside the desktop, and sound plays on the PC in front of them) or not-documented (Learn gives no value for none: not sent, never guessed, and the status row says so; unsent_effect is what Learn's default then means). Read-back compares the live string with this list, property by property, in any order; one missing, different or not named here is MISSING.",
+    "comment": "The host pool's property string is values, then every device_redirection entry with send true, as name:type:value, joined with ';' (modules/avd). Nothing is left to a default: Learn leaves smart cards, COM ports, WebAuthn and MTP/PTP devices ON when they are not named. state: off, on-by-choice (a person's own security key works inside the desktop, and sound plays on the PC in front of them) or not-documented (Learn gives no value for none: not sent, never guessed, and the status row says so; unsent_effect is what Learn's default then means; none is in this state today). Read-back compares the live string with this list, property by property, in any order; one missing, different or not named here is MISSING.",
     "values": [
       "enablerdsaadauth:i:1"
     ],
@@ -77,26 +77,24 @@
       {
         "name": "camerastoredirect",
         "type": "s",
-        "send": false,
+        "send": true,
         "value": "",
-        "state": "not-documented",
+        "state": "off",
         "what": "webcams",
-        "learn_quote": "Supported values: `*`: Redirect all cameras. A list of cameras by device instance path. `-`: Exclude a specific camera by prepending the symbolic link string. Default value: None.",
-        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
-        "unsent_effect": "not-known",
-        "why_not_sent": "Learn names no value for 'no cameras' on this page or on redirection-configure-camera-webcam-video-capture (read 2026-12-23): that page has the portal choice \"Don't redirect any cameras\" and does not say what it writes. No value is guessed, so the property is not sent and the status row says webcams are not known."
+        "learn_quote": "camerastoredirect:s: disables camera redirection.",
+        "learn": "https://learn.microsoft.com/en-us/training/modules/configure-user-experience-settings/7-configure-device-redirections",
+        "note": "Learn, same page (read 2026-12-24): a camera can still cross through devicestoredirect, so both are sent empty, always together. The page rdp-properties does not name the empty value."
       },
       {
         "name": "devicestoredirect",
         "type": "s",
-        "send": false,
+        "send": true,
         "value": "",
-        "state": "not-documented",
+        "state": "off",
         "what": "phones and cameras as storage",
-        "learn_quote": "Supported values: `*`: Redirect all supported devices, including ones that are connected later. A list of MTP or PTP peripherals by device instance path. `DynamicDevices`: Redirect all supported devices that are connected later. Default value: `*`",
-        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
-        "unsent_effect": "open",
-        "why_not_sent": "Learn names no value for 'no devices' on this page or on redirection-configure-plug-play-mtp-ptp (read 2026-12-23): that page has the portal choice \"Don't redirect any devices\" and does not say what it writes. No value is guessed, so the property is not sent; the default is `*`, so the status row says MTP/PTP devices are open."
+        "learn_quote": "devicestoredirect:s: disables redirection of plug and play devices.",
+        "learn": "https://learn.microsoft.com/en-us/training/modules/configure-user-experience-settings/7-configure-device-redirections",
+        "note": "MTP and PTP devices. The page rdp-properties does not name the empty value (its default is *); this page does (read 2026-12-24)."
       },
       {
         "name": "drivestoredirect",
