@@ -51,11 +51,14 @@ function Invoke-FullReadback {
     $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
     $expectedState = if ($enforced) { [string] (Get-GateRules).enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
     Invoke-CaReadback -Graph $Clients.graph -Readback $Readback -AllowDeviceBasedPush $allowPush -ExpectedState $expectedState
-    $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
-    $assigned = if ($enforced) { Get-RequiredValue -V $V -Key 'device_group_id' } else { '' }
-    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides $overrides -AssignedGroupId $assigned
+    # The Intune policies are expected assigned once the record says the workstation step ran (or enforce did); a record
+    # without the key means unassigned.
+    $assigned = if ($enforced -or (Test-WorkstationAssigned -Current $Current)) { Get-RequiredValue -V $V -Key 'device_group_id' } else { '' }
+    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $assigned -ProfileName ([string] $V.profile)
     Invoke-BreakGlassReadback -Graph $Clients.graph -Readback $Readback | Out-Null
     if ($V.ContainsKey('resource_group_name')) { Invoke-AvdReadback -Arm $Clients.arm -V $V -Readback $Readback | Out-Null }
+    # The redirections, the disk and the device in its group (lib/Workstation.ps1), each read from the live object.
+    Invoke-WorkstationReadback -Clients $Clients -V $V -Readback $Readback -Current $Current
 }
 
 function Test-MfaGrant {
@@ -131,19 +134,76 @@ function Test-RunBundle {
     return $hits
 }
 
+function Get-BundleRuleHit {
+    # The index of the first forbidden pattern a text matches, after the complete allowed lines are taken out; -1 when none.
+    # -Rules: data/gates.json bundle, read once by the caller (a log has thousands of entries).
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Text, [Parameter(Mandatory)] $Rules)
+    $patterns = @($Rules.forbidden_patterns)
+    $hit = -1
+    for ($i = 0; $i -lt $patterns.Count; $i++) { if ([regex]::IsMatch($Text, [string] $patterns[$i])) { $hit = $i; break } }
+    if ($hit -lt 0) { return -1 }
+    foreach ($line in @($Rules.allowed_lines)) { $Text = [regex]::Replace($Text, $line, '') }
+    for ($i = 0; $i -lt $patterns.Count; $i++) { if ([regex]::IsMatch($Text, [string] $patterns[$i])) { return $i } }
+    return -1
+}
+
+function ConvertTo-SafeLog {
+    # The log text with each matching ENTRY replaced by the data marker, which names the rule and never the text. The unit is the
+    # whole entry as it was logged: in an entry of several lines the secret can stand on a line that matches nothing by itself.
+    # A key or certificate block that an entry opens and does not close runs on into the next entries: they are left out up to
+    # and including the one that closes it, unless that one opens another after its last end. A block that is never closed runs
+    # to the end of the log. Returns @{ text; names }: names holds one entry per marker.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]] $Entries, [Parameter(Mandatory)] $Rules)
+    $out = [System.Collections.Generic.List[string]]::new(); $names = [System.Collections.Generic.List[string]]::new()
+    $o = [System.StringComparison]::Ordinal
+    $open = $false
+    foreach ($entry in $Entries) {
+        $start = $entry.LastIndexOf([string] $Rules.block_start, $o)
+        $end = $entry.LastIndexOf([string] $Rules.block_end, $o)
+        if ($open) { if ($end -ge 0) { $open = ($start -gt $end) }; continue }
+        $hit = Get-BundleRuleHit -Text $entry -Rules $Rules
+        if ($hit -lt 0) { $out.Add($entry); continue }
+        $name = [string] @($Rules.forbidden_names)[$hit]
+        $names.Add($name); $out.Add(([string] $Rules.left_out_line).Replace('{name}', $name))
+        $open = ($start -gt $end)
+    }
+    return [ordered]@{ text = ($out -join "`n"); names = @($names) }
+}
+
 function Write-RunBundle {
-    # <state_dir>/<bundle dir>/<run id>/: the captured log lines and the read-back JSON. Refuses by name if a forbidden pattern is found.
+    # <state_dir>/<bundle dir>/<run id>/: the captured log lines and the read-back JSON. Text that matches a forbidden pattern is
+    # left out BEFORE anything is written; the bundle is kept, because a run that stopped is the one whose log is needed, and the
+    # run is still refused by name. In the log each matching entry is a marker. A read-back that matches is not repaired: a value
+    # beside the matching one can be the secret, so the whole file is left out and the log says so. The text to write is scanned
+    # again first: if it still matches, nothing is written.
     param([Parameter(Mandatory)][string] $StateDir, [Parameter(Mandatory)][string] $RunId, [string] $ReadbackPath)
     $rules = (Get-GateRules).bundle
     $dir = Join-Path $StateDir ([string] $rules.dir) $RunId
-    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $lines = @(Get-StampLogLines)
-    [System.IO.File]::WriteAllText((Join-Path $dir ([string] $rules.log_file)), (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
-    if ($ReadbackPath -and (Test-Path -LiteralPath $ReadbackPath -PathType Leaf)) { Copy-Item -LiteralPath $ReadbackPath -Destination (Join-Path $dir (Split-Path -Leaf $ReadbackPath)) -Force }
-    $hits = Test-RunBundle -Dir $dir
-    if ($hits -gt 0) {
-        Remove-Item -LiteralPath $dir -Recurse -Force
-        throw (New-Refusal 'bundle-secret' "refused: the run bundle matched $hits forbidden pattern(s) (data/gates.json bundle.forbidden_patterns); the bundle was deleted, not written")
+    $log = ConvertTo-SafeLog -Entries @(Get-StampLogLines) -Rules $rules
+    $text = $log.text + "`n"
+    $names = @($log.names)
+    $json = $null
+    if ($ReadbackPath -and (Test-Path -LiteralPath $ReadbackPath -PathType Leaf)) {
+        $json = [System.IO.File]::ReadAllText($ReadbackPath)
+        $hit = Get-BundleRuleHit -Text $json -Rules $rules
+        if ($hit -ge 0) {
+            $name = [string] @($rules.forbidden_names)[$hit]
+            $names += $name; $json = $null
+            $text += ([string] $rules.readback_left_out_line).Replace('{name}', $name) + "`n"
+        }
+    }
+    if ((Get-BundleRuleHit -Text $text -Rules $rules) -ge 0) {
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+        throw (New-Refusal 'bundle-secret' 'refused: the run bundle still matched a forbidden pattern after the matching text was left out (data/gates.json bundle.forbidden_patterns); no bundle was written')
+    }
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }   # this run's earlier write: never a mix of the two
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText((Join-Path $dir ([string] $rules.log_file)), $text, $utf8)
+    if ($null -ne $json) { [System.IO.File]::WriteAllText((Join-Path $dir (Split-Path -Leaf $ReadbackPath)), $json, $utf8) }
+    if ($names.Count -gt 0) {
+        $what = @($names | Group-Object | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '
+        throw (New-Refusal 'bundle-secret' "refused: $($names.Count) place(s) in this run's log or read-back matched a forbidden pattern ($what; data/gates.json bundle.forbidden_names). They are left out of the bundle, and the bundle is kept: $dir. The run's own work is not undone")
     }
     return $dir
 }

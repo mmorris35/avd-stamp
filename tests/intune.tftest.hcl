@@ -17,32 +17,32 @@ run "intune_plans_compliance_and_catalog_unassigned" {
 
   # Check 2: one compliance policy; every value is data's default; Graph type, API version and scheduled action from data.
   assert {
-    condition     = msgraph_resource.compliance.url == "/deviceManagement/deviceCompliancePolicies" && msgraph_resource.compliance.api_version == "beta"
+    condition     = msgraph_resource.compliance["full"].url == "/deviceManagement/deviceCompliancePolicies" && msgraph_resource.compliance["full"].api_version == "beta"
     error_message = "the compliance policy is posted to the beta deviceCompliancePolicies collection (the firewall and antivirus properties exist only there)"
   }
   assert {
-    condition     = msgraph_resource.compliance.body["@odata.type"] == "#microsoft.graph.windows10CompliancePolicy" && msgraph_resource.compliance.body.displayName == "stamp: Windows compliance"
+    condition     = msgraph_resource.compliance["full"].body["@odata.type"] == "#microsoft.graph.windows10CompliancePolicy" && msgraph_resource.compliance["full"].body.displayName == "stamp: Windows compliance"
     error_message = "the compliance policy is a windows10CompliancePolicy with the data display name"
   }
   assert {
-    condition = (msgraph_resource.compliance.body.passwordRequired == true && msgraph_resource.compliance.body.passwordBlockSimple == true
-      && msgraph_resource.compliance.body.passwordRequiredType == "alphanumeric" && msgraph_resource.compliance.body.passwordMinimumLength == 14
-      && msgraph_resource.compliance.body.passwordMinutesOfInactivityBeforeLock == 15 && msgraph_resource.compliance.body.passwordExpirationDays == 365
-      && msgraph_resource.compliance.body.passwordPreviousPasswordBlockCount == 24 && msgraph_resource.compliance.body.passwordRequiredToUnlockFromIdle == true
-    && msgraph_resource.compliance.body.passwordMinimumCharacterSetCount == 3)
+    condition = (msgraph_resource.compliance["full"].body.passwordRequired == true && msgraph_resource.compliance["full"].body.passwordBlockSimple == true
+      && msgraph_resource.compliance["full"].body.passwordRequiredType == "alphanumeric" && msgraph_resource.compliance["full"].body.passwordMinimumLength == 14
+      && msgraph_resource.compliance["full"].body.passwordMinutesOfInactivityBeforeLock == 15 && msgraph_resource.compliance["full"].body.passwordExpirationDays == 365
+      && msgraph_resource.compliance["full"].body.passwordPreviousPasswordBlockCount == 24 && msgraph_resource.compliance["full"].body.passwordRequiredToUnlockFromIdle == true
+    && msgraph_resource.compliance["full"].body.passwordMinimumCharacterSetCount == 3)
     error_message = "the password settings equal data/intune.json compliance.settings defaults"
   }
   assert {
-    condition = (msgraph_resource.compliance.body.bitLockerEnabled == true && msgraph_resource.compliance.body.secureBootEnabled == true
-      && msgraph_resource.compliance.body.codeIntegrityEnabled == true && msgraph_resource.compliance.body.storageRequireEncryption == true
-      && msgraph_resource.compliance.body.tpmRequired == true && msgraph_resource.compliance.body.activeFirewallRequired == true
-      && msgraph_resource.compliance.body.antivirusRequired == true && msgraph_resource.compliance.body.antiSpywareRequired == true
-      && msgraph_resource.compliance.body.defenderEnabled == true && msgraph_resource.compliance.body.rtpEnabled == true
-    && msgraph_resource.compliance.body.signatureOutOfDate == true)
+    condition = (msgraph_resource.compliance["full"].body.bitLockerEnabled == true && msgraph_resource.compliance["full"].body.secureBootEnabled == true
+      && msgraph_resource.compliance["full"].body.codeIntegrityEnabled == true && msgraph_resource.compliance["full"].body.storageRequireEncryption == true
+      && msgraph_resource.compliance["full"].body.tpmRequired == true && msgraph_resource.compliance["full"].body.activeFirewallRequired == true
+      && msgraph_resource.compliance["full"].body.antivirusRequired == true && msgraph_resource.compliance["full"].body.antiSpywareRequired == true
+      && msgraph_resource.compliance["full"].body.defenderEnabled == true && msgraph_resource.compliance["full"].body.rtpEnabled == true
+    && msgraph_resource.compliance["full"].body.signatureOutOfDate == true)
     error_message = "BitLocker, Secure Boot, code integrity, encryption, TPM, firewall, antivirus, antispyware and Defender are all required by default"
   }
   assert {
-    condition     = length(msgraph_resource.compliance.body.scheduledActionsForRule) == 1 && msgraph_resource.compliance.body.scheduledActionsForRule[0].ruleName == "PasswordRequired" && msgraph_resource.compliance.body.scheduledActionsForRule[0].scheduledActionConfigurations[0].actionType == "block"
+    condition     = length(msgraph_resource.compliance["full"].body.scheduledActionsForRule) == 1 && msgraph_resource.compliance["full"].body.scheduledActionsForRule[0].ruleName == "PasswordRequired" && msgraph_resource.compliance["full"].body.scheduledActionsForRule[0].scheduledActionConfigurations[0].actionType == "block"
     error_message = "the create body carries the one required block scheduled action"
   }
   assert {
@@ -118,7 +118,7 @@ run "intune_compliance_override_is_an_input" {
   }
 
   assert {
-    condition     = msgraph_resource.compliance.body.passwordMinimumLength == 16 && msgraph_resource.compliance.body.passwordRequiredType == "numeric" && msgraph_resource.compliance.body.passwordExpirationDays == 365
+    condition     = msgraph_resource.compliance["full"].body.passwordMinimumLength == 16 && msgraph_resource.compliance["full"].body.passwordRequiredType == "numeric" && msgraph_resource.compliance["full"].body.passwordExpirationDays == 365
     error_message = "overrides replace their defaults only"
   }
 }
@@ -226,4 +226,78 @@ run "twin_fixture_path_outside_twins_is_refused" {
   }
 
   expect_failures = [var.twins_file]
+}
+
+# Workstation A6: personal-research leaves BitLocker, storage encryption and every password setting OUT of the body (not
+# false), keeps the rest, and the policy's instance key is made from the left-out set, so a policy that exists with those
+# settings is deleted and created again instead of being PATCHed without them.
+run "personal_research_leaves_settings_out" {
+  command = plan
+
+  module {
+    source = "./modules/intune"
+  }
+
+  variables {
+    profile = "personal-research"
+  }
+
+  assert {
+    condition     = length(msgraph_resource.compliance) == 1 && !contains(keys(msgraph_resource.compliance), "full")
+    error_message = "a profile that leaves settings out must not use the full policy's instance key"
+  }
+
+  assert {
+    condition = alltrue([for k in ["bitLockerEnabled", "storageRequireEncryption", "passwordRequired", "passwordBlockSimple", "passwordRequiredType", "passwordMinimumCharacterSetCount", "passwordMinimumLength", "passwordMinutesOfInactivityBeforeLock", "passwordExpirationDays", "passwordPreviousPasswordBlockCount", "passwordRequiredToUnlockFromIdle"] :
+    !contains(keys(one(values(msgraph_resource.compliance)).body), k)])
+    error_message = "a left-out setting must not be in the body at all"
+  }
+
+  assert {
+    condition = (one(values(msgraph_resource.compliance)).body.secureBootEnabled == true && one(values(msgraph_resource.compliance)).body.codeIntegrityEnabled == true
+      && one(values(msgraph_resource.compliance)).body.tpmRequired == true && one(values(msgraph_resource.compliance)).body.activeFirewallRequired == true
+      && one(values(msgraph_resource.compliance)).body.antivirusRequired == true && one(values(msgraph_resource.compliance)).body.antiSpywareRequired == true
+      && one(values(msgraph_resource.compliance)).body.defenderEnabled == true && one(values(msgraph_resource.compliance)).body.rtpEnabled == true
+    && one(values(msgraph_resource.compliance)).body.signatureOutOfDate == true)
+    error_message = "every setting that is not left out keeps data's default"
+  }
+
+  assert {
+    condition     = length(output.compliance_left_out) == 11
+    error_message = "the left-out list is data's: BitLocker, storage encryption and the nine password settings"
+  }
+}
+
+# customer-enclave is not named in left_out: every setting stays, under the full policy's key.
+run "customer_enclave_keeps_every_setting" {
+  command = plan
+
+  module {
+    source = "./modules/intune"
+  }
+
+  variables {
+    profile = "customer-enclave"
+  }
+
+  assert {
+    condition     = msgraph_resource.compliance["full"].body.bitLockerEnabled == true && msgraph_resource.compliance["full"].body.storageRequireEncryption == true && msgraph_resource.compliance["full"].body.passwordRequired == true && msgraph_resource.compliance["full"].body.passwordMinimumLength == 14
+    error_message = "customer-enclave keeps BitLocker, storage encryption and the password settings"
+  }
+}
+
+# Twin: an override of a setting the profile leaves out is refused by name (it would put the setting back).
+run "twin_override_of_left_out_setting_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/intune"
+  }
+
+  variables {
+    profile           = "personal-research"
+    compliance_values = { bitLockerEnabled = true }
+  }
+
+  expect_failures = [msgraph_resource.compliance]
 }

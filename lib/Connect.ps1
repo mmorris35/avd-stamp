@@ -202,6 +202,9 @@ function Get-StatusCard {
     if ($null -eq $remote.value) { $rows += , (New-CardRow -Id 'remote_sign_in' -Value $null -Text $null -Reason "$([string] $reasons.not_checked): $($remote.reason)" -ReadUtc $now) }
     else { $w = if ($remote.value) { $rules.card.remote_sign_in.on } else { $rules.card.remote_sign_in.off }; $rows += , (New-CardRow -Id 'remote_sign_in' -Value ([string] $w.value) -Text ([string] $w.text) -Reason $null -ReadUtc $now) }
 
+    # Redirections, Disk and Policies (lib/Workstation.ps1): they inform, and never change connect_ready.
+    $rows += @(Get-WorkstationRows -Clients $Clients -V $V -Ids $ids -ListFailure $listFailure)
+
     $ready = Get-ConnectReady -Rows $rows -Enforced (Test-StampEnforced -Current $Current)
     return [ordered]@{ stamped = $true; rows = @($rows); connect_ready = $ready; ids = $ids }
 }

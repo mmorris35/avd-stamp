@@ -4,8 +4,9 @@
 #                     still not registered at the cap is said and never stops bootstrap.
 #   stamp plan        decides the value. The VM that exists is read FIRST: when it has encryption at host the value is true,
 #                     whatever the feature read says (sending false would turn it off, and may stop the VM to do so). A VM
-#                     that exists and cannot be read refuses. Otherwise true only when the feature reads registered; any
-#                     other state, or a feature that cannot be read, is false with the data line. Never true while not registered.
+#                     that exists and cannot be read refuses. Otherwise the feature must read registered: any other state,
+#                     or a feature that cannot be read, refuses the plan (encryption-at-host-not-registered) and says to
+#                     run bootstrap. A desktop built without it gets a line saying what turning it on does.
 #   stamp apply       passes the value the plan recorded and reads nothing again, so a registration that finishes between
 #                     plan and apply cannot make a change the plan did not show.
 # The feature is a subscription-scope read, and the stamp identity's roles stop at its resource group, so the feature is
@@ -86,12 +87,14 @@ function Resolve-EncryptionAtHost {
     <#
       .SYNOPSIS
       stamp plan: the value for this plan, @{ enabled; source }. The VM first (as the stamp identity): on there means true.
-      A VM that exists and cannot be read refuses (encryption-at-host-vm-unreadable). No VM, or a VM without it: true only
-      when the feature (the operator's sign-in) reads registered; any other state or a failed read is false, with the line.
+      A VM that exists and cannot be read refuses (encryption-at-host-vm-unreadable). No VM, or a VM without it: the feature
+      (the operator's sign-in) must read registered; any other state or a failed read refuses
+      (encryption-at-host-not-registered). A VM without it adds note: what turning it on does, for the plan record.
     #>
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V)
     $r = Get-EncryptionAtHostRules
     $ids = Find-StampAvdResources -Arm $Clients.arm -V $V
+    $vm = $null
     if ($ids.virtual_machine) {
         try { $vm = $Clients.arm.GetVirtualMachine($ids.virtual_machine) }
         catch { throw (New-Refusal 'encryption-at-host-vm-unreadable' "refused: the desktop's virtual machine exists but could not be read ($((Get-ReadFailure -ErrorRecord $_))), so the plan cannot tell whether encryption at host is on. Nothing is planned: a plan that sent 'off' could turn it off on a desktop that has it") }
@@ -100,15 +103,26 @@ function Resolve-EncryptionAtHost {
             return [ordered]@{ enabled = $true; source = 'vm' }
         }
     }
+    # No desktop yet, or one without it: the feature must read registered, or the plan refuses and says to run bootstrap.
+    # A desktop is never planned without encryption at host, and a feature that was not read is not taken as registered.
     $state = $null
     try { $state = Read-EncryptionAtHostFeature -Client $Clients.bootstrap -SubscriptionId (Get-RequiredValue -V $V -Key 'subscription_id') }
-    catch { Write-StampLog "encryption at host: the subscription feature could not be read ($((Get-ReadFailure -ErrorRecord $_)))" }
-    if ($null -ne $state -and $state -ceq [string] $r.registered_state) {
-        Write-StampLog ([string] $r.plan_line_on)
-        return [ordered]@{ enabled = $true; source = 'feature' }
+    catch { throw (New-Refusal 'encryption-at-host-not-registered' ([string] $r.plan_refusal_unread).Replace('{reason}', (Get-ReadFailure -ErrorRecord $_))) }
+    if ($state -cne [string] $r.registered_state) { throw (New-Refusal 'encryption-at-host-not-registered' ([string] $r.plan_refusal_not_registered).Replace('{state}', $(if ($state) { $state } else { '(no state)' }))) }
+    if ($null -ne $vm) {
+        # A desktop built without it: what turning it on does to a running desktop, from the provider's source (data turn_on_source).
+        Write-StampLog ([string] $r.plan_line_turning_on)
+        return [ordered]@{ enabled = $true; source = 'feature'; note = [string] $r.plan_line_turning_on }
     }
-    Write-StampLog ([string] $r.plan_line_off)
-    return [ordered]@{ enabled = $false; source = $(if ($null -eq $state) { 'feature-unreadable' } else { 'feature-not-registered' }) }
+    Write-StampLog ([string] $r.plan_line_on)
+    return [ordered]@{ enabled = $true; source = 'feature' }
+}
+
+function Write-PlannedDiskNote {
+    # stamp apply, before the typed confirmation: what the recorded plan said about the disk of a desktop that exists.
+    param([Parameter(Mandatory)] $Plan)
+    $key = [string] (Get-EncryptionAtHostRules).plan_record_note_key
+    if ($Plan.Contains($key) -and $Plan[$key]) { Write-StampLog "plan summary (run $($Plan.run_id)): $([string] $Plan[$key])" }
 }
 
 function Get-EncryptionAtHostTerraformVariables {

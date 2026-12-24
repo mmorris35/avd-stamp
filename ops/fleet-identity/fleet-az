@@ -144,7 +144,7 @@ chmod 0700 "$work_dir"
 if [[ "$mode" == 'tool' ]]; then
     # Step 4 (v3): the ONLY use root makes of the PEM: build and sign one client assertion into the dir (root-owned
     # until the chown below). No az runs as root any more: azure-cli keeps the certificate PATH and re-reads the PEM on
-    # every token request, which the agent can't do (vm101 proofs, 2026-12-20), so v2's hand-over could not work.
+    # every token request, which the agent can't do (proofs on the key host, 2026-12-20), so v2's hand-over could not work.
     jti="$(< /proc/sys/kernel/random/uuid)"
     now="$("$DATE_BIN" -u +%s)"
     assertion="$(build_assertion "$PEM_PATH" "$TENANT_ID" "$APP_ID" "$ASSERTION_SECONDS" "$now" "$jti")" \

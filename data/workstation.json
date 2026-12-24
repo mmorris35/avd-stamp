@@ -1,0 +1,50 @@
+{
+  "comment": "stamp workstation: the desktop's device goes into the stamp's device group and the stamp's Intune policies are assigned to that group (lib/Workstation.ps1). stamp apply runs it as its last step, after the record says applied and after the state account is closed again; the verb runs it alone and is safe to run again. Every wait, address, word and line it uses is here. Nothing here is a tenant value. Trusted-path list (rule 7): the step reads this file, data/avd.json (the desktop's name), data/intune.json (the assignment target type) and data/gates.json (reviewed pull request only); the values file's device_group_id, resource_group_name, tenant_id and subscription_id (the operator); the stamp's current record in state_dir (the operator; kept on this machine only, not in the state account); Graph and ARM answers (the tenant). It writes ONE thing under the operator's sign-in: the desktop's device into the device group. The stamp identity gets no new permission: it reads the device and the group's members, and assigns its own policies as enforce already did.",
+  "schema_version": 1,
+  "record_key": "workstation_assigned",
+  "record_where": "The record is state_dir/current.json on this machine only. Nothing of this step is kept in the state account, so the step needs the state account for nothing and runs with it closed.",
+  "device_wait": {
+    "comment": "The desktop registers its Entra device some minutes after the virtual machine is made. The device is looked for by the desktop's name (data/avd.json session_host.vm_name), exactly, every poll_seconds until cap_minutes have passed. None at the cap: workstation-device-missing. More than one at any read: workstation-device-ambiguous, with the number. It is never guessed.",
+    "learn": "https://learn.microsoft.com/en-us/graph/api/device-list?view=graph-rest-1.0 (GET /devices?$filter=displayName eq '{name}'; id is the directory object id, deviceId is another value)",
+    "poll_seconds": 30,
+    "cap_minutes": 15
+  },
+  "group_member": {
+    "comment": "The device is added with its DIRECTORY object id (the device's id), never its deviceId: the member reference is a directory object. Under the operator's sign-in, through the bootstrap client, the same call bootstrap uses to put the operator into the stamp-admin group. The members are read back through the stamp identity, to readback.attempts reads readback.wait_seconds apart (the directory answers a new member a little late). Any other member of the group is counted and logged, and never removed.",
+    "learn": "https://learn.microsoft.com/en-us/graph/api/group-post-members?view=graph-rest-1.0 (POST /groups/{id}/members/$ref, body {\"@odata.id\": \"https://graph.microsoft.com/v1.0/directoryObjects/{id}\"}; 204 No Content; 'directoryObject, user, or group object to be added')",
+    "already_member_text": "One or more added object references already exist",
+    "already_member_source": "Graph's 400 answer when the member is already there ('One or more added object references already exist for the following modified properties: members'); from memory, not yet seen in a run of the stamp",
+    "add_url": "https://graph.microsoft.com/v1.0/groups/{group_id}/members/$ref",
+    "directory_object_url": "https://graph.microsoft.com/v1.0/directoryObjects/{id}",
+    "readback": { "attempts": 6, "wait_seconds": 10 }
+  },
+  "lines": {
+    "after_apply_stopped": "the desktop is there, its policies are not on it yet: run stamp workstation",
+    "device_waiting": "workstation: waiting for the desktop's device to register with Microsoft Entra ID ({waited} of {cap} minutes)",
+    "device_found": "workstation: the desktop's device is registered (after {reads} read(s))",
+    "group_already": "workstation: the desktop's device is already in the device group; nothing written",
+    "group_added": "workstation: the desktop's device was added to the device group under the operator's sign-in, and read back through the stamp identity",
+    "group_others": "workstation: the device group holds {count} other member(s); none is removed",
+    "policies_already": "workstation: {count} Intune polic(ies) already assigned to the device group; nothing written",
+    "policies_assigned": "workstation: {count} Intune polic(ies) assigned to the device group and read back",
+    "done": "workstation: the desktop is in its group and its policies are on it. The record of this is on this machine only (state_dir/current.json)"
+  },
+  "refusals": {
+    "device_missing": "refused: no Microsoft Entra device named {name} appeared in {minutes} minutes. The desktop is there; its policies are not on it yet. Start the desktop if it is stopped, wait, then run stamp workstation",
+    "device_ambiguous": "refused: {count} Microsoft Entra devices are named {name}; the desktop's own device cannot be told from the other(s), and it is never guessed. Delete the leftover device(s) in the Entra admin center (Devices > All devices), then run stamp workstation",
+    "group_readback": "refused: the desktop's device does not read back as a member of the device group after {attempts} read(s). Run stamp workstation again",
+    "settings_readback": "refused: {count} Intune setting(s) are not as the stamp's data says: {settings}. The policies are there, but their content is wrong, so running stamp workstation again does not help. Run stamp plan and stamp apply. If this comes back, report this whole message",
+    "assign_readback": "refused: {count} Intune polic(ies) do not read back assigned to the device group. Run stamp workstation again",
+    "not_applied": "refused: the last apply did not finish (current record state '{state}'); run stamp plan and stamp apply to finish it first",
+    "nothing_stamped": "refused: nothing is stamped (no current record); run stamp plan and stamp apply first"
+  },
+  "host_pool_read": {
+    "learn": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/host-pools/get?view=rest-desktopvirtualization-2024-04-03 (properties.customRdpProperty: 'Custom rdp property of HostPool.')",
+    "field": "customRdpProperty"
+  },
+  "session_lock": {
+    "comment": "For docs/secure-desktop.md step 7. With single sign-on the desktop does not show a lock screen at the inactivity limit: it disconnects.",
+    "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/configure-single-sign-on (page updated 2026-11-17)",
+    "learn_quote": "When single sign-on using Microsoft Entra ID is enabled and the remote session is locked, either by the user or by policy, you can choose whether the session is disconnected or the remote lock screen is shown. The default behavior is to disconnect the session when it locks. When the session lock behavior is set to disconnect, a dialog is shown to let users know they were disconnected. Users can choose the Reconnect option from the dialog when they're ready to connect again."
+  }
+}

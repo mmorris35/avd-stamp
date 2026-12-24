@@ -151,7 +151,7 @@ Describe 'A3, A4, A6: the module text (what a plan with mocks cannot show)' {
         $Action | Should -Not -Match 'query_parameters'
     }
     It 'the action is tied to the VM''s unique id, not to its ARM id (a VM rebuilt under the same name keeps its ARM id)' {
-        $Action | Should -Match '(?m)^\s*replace_triggered_by\s*=\s*\[terraform_data\.session_host_unique_id\[0\]\]'
+        $Action | Should -Match '(?m)^\s*replace_triggered_by\s*=\s*\[terraform_data\.session_host_unique_id\]'
         $Tf | Should -Match '(?s)resource "terraform_data" "session_host_unique_id" \{.*?triggers_replace\s*=\s*azurerm_windows_virtual_machine\.session_host\.virtual_machine_id\s*\n\}'
         $Action | Should -Not -Match 'replace_triggered_by\s*=\s*\[[^\]]*session_host\.id\b'
     }
@@ -199,7 +199,7 @@ Describe 'A6: encryption at host from the first desktop on' {
         (Invoke-Stamp -Verb bootstrap -Values $w.values).exit | Should -Be 0
         [int] (Read-FakeState).bootstrap_writes | Should -Be $n
     }
-    It 'stuck in Registering: bootstrap says so and ends well; plan goes on with the line and false; a later bootstrap finishes the step' {
+    It 'stuck in Registering: bootstrap says so and ends well; plan REFUSES and says to run bootstrap; a later bootstrap finishes the step' {
         $w = New-TestWorld
         Edit-FakeState { param($s) $s.features['Microsoft.Compute/EncryptionAtHost'] = 'NotRegistered'; $s.feature_registering_reads = -1 }
         $b = Invoke-Stamp -Verb bootstrap -Values $w.values
@@ -208,11 +208,13 @@ Describe 'A6: encryption at host from the first desktop on' {
         @(Get-Calls | Where-Object { $_ -eq 'POST feature register Microsoft.Compute/EncryptionAtHost' }).Count | Should -Be 1
         @(Get-Calls | Where-Object { $_ -eq "sleep $($Avd.encryption_at_host.poll.wait_seconds)" }).Count | Should -Be ([int] $Avd.encryption_at_host.poll.attempts - 1)
         Test-Path -LiteralPath (Join-Path $w.state $Avd.encryption_at_host.pending_marker_file) | Should -BeTrue
+        # Workstation C2: the plan refuses by name (the first desktop only warned), plans nothing and records nothing.
         $p = Invoke-Stamp -Verb plan -Values $w.values
-        $p.exit | Should -Be 0 -Because $p.output
-        $p.output | Should -Match ([regex]::Escape('Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop.'))
-        Get-Calls | Should -Contain "plan tfvar $EncVar=false"
-        (Get-PlanRecord $w).encryption_at_host | Should -BeFalse
+        $p.exit | Should -Be 2 -Because $p.output
+        (Get-LatestReadback $w).refusal | Should -Be 'encryption-at-host-not-registered'
+        $p.output | Should -Match 'reads Registering, not Registered\. Run stamp bootstrap'
+        @(Get-Calls | Where-Object { $_ -like 'plan:*' -or $_ -like 'plan tfvar *' }).Count | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $w.state 'plans') | Should -BeFalse
         # a second bootstrap while it is still Registering does not register it again
         (Invoke-Stamp -Verb bootstrap -Values $w.values).exit | Should -Be 0
         @(Get-Calls | Where-Object { $_ -eq 'POST feature register Microsoft.Compute/EncryptionAtHost' }).Count | Should -Be 1
@@ -230,15 +232,16 @@ Describe 'A6: encryption at host from the first desktop on' {
         $b.output | Should -Match 'encryption at host: the subscription feature could not be read or registered'
         [string] (Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json).desktop_user_upn | Should -Not -BeNullOrEmpty
     }
-    It 'the feature cannot be read: the same line, and never true' {
+    It 'the feature cannot be read: the plan refuses by the same name, and never plans true' {
+        # Workstation C2: a feature that was not read is not taken as registered, and no desktop is planned without it.
         $w = New-TestWorld
         Edit-FakeState { param($s) $s.feature_read_throws = $true }
         $p = Invoke-Stamp -Verb plan -Values $w.values
-        $p.exit | Should -Be 0 -Because $p.output
-        $p.output | Should -Match ([regex]::Escape($Avd.encryption_at_host.plan_line_off))
-        Get-Calls | Should -Contain "plan tfvar $EncVar=false"
+        $p.exit | Should -Be 2 -Because $p.output
+        (Get-LatestReadback $w).refusal | Should -Be 'encryption-at-host-not-registered'
+        $p.output | Should -Match 'could not be read'
         Get-Calls | Should -Not -Contain "plan tfvar $EncVar=true"
-        (Get-PlanRecord $w).encryption_at_host | Should -BeFalse
+        @(Get-Calls | Where-Object { $_ -like 'plan:*' -or $_ -like 'plan tfvar *' }).Count | Should -Be 0
     }
     It 'E1: the VM has it and the feature cannot be read: true (false would turn it off)' {
         $w = New-TestWorld
@@ -266,11 +269,16 @@ Describe 'A6: encryption at host from the first desktop on' {
         (Get-LatestReadback $w).refusal | Should -Be 'encryption-at-host-vm-unreadable'
         @(Get-Calls | Select-Object -Skip $n | Where-Object { $_ -like 'plan:*' }).Count | Should -Be 0
     }
-    It 'E2: Registering at plan, Registered at apply: the apply sends false (the plan''s value) and reads the feature no more' {
+    It 'E2: a plan record that says false, Registered at apply: the apply sends false (the plan''s value) and reads the feature no more' {
+        # Workstation C2: a plan no longer records false while the feature is not registered (it refuses), so the record of
+        # an older plan stands in for it: the value is set to false by hand. The rule under test is unchanged: apply passes
+        # the plan's value and decides nothing.
         $w = New-TestWorld
-        Edit-FakeState { param($s) $s.features['Microsoft.Compute/EncryptionAtHost'] = 'Registering'; $s.feature_registering_reads = -1 }
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        Edit-FakeState { param($s) $s.features['Microsoft.Compute/EncryptionAtHost'] = 'Registered' }
+        $path = (Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json')[0].FullName
+        $rec = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+        $rec['encryption_at_host'] = $false; $rec | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $path -Encoding utf8
+        (Read-FakeState).features['Microsoft.Compute/EncryptionAtHost'] | Should -Be 'Registered'
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $a.exit | Should -Be 0 -Because $a.output
         Get-Calls | Should -Contain "tfvar $EncVar=false"
@@ -377,11 +385,11 @@ Describe 'B2: stamp status' {
             $script:n = @(Get-Calls).Count
             $script:r = Invoke-Stamp -Verb status -Values $w.values
         }
-        It 'reads the six rows and is ready: running, Available, yours' {
+        It 'reads the six rows (and the three the workstation adds after them) and is ready: running, Available, yours' {
             $r.exit | Should -Be 0 -Because $r.output
             $card = Get-Card $w
             $card.stamped | Should -BeTrue
-            @($card.rows | ForEach-Object { $_.id }) | Should -Be @('power', 'desktop_ready', 'assigned', 'device_rules', 'last_seen', 'remote_sign_in')
+            @($card.rows | ForEach-Object { $_.id }) | Should -Be @('power', 'desktop_ready', 'assigned', 'device_rules', 'last_seen', 'remote_sign_in', 'redirections', 'disk', 'policies')
             (Get-CardRow $w power).value | Should -Be 'running'
             (Get-CardRow $w desktop_ready).value | Should -Be 'Available'
             (Get-CardRow $w assigned).value | Should -Be 'yours'
@@ -391,10 +399,19 @@ Describe 'B2: stamp status' {
             $card.connect_ready.ready | Should -BeTrue
             $card.connect_ready.reasons.Count | Should -Be 0
         }
+        It 'isCompliant true with the policy assigned (apply ends with the workstation step) reads "Meets the device rules"' {
+            (Get-CardRow $w device_rules).value | Should -Be 'meets'
+            $r.output | Should -Match 'Meets the device rules'
+        }
         It 'isCompliant true with 0 assignments reads "Not checked yet: the device rules are in test mode"' {
-            (Get-CardRow $w device_rules).value | Should -Be 'not-checked'
-            $r.output | Should -Match 'Not checked yet: the device rules are in test mode'
-            $r.output | Should -Not -Match 'Meets the device rules'
+            # The policies were assigned by apply's workstation step; taken off again here, the row must not say "meets".
+            Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p.assignments = @() } }
+            try {
+                $r2 = Invoke-Stamp -Verb status -Values $w.values
+                (Get-CardRow $w device_rules).value | Should -Be 'not-checked'
+                $r2.output | Should -Match 'Not checked yet: the device rules are in test mode'
+                $r2.output | Should -Not -Match 'Meets the device rules'
+            } finally { Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p.assignments = @(@{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = '33333333-3333-3333-3333-333333333333' } }) } } }
         }
         It 'reads only: no state account, no firewall change, no Terraform, no write' {
             $since = @(Get-Calls | Select-Object -Skip $n)

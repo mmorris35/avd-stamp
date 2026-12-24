@@ -1,0 +1,24 @@
+{
+  "comment": "The properties under 'Device redirection' on Learn's page, copied by name on the date below. tests/pester/Workstation.Tests.ps1 holds data/avd.json to this list: a property the page gains has to be named in data before this fixture is refreshed.",
+  "page": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
+  "page_updated": "2026-11-17",
+  "read": "2026-12-23",
+  "device_redirection": [
+    "audiocapturemode",
+    "audiomode",
+    "camerastoredirect",
+    "devicestoredirect",
+    "drivestoredirect",
+    "redirectclipboard",
+    "redirectcomports",
+    "redirectlocation",
+    "redirectprinters",
+    "redirectsmartcards",
+    "redirectwebauthn",
+    "usbdevicestoredirect",
+    "encode redirected video capture",
+    "redirected video capture encoding quality",
+    "keyboardhook",
+    "SmartRawPrinters"
+  ]
+}

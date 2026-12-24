@@ -42,6 +42,10 @@ function New-FakeState {
         apply_fails_after   = ''
         # assign_ignored: an Intune assign answers 200 and changes nothing.
         assign_ignored      = $false
+        # member_listing_lag: the next n listings of a group's members do not show them yet, though they are members.
+        member_listing_lag  = 0
+        # agent_token_expired: the host pool's registration token has run out (a day after the build).
+        agent_token_expired = $false
         add_ip_rule_throws  = $false
         stamp_objects       = @()
         # tf_state: the addresses the fake Terraform state holds. Plan, Apply and Destroy answer with addresses and actions
@@ -145,6 +149,14 @@ function New-FakeState {
         session_host_never_registers = $false
         assigned_vm_id      = ''
         tf_values           = [ordered]@{}
+        # Workstation. host_pool_rdp: the host pool's property string as ARM answers it ($null: no host pool yet);
+        # host_pool_read_throws: the GET answers 403. device_hidden_reads: how many reads of GET /devices still answer
+        # nothing before the desktop's device shows (it registers some minutes after the VM is made). device_reads: one
+        # row per GET /devices, with the state account's network settings AT THAT MOMENT (the wait must hold nothing open).
+        host_pool_rdp       = $null
+        host_pool_read_throws = $false
+        device_hidden_reads = 0
+        device_reads        = @()
         avd_role_assignments = @()
         launcher_calls      = @()
         ms_avd_handler      = $false
@@ -210,14 +222,14 @@ function New-FakeClients {
     # GET /groups/{id} : the group, or $null (404).
     $graph | Add-Member ScriptMethod GetGroup { param($id) $g = @((Read-FakeState).groups | Where-Object { $_.id -eq $id }); if ($g.Count -eq 1) { $g[0] } else { $null } }
     # GET /devices?$filter=displayName eq '<name>' : the rows (id, deviceId, displayName).
-    $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name) $s = Read-FakeState
-        if ($s.Contains('find_devices_throws') -and $s.find_devices_throws) { throw 'fake: GET devices failed (403 Authorization_RequestDenied)' }
-        @($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { $_.displayName -eq $name }) }
+    $graph | Add-Member ScriptMethod FindDevicesByDisplayName { param($name) @(Get-FakeDevicesForRead -Name $name) }
     # GET /groups/{id}/members : directoryObject rows (id); a missing group is an error (404), never an empty list.
     $graph | Add-Member ScriptMethod ListGroupMembers { param($groupId)
         $s = Read-FakeState; $g = @($s.groups | Where-Object { $_.id -eq $groupId })
         if ($g.Count -ne 1) { throw "fake: group $groupId not found" }
-        @(@($g[0].members) | ForEach-Object { @{ id = $_ } }) }
+        $members = @($g[0].members)
+        if ([int] $s.member_listing_lag -gt 0) { $s.member_listing_lag = [int] $s.member_listing_lag - 1; Save-FakeState $s; $members = @($members | Where-Object { $_ -notin @($s.devices | ForEach-Object { $_.id }) }) }
+        @($members | ForEach-Object { @{ id = $_ } }) }
     # GET /subscribedSkus : the value array.
     $graph | Add-Member ScriptMethod ListSubscribedSkus { @((Read-FakeState).subscribed_skus) }
     # GET /auditLogs/signIns?$filter=userId eq '<id>' and createdDateTime ge <from> and createdDateTime le <to>, with request headers.
@@ -341,7 +353,7 @@ function New-FakeClients {
     $terraform | Add-Member ScriptMethod Plan { param($values, $variables)
         $s = Read-FakeState; $s.calls += @("plan:$($values.mode)")
         $s.tf_values = [ordered]@{}
-        foreach ($k in 'desktop_user_object_id', 'desktop_user_upn', 'avd_service_principal_object_id', 'subscription_id', 'resource_group_name') { if ($values.ContainsKey($k)) { $s.tf_values[$k] = [string] $values[$k] } }
+        foreach ($k in 'desktop_user_object_id', 'desktop_user_upn', 'avd_service_principal_object_id', 'subscription_id', 'resource_group_name', 'profile') { if ($values.ContainsKey($k)) { $s.tf_values[$k] = [string] $values[$k] } }
         $vars = @{}
         if ($null -ne $variables) { foreach ($k in @($variables.Keys)) { $s.calls += @("plan tfvar $k=$($variables[$k])"); $vars[[string] $k] = [string] $variables[$k] } }
         $gates = Get-StampData 'gates'
@@ -394,7 +406,7 @@ function New-FakeClients {
         foreach ($name in $stageNames) {
             $stageRows = @(Get-FakeTerraformStageChanges -State $s -Vars $vars -Stage $name -Label $name)
             if ($name -in @('ca', 'singletons', 'all')) { Add-FakeStampIdentityObjects -State $s }
-            if ($name -eq 'all') { $joinRefused = Add-FakeStampDeviceObjects -State $s }
+            if ($name -eq 'all') { $joinRefused = Add-FakeStampDeviceObjects -State $s -ReplaceCompliance:(@(Get-FakeOtherComplianceAddresses -State $s).Count -gt 0) }
             if ($name -eq 'all' -and $null -eq $joinRefused) {
                 # The session host with what a connection needs (A2, A3, A6); a refusal here stops the stage as Terraform would.
                 $desktopRefused = Add-FakeDesktop -State $s -Vars $vars
@@ -438,7 +450,7 @@ function New-FakeClients {
         foreach ($st in @($stages | Where-Object { $null -ne $_ })) { $s.calls += @("terraform destroy $($st.name): $(@($st.arguments) -join ' ')"); $names += [string] $st.name }
         if ($names.Count -eq 0) { $names = @('all') }
         $before = @($s.stamp_objects)
-        $a = Get-FakeTerraformAddresses
+        $a = Get-FakeTerraformAddresses -State $s
         $identity = @($a.singleton, $a.compliance) + @($a.catalog.Values) + @($a.policies.Values) + @($a.strength)
         $rows = @()
         foreach ($name in $names) {
@@ -487,6 +499,12 @@ function New-FakeClients {
         $s = Read-FakeState
         if ($null -eq $s.session_host) { return $null }
         [ordered]@{ status = [string] $s.session_host.status; last_heartbeat = [string] $s.session_host.last_heartbeat; assigned_user = [string] $s.session_host.assigned_user } }
+    # GET the host pool: properties.customRdpProperty as the service holds it; $null when there is no host pool.
+    $arm | Add-Member ScriptMethod GetHostPoolRdpProperties { param($hostPoolId)
+        $s = Read-FakeState
+        if ($s.Contains('host_pool_read_throws') -and $s.host_pool_read_throws) { throw (New-Refusal 'forbidden' 'refused: ARM GetHostPool answered 403 AuthorizationFailed (fake)') }
+        if (@($s.azure_resources | Where-Object { $_.id -eq $hostPoolId }).Count -eq 0 -or -not $s.Contains('host_pool_rdp') -or $null -eq $s.host_pool_rdp) { return $null }
+        [string] $s.host_pool_rdp }
     $arm | Add-Member ScriptMethod GetDesktopObjectId { param($applicationGroupId) $null = $applicationGroupId; 'd0d0d0d0-0000-4000-8000-00000000000d' }
     $arm | Add-Member ScriptMethod GetWorkspaceObjectId { param($workspaceId) $null = $workspaceId; 'e0e0e0e0-0000-4000-8000-00000000000e' }
 
@@ -692,6 +710,11 @@ function Invoke-FakeBootstrapRequest {
             $gid = $Matches[1]; $member = ([string] $body['@odata.id'] -split '/')[-1]
             $g = @($s.groups | Where-Object { $_.id -eq $gid })
             if ($g.Count -ne 1) { throw "fake bootstrap: 404 $path" }
+            # A member reference is a directory object id. A device's deviceId is another value: the service finds no such object.
+            if (@($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { [string] $_.deviceId -eq $member -and [string] $_.id -ne $member }).Count -gt 0) {
+                throw (New-Refusal 'not-found' "refused: bootstrap POST $path answered $([string] (Get-FakeLiveService).facts.group_member_is_directory_object.error) (fake)")
+            }
+            if (@($g[0].members) -contains $member) { throw (New-Refusal 'http-400' "refused: bootstrap POST $path answered 400 Request_BadRequest: One or more added object references already exist for the following modified properties: 'members'. (fake)") }
             foreach ($row in $s.groups) { if ($row.id -eq $gid) { $row.members = @($row.members) + @($member) } }
             & $write "POST groups/$gid/members/`$ref $member"
             return $null
@@ -773,18 +796,24 @@ function Get-FakeVmName { return [string] (Get-StampData 'avd').session_host.vm_
 function Get-FakeTerraformAddresses {
     # The Terraform addresses of what the stamp makes, as the root module names them (modules/authstrength, ca, intune,
     # tenant-singletons, avd). The AVD module is stood for by its host pool, its VM and the VM's Entra join extension.
+    # -State: the fake world, for the profile its plan saw: the compliance policy's instance key follows the settings the
+    # profile leaves out (modules/intune compliance_shape). Without it, the test worlds' default profile.
+    param([AllowNull()] $State)
     $names = Get-FakeStampNames
+    $profileName = if ($null -ne $State -and $State.Contains('tf_values') -and $null -ne $State.tf_values -and $State.tf_values.Contains('profile')) { [string] $State.tf_values.profile } else { 'personal-research' }
     $policies = [ordered]@{}; foreach ($k in $names.policies.Keys) { $policies[$k] = "module.ca.azuread_conditional_access_policy.this[`"$k`"]" }
     $catalog = [ordered]@{}; foreach ($k in $names.catalog.Keys) { $catalog[$k] = "module.intune.msgraph_resource.catalog[`"$k`"]" }
     return [ordered]@{
         strength   = 'module.authstrength.msgraph_resource.strength'
         policies   = $policies
-        compliance = 'module.intune.msgraph_resource.compliance'
+        compliance = (Get-FakeComplianceAddress -ProfileName $profileName)
         catalog    = $catalog
         singleton  = 'module.tenant_singletons.msgraph_update_resource.security_defaults[0]'
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
         vm         = 'module.avd.azurerm_windows_virtual_machine.session_host'
         join       = 'module.avd.azurerm_virtual_machine_extension.entra_join[0]'
+        token      = 'module.avd.azurerm_virtual_desktop_host_pool_registration_info.this[0]'
+        agent_run  = 'module.avd.azurerm_virtual_machine_run_command.register_session_host'
         password   = 'module.avd.random_password.admin'   # its NAME holds a word the bundle scan forbids
         roles      = [ordered]@{
             application_group = 'module.avd.azurerm_role_assignment.desktop_user_application_group[0]'
@@ -835,7 +864,7 @@ function Get-FakeTerraformStageChanges {
     # held singleton whose value changes, a delete for a held singleton the module no longer writes. The singleton is written
     # as modules/tenant-singletons decides (sd_write): both variables given, and not "reads on, held on". Callers wrap in @().
     param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][hashtable] $Vars, [Parameter(Mandatory)][string] $Stage, [Parameter(Mandatory)][string] $Label)
-    $a = Get-FakeTerraformAddresses
+    $a = Get-FakeTerraformAddresses -State $State
     if (-not $State.Contains('tf_state') -or $null -eq $State.tf_state) { $State['tf_state'] = @() }
     $have = @($State.tf_state)
     $want = @($a.strength) + @($a.policies.Values)
@@ -843,8 +872,16 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join) + @($a.roles.Values) + @($a.assign) }
+    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join, $a.agent_run) + @($a.roles.Values) + @($a.assign) }
+    # The registration token: made only when the run asks for it, deleted when it is held and not asked for. agent_token_expired:
+    # the service answers without a token any more, so a refresh drops it from the state (the provider's read).
+    $tokenAsked = [string] $Vars['TF_VAR_agent_registration_needed'] -eq 'true'
+    if ([bool] $State.agent_token_expired) { $have = @($have | Where-Object { $_ -ne $a.token }) }
+    if ($Stage -eq 'all' -and $tokenAsked) { $want += @($a.token) }
     $rows = @(foreach ($address in $want) { if ($address -notin $have) { [ordered]@{ stage = $Label; address = [string] $address; action = 'create' } } })
+    if ($Stage -eq 'all' -and -not $tokenAsked -and $a.token -in $have) { $rows += [ordered]@{ stage = $Label; address = [string] $a.token; action = 'delete' } }
+    # A compliance policy held under another instance key (other settings left out) is deleted; the new one is the create above.
+    if ($Stage -eq 'all') { foreach ($old in @(Get-FakeOtherComplianceAddresses -State $State)) { $rows += [ordered]@{ stage = $Label; address = [string] $old; action = 'delete' } } }
     # A6: the VM that exists is updated when encryption at host differs from what this run sends. A3 (N2): the user's
     # assignment is replaced when the VM's unique id is not the one it last ran for (a VM rebuilt under the same name).
     if ($Stage -eq 'all' -and $a.vm -in $have -and $null -ne $State.vm) {
@@ -946,15 +983,30 @@ function Remove-FakeStampIdentityObjects {
 function Add-FakeStampDeviceObjects {
     # What modules/intune and modules/avd create: the compliance policy and the catalog policies equal to data, UNASSIGNED; tagged Azure resources.
     # Returns $null, or the service's error text when the VM's Entra join is refused (A6).
-    param([Parameter(Mandatory)] $State)
+    # -ReplaceCompliance: the policy held under another instance key is deleted and a new one made (a new id, no assignment).
+    # A setting the profile leaves out is not on the new policy at all. A policy that is NOT replaced keeps every value it
+    # has: the provider's PATCH never sends a removed key (data/intune.json compliance.left_out provider_source).
+    param([Parameter(Mandatory)] $State, [switch] $ReplaceCompliance)
     $names = Get-FakeStampNames
     $d = Get-StampData 'intune'
-    if (@($State.compliance_policies | Where-Object { $_.displayName -eq $names.compliance.displayName }).Count -eq 0) {
-        $row = [ordered]@{ id = $names.compliance.id; '@odata.type' = $d.graph.compliance.odata_type; displayName = $names.compliance.displayName; assignments = @() }
-        foreach ($k in $d.compliance.settings.Keys) { $row[$k] = $d.compliance.settings[$k].default }
-        $State.compliance_policies = @($State.compliance_policies) + @($row)
-        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $names.compliance.id; type = 'deviceCompliancePolicy' })
+    $complianceId = [string] $names.compliance.id
+    if ($ReplaceCompliance) {
+        $old = @($State.compliance_policies | Where-Object { $_.displayName -eq $names.compliance.displayName } | ForEach-Object { [string] $_.id })
+        $State.compliance_policies = @($State.compliance_policies | Where-Object { $_.displayName -ne $names.compliance.displayName })
+        $State.stamp_objects = @($State.stamp_objects | Where-Object { -not ($_.type -eq 'deviceCompliancePolicy' -and [string] $_.id -in $old) })
+        $State.calls += @("terraform compliance policy replaced ($($old.Count) deleted)")
+        $complianceId = [guid]::NewGuid().ToString()
     }
+    if (@($State.compliance_policies | Where-Object { $_.displayName -eq $names.compliance.displayName }).Count -eq 0) {
+        $row = [ordered]@{ id = $complianceId; '@odata.type' = $d.graph.compliance.odata_type; displayName = $names.compliance.displayName; assignments = @() }
+        $profileName = if ($State.Contains('tf_values') -and $null -ne $State.tf_values -and $State.tf_values.Contains('profile')) { [string] $State.tf_values.profile } else { 'personal-research' }
+        $leftOut = @(if ($d.compliance.left_out.profiles.Contains($profileName)) { $d.compliance.left_out.profiles[$profileName].Keys })
+        foreach ($k in $d.compliance.settings.Keys) { if ($k -notin $leftOut) { $row[$k] = $d.compliance.settings[$k].default } }
+        $State.compliance_policies = @($State.compliance_policies) + @($row)
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $complianceId; type = 'deviceCompliancePolicy' })
+    }
+    # The host pool's property string, as modules/avd builds it from data.
+    if (-not $State.Contains('host_pool_rdp') -or $null -eq $State.host_pool_rdp) { $State['host_pool_rdp'] = Get-FakeRdpPropertyString }
     foreach ($k in $names.catalog.Keys) {
         $c = $names.catalog[$k]
         if (@($State.configuration_policies | Where-Object { $_.name -eq $c.name }).Count -gt 0) { continue }
@@ -1033,7 +1085,7 @@ function Add-FakeDesktop {
 
 function Remove-FakeStampDeviceObjects {
     param([Parameter(Mandatory)] $State)
-    $State.vm = $null; $State.session_host = $null; $State.assigned_vm_id = ''; $State.avd_role_assignments = @()
+    $State.vm = $null; $State.session_host = $null; $State.assigned_vm_id = ''; $State.avd_role_assignments = @(); $State['host_pool_rdp'] = $null
     $State.compliance_policies = @($State.compliance_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-compliance' -Name $_.displayName) })
     $State.configuration_policies = @($State.configuration_policies | Where-Object { -not (Test-StampPolicyName -Kind 'intune-catalog' -Name $_.name) })
     $State.stamp_objects = @($State.stamp_objects | Where-Object { $_.type -notin @('deviceCompliancePolicy', 'configurationPolicy') })
@@ -1068,4 +1120,51 @@ function Add-FakeStampTenant {
     # J10: the stamp identity bootstrap made (the plan-time identity check resolves the values file's client_id to it).
     Add-FakeStampIdentity -State $s
     Save-FakeState $s
+}
+
+# ---- Workstation (added at the end; nothing above is reordered) ----
+
+function Get-FakeComplianceAddress {
+    # The compliance policy's Terraform address for a profile: "full" when the profile leaves nothing out, else a key made
+    # from the left-out set, as modules/intune names it (the fake's hash need not equal Terraform's).
+    param([string] $ProfileName)
+    $profiles = (Get-StampData 'intune').compliance.left_out.profiles
+    $keys = @(if ($ProfileName -and $profiles.Contains($ProfileName)) { $profiles[$ProfileName].Keys | Sort-Object })
+    $shape = 'full'
+    if ($keys.Count -gt 0) {
+        $sha = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes(($keys -join ',')))
+        $shape = 'without-' + ([System.BitConverter]::ToString($sha).Replace('-', '').ToLowerInvariant().Substring(0, 12))
+    }
+    return "module.intune.msgraph_resource.compliance[`"$shape`"]"
+}
+
+function Get-FakeOtherComplianceAddresses {
+    # The compliance addresses the fake Terraform state holds under ANOTHER instance key than this profile's. Callers wrap in @().
+    param([Parameter(Mandatory)] $State)
+    $mine = (Get-FakeTerraformAddresses -State $State).compliance
+    return @(@($State.tf_state) | Where-Object { $null -ne $_ -and ([string] $_).StartsWith('module.intune.msgraph_resource.compliance') -and [string] $_ -ne $mine })
+}
+
+function Get-FakeRdpPropertyString {
+    # What modules/avd sends for the host pool: the values, then every device redirection with send true, ';' after each.
+    $r = (Get-StampData 'avd').rdp_properties
+    $parts = @($r.values) + @($r.device_redirection | Where-Object { [bool] $_.send } | ForEach-Object { "$($_.name):$($_.type):$($_.value)" })
+    return (($parts -join ';') + ';')
+}
+
+function Get-FakeDevicesForRead {
+    # GET /devices?$filter=displayName eq '<name>'. Every read is noted with the state account's network settings at that
+    # moment (device_reads), and the first device_hidden_reads reads answer nothing, as a device that has not registered yet.
+    param([string] $Name)
+    $s = Read-FakeState
+    if ($s.Contains('find_devices_throws') -and $s.find_devices_throws) { throw 'fake: GET devices failed (403 Authorization_RequestDenied)' }
+    $rows = @($(if ($s.Contains('devices')) { $s.devices } else { @() }) | Where-Object { $_.displayName -eq $Name })
+    $openRules = 0; $public = ''
+    foreach ($account in @($s.storage.Keys)) { $openRules += @($s.storage[$account].rules).Count; $public = [string] $s.storage[$account].public_network_access }
+    $hidden = $s.Contains('device_hidden_reads') -and [int] $s.device_hidden_reads -gt 0
+    $s['device_reads'] = @($(if ($s.Contains('device_reads')) { $s.device_reads } else { @() })) + @([ordered]@{ open_rules = $openRules; public_network_access = $public; answered = $(if ($hidden) { 0 } else { $rows.Count }) })
+    if ($hidden) { $s.device_hidden_reads = [int] $s.device_hidden_reads - 1 }
+    Save-FakeState $s
+    if ($hidden) { return @() }
+    return @($rows)
 }
