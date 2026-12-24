@@ -151,7 +151,7 @@ Describe 'A3, A4, A6: the module text (what a plan with mocks cannot show)' {
         $Action | Should -Not -Match 'query_parameters'
     }
     It 'the action is tied to the VM''s unique id, not to its ARM id (a VM rebuilt under the same name keeps its ARM id)' {
-        $Action | Should -Match '(?m)^\s*replace_triggered_by\s*=\s*\[terraform_data\.session_host_unique_id\[0\]\]'
+        $Action | Should -Match '(?m)^\s*replace_triggered_by\s*=\s*\[terraform_data\.session_host_unique_id\]'
         $Tf | Should -Match '(?s)resource "terraform_data" "session_host_unique_id" \{.*?triggers_replace\s*=\s*azurerm_windows_virtual_machine\.session_host\.virtual_machine_id\s*\n\}'
         $Action | Should -Not -Match 'replace_triggered_by\s*=\s*\[[^\]]*session_host\.id\b'
     }

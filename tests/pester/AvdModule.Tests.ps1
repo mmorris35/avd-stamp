@@ -41,8 +41,8 @@ Describe 'module shape (check 1)' {
         $Tf | Should -Not -Match 'enablerdsaadauth|redirectclipboard|drivestoredirect|redirectprinters'   # the strings live in data only
     }
     It 'the registration token travels only as a protected run-command parameter' {
-        $Tf | Should -Match '(?s)protected_parameter\s*\{\s*name\s*=\s*"RegistrationToken"\s*value\s*=\s*azurerm_virtual_desktop_host_pool_registration_info\.this\.token'
-        ([regex]::Matches($Tf, 'registration_info\.this\.token')).Count | Should -Be 1
+        $Tf | Should -Match '(?s)protected_parameter\s*\{\s*name\s*=\s*"RegistrationToken"\s*value\s*=\s*try\(azurerm_virtual_desktop_host_pool_registration_info\.this\[0\]\.token, "none"\)'
+        ([regex]::Matches($Tf, 'registration_info\.this\[0\]\.token')).Count | Should -Be 1
     }
     It 'Entra join and Intune enrolment sit behind entra_join, default true, extension details from data' {
         $Variables | Should -Match '(?s)variable "entra_join"\s*\{.*?type\s*=\s*bool.*?default\s*=\s*true'

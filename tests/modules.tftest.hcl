@@ -91,6 +91,7 @@ run "avd_plans" {
     desktop_user_upn                = "operator@example.onmicrosoft.com"
     avd_service_principal_object_id = "99999999-9999-9999-9999-999999999999"
     encryption_at_host_enabled      = false
+    agent_registration_needed       = true
   }
 
   assert {

@@ -115,6 +115,11 @@ variable "avd_service_principal_object_id" {
   }
 }
 
+variable "agent_registration_needed" {
+  description = "Whether this plan makes a registration token for the desktop's agent: false when it has registered already and its token has run out. No default: the root passes what the wrapper decided; the rehearsal root passes the literal true."
+  type        = bool
+}
+
 variable "encryption_at_host_enabled" {
   description = "Encryption at host on the session host. No default: the root passes what the wrapper decided (true only when the subscription feature Microsoft.Compute/EncryptionAtHost is registered, or the VM already has it); the rehearsal root passes the literal false."
   type        = bool

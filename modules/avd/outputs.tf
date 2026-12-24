@@ -70,3 +70,13 @@ output "desktop_user_assignment_id" {
   description = "Id of the action that assigned the desktop's user; it changes when the user is assigned again (a rebuilt VM). null when connect_access is false."
   value       = one(azapi_resource_action.assign_desktop_user[*].id)
 }
+
+output "agent_run_id" {
+  description = "Id of the run command that installed and registered the desktop's agent."
+  value       = azurerm_virtual_machine_run_command.register_session_host.id
+}
+
+output "agent_run_token_sha256" {
+  description = "sha256 of the registration token that run used: it changes only when the agent is set up again. A hash, never the token."
+  value       = nonsensitive(sha256([for p in azurerm_virtual_machine_run_command.register_session_host.protected_parameter : p.value][0]))
+}

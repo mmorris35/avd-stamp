@@ -29,7 +29,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'EncryptionAtHost', 'Connect', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
+foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'EncryptionAtHost', 'AgentRegistration', 'Connect', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo', 'identity/Bootstrap') {
     $libPath = Join-Path $PSScriptRoot 'lib'
     foreach ($part in ($f -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
@@ -106,7 +106,13 @@ function Invoke-StampVerb {
                 $held = [ordered]@{}
                 $singletons = (Get-StampData 'singletons').singletons
                 foreach ($key in @($singletons.Keys)) { $held[$key] = Get-SingletonHeldReadOnly -Graph $Clients.graph -Storage $Clients.storage -Account $account -Def $singletons[$key] }
-                $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held -EncryptionAtHost ([bool] $encryption.enabled)))
+                # The agent's registration (lib/AgentRegistration.ps1): a plan that would make a new token for a desktop that
+                # has registered already is made again without one.
+                foreach ($agent in $true, $false) {
+                    $plan = $Clients.terraform.Plan($V, (Get-StampTerraformVariables -Enforced (Test-StampEnforced -Current $current) -Held $held -EncryptionAtHost ([bool] $encryption.enabled) -AgentRegistration $agent))
+                    if (-not $agent -or -not (Test-UnneededAgentToken -Plan $plan)) { break }
+                    Write-StampLog ([string] (Get-AgentRegistrationRules).plan_again_line)
+                }
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
                 # D2: every resource the plan changes, by address and action (the client has logged one line each); kept in the
                 # plan record, printed again by stamp apply before the typed confirmation.
@@ -127,6 +133,7 @@ function Invoke-StampVerb {
                 $record = [ordered]@{ run_id = $RunId; profile = $V.profile; mode = $V.mode; mode_change = $Readback.mode_change; resources_planned = $plan.resources_planned; ca_state_changes = @($caChanges); changes = @($changes); planned_at = (Get-Date).ToUniversalTime().ToString('o') }
                 # E2: the plan's encryption-at-host value is recorded; stamp apply passes this one and reads nothing again.
                 $record[[string] (Get-EncryptionAtHostRules).plan_record_key] = [bool] $encryption.enabled
+                $record[[string] (Get-AgentRegistrationRules).plan_record_key] = [bool] $agent
                 if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
@@ -159,6 +166,7 @@ function Invoke-StampVerb {
                 throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
             }
             if ($plan.mode_change) { $Readback.mode_change = $plan.mode_change }
+            $plannedAgent = Get-PlannedAgentRegistration -Plan $plan
             $plannedEncryption = Get-PlannedEncryptionAtHost -Plan $plan   # E2: the plan's value; a record without one refuses
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # W3 / J6 check 5: every singleton's write-once prior record is written to the state storage account and read
@@ -178,7 +186,7 @@ function Invoke-StampVerb {
                     $singletonIds += [string] $def.object_id
                 }
                 # D1: the one builder plan used too, so the plan the operator confirmed was made from these same variables.
-                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held -EncryptionAtHost $plannedEncryption
+                $tfVars = Get-StampTerraformVariables -Enforced $enforced -Held $held -EncryptionAtHost $plannedEncryption -AgentRegistration $plannedAgent
                 # J4 check 10: the CA and strength modules apply first, as their own stage, at the parallelism data names.
                 $stages = @(Get-TerraformApplyStages)
                 # The record is written BEFORE the first stage (state 'applying'), so an apply that fails part way leaves something

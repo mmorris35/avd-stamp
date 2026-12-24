@@ -41,14 +41,14 @@ Describe 'D1: plan passes the variables apply passes, from the one builder' {
         $r.plan.exit | Should -Be 0 -Because $r.plan.output
         $r.apply.exit | Should -Be 0 -Because $r.apply.output
         $r.planVars | Should -Be $r.applyVars
-        $r.planVars | Should -Be @('TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=true', 'TF_VAR_security_defaults_is_enabled=true')
+        $r.planVars | Should -Be @('TF_VAR_agent_registration_needed=true', 'TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=true', 'TF_VAR_security_defaults_is_enabled=true')
     }
     It 'stamped: a second plan and apply pass equal sets' {
         $w = New-TestWorld
         (Invoke-PlanThenApply -World $w).apply.exit | Should -Be 0
         $r = Invoke-PlanThenApply -World $w
         $r.apply.exit | Should -Be 0 -Because $r.apply.output
-        $r.planVars.Count | Should -Be 4
+        $r.planVars.Count | Should -Be 5
         $r.planVars | Should -Be $r.applyVars
     }
     It 'enforced: the sets are equal and hold the enforced value (Security Defaults off, the flag on)' {
@@ -59,7 +59,7 @@ Describe 'D1: plan passes the variables apply passes, from the one builder' {
         $r = Invoke-PlanThenApply -World $w
         $r.apply.exit | Should -Be 0 -Because $r.apply.output
         $r.planVars | Should -Be $r.applyVars
-        $r.planVars | Should -Be @('TF_VAR_ca_enforced=true', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
+        $r.planVars | Should -Be @('TF_VAR_agent_registration_needed=true', 'TF_VAR_ca_enforced=true', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
     }
     It 'plan never writes a record and never asks for a phrase, even with Security Defaults off and no record (owner''s check)' {
         $w = New-TestWorld
@@ -75,7 +75,7 @@ Describe 'D1: plan passes the variables apply passes, from the one builder' {
         # The note for a value with no record stays as it was.
         $p.output | Should -Match 'apply asks you to confirm that it was so before the stamp'
         # With no record the held value is the current one: both variables say false, as apply will after recording it.
-        @(Get-VariableSet -Calls @($s.calls) -Prefix 'plan tfvar ') | Should -Be @('TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
+        @(Get-VariableSet -Calls @($s.calls) -Prefix 'plan tfvar ') | Should -Be @('TF_VAR_agent_registration_needed=true', 'TF_VAR_ca_enforced=false', 'TF_VAR_encryption_at_host_enabled=true', 'TF_VAR_security_defaults_current=false', 'TF_VAR_security_defaults_is_enabled=false')
     }
     It 'unit: the read-only helper holds no write and no prompt, and a record that exists is what it returns' {
         (Get-Command Get-SingletonHeldReadOnly).Definition | Should -Not -Match 'Confirm-TypedPhrase|Write-SingletonRecord|PutBlob|UpdateSingleton'
