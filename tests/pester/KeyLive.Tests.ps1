@@ -261,3 +261,50 @@ Describe 'stamp key -Remove through the live clients' {
         $set.world.Removed.Count | Should -Be 0
     }
 }
+
+Describe 'the signer source''s own lines with nothing scripted (lib/clients/Tokens.ps1 New-StampSignerSource)' {
+    BeforeAll {
+        $script:src = New-StampSignerSource
+        $script:values = @{ profile = 'personal-research'; signer = 'software'; tenant_id = $T; client_id = [guid]::NewGuid().ToString() }
+    }
+    It 'Get-KeyValuesFor names another signer and key in a COPY; the values themselves stay as they are' {
+        $copy = Get-KeyValuesFor -Values $values -SignerName 'tpm' -Thumbprint ('A' * 40)
+        $copy.signer | Should -Be 'tpm'; $copy.signer_thumbprint | Should -Be ('A' * 40); $copy.client_id | Should -Be $values.client_id
+        $values.signer | Should -Be 'software'; $values.ContainsKey('signer_thumbprint') | Should -BeFalse
+    }
+    It 'Find answers nothing when the values file names no key, and nothing when the named key is not on this PC' {
+        $src.Find($values) | Should -BeNullOrEmpty
+        $src.Find((Get-KeyValuesFor -Values $values -SignerName 'software' -Thumbprint ('B' * 40))) | Should -BeNullOrEmpty
+    }
+    It 'Open refuses a key that is not on this PC by the signer''s own name, and a signer the profile does not allow by the profile''s' {
+        { $src.Open($values, 'software', ('B' * 40)) } | Should -Throw '*refused: software-signer-*'
+        $enclave = @{} + $values; $enclave['profile'] = 'customer-enclave'
+        { $src.Open($enclave, 'software', ('B' * 40)) } | Should -Throw '*signer-not-allowed*'
+    }
+    It 'Request-StampKeyToken refuses a resource that data does not name, before any request' {
+        $e = { Request-StampKeyToken -Values $values -Pair ([pscustomobject]@{ Signer = $null; Info = $null }) -Resource 'nowhere' -Transport { throw 'no request may be sent' } } | Should -Throw -PassThru
+        $e.Exception.Reason | Should -Be 'token-resource'
+    }
+    It 'off Windows there is no store: Local is empty, New and Remove refuse by name' -Skip:($IsWindows) {
+        @($src.Local($values)).Count | Should -Be 0
+        { $src.New($values, 'software') } | Should -Throw '*software-signer-needs-windows*'
+        { $src.New($values, 'tpm') } | Should -Throw '*tpm-signer-unavailable*'
+        { $src.Remove($values, ('B' * 40)) } | Should -Throw '*signer-cert-not-local*'
+    }
+    It 'on Windows, through the real store: New makes a key, Local and Find and Open see it, it signs a probe, Remove deletes it' -Skip:(-not $IsWindows) {
+        $pair = $src.New($values, 'software')
+        try {
+            $thumb = [string] $pair.Info.Thumbprint
+            @($src.Local($values) | Where-Object { $_.Thumbprint -eq $thumb -and $_.Signer -eq 'software' }).Count | Should -Be 1
+            $named = Get-KeyValuesFor -Values $values -SignerName 'software' -Thumbprint $thumb
+            $src.Find($named).Info.Thumbprint | Should -Be $thumb
+            $opened = $src.Open($values, 'software', $thumb)
+            $opened.Info.Provider | Should -Be ([string] (Get-SignerSettings).software.provider)
+            { Assert-KeyProbe -Pair $opened -V $named } | Should -Not -Throw
+            $src.Remove($values, $thumb) | Should -BeTrue
+            @($src.Local($values) | Where-Object { $_.Thumbprint -eq $thumb }).Count | Should -Be 0
+            $src.Find($named) | Should -BeNullOrEmpty
+        }
+        finally { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $pair.Info.Thumbprint | Remove-Item -DeleteKey -Force -ErrorAction SilentlyContinue }
+    }
+}
