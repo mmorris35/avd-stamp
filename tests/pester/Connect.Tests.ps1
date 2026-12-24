@@ -328,7 +328,11 @@ Describe 'B2: the readiness rule and the device rules row (unit)' {
         $r.ready | Should -BeFalse
         ($r.reasons -join ' ') | Should -Match 'Unavailable'
     }
-    It 'a power state that is neither on nor off (starting): not ready' { (Get-ConnectReady -Rows (New-Rows -Power 'starting')).ready | Should -BeFalse }
+    It 'off or on its way: ready, and connect starts it or waits for it first; running: no start; a word data does not know: not ready' {
+        foreach ($p in 'stopped', 'deallocated', 'starting', 'stopping', 'deallocating') { $r = Get-ConnectReady -Rows (New-Rows -Power $p -Status 'Unavailable'); $r.ready | Should -BeTrue -Because $p; $r.start | Should -BeTrue -Because $p }
+        (Get-ConnectReady -Rows (New-Rows)).start | Should -BeFalse
+        (Get-ConnectReady -Rows (New-Rows -Power 'dreaming')).ready | Should -BeFalse
+    }
     It 'assigned to someone else, or to nobody: not ready' {
         (Get-ConnectReady -Rows (New-Rows -Assigned 'someone-else')).ready | Should -BeFalse
         (Get-ConnectReady -Rows (New-Rows -Assigned 'nobody')).ready | Should -BeFalse

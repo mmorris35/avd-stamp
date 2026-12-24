@@ -226,13 +226,15 @@
       var card = S.desktop;
       var ready = !!(card && card.ready);
       var row = el('div', 'row');
-      var connect = button(d.connect, 'primary', function () { run('connect'); }, !ready || !!S.running);
+      var connect = button(card ? card.power.connect : d.connect, 'primary', function () { run('connect'); }, !ready || !!S.running);
       connect.id = 'connect';
       row.appendChild(connect);
       row.appendChild(button(d.connect_web, 'quiet', function () { run('connect-web'); }, !ready || !!S.running));
+      if (card && card.power.stop) { row.appendChild(button(d.stop, '', function () { run('stop'); }, !!S.running)); }
       row.appendChild(button(d.refresh, '', function () { run('status'); }, !!S.running));
       m.appendChild(row);
       if (!card) { m.appendChild(el('p', 'soft', d.none_yet)); return; }
+      if (card.power.stop) { m.appendChild(el('p', 'soft', d.stop_about)); }
       if (!ready && card.reasons.length) {
         m.appendChild(el('h3', '', d.not_ready_title));
         card.reasons.forEach(function (r) { m.appendChild(el('p', '', r)); });

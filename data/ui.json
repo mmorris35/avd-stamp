@@ -56,6 +56,7 @@
     "status-timed": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "view": "card" },
     "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "proves_sign_in": true, "view": "card" },
     "connect-web": { "verb": "connect", "arguments": ["-Web"], "title": "Opening the desktop in the browser", "state_while": "working", "proves_sign_in": true, "view": "card" },
+    "stop": { "verb": "stop", "arguments": [], "title": "Turning the desktop off", "state_while": "working", "view": "card" },
     "undo": { "verb": "undo", "arguments": [], "title": "Removing", "state_while": "removing", "then": "verify-clean", "proves_sign_in": true, "view": "build", "build_kind": "remove" },
     "verify-clean": { "verb": "verify-clean", "arguments": [], "title": "Checking that everything is gone", "state_while": "removing", "proves_sign_in": true, "view": "verify" }
   },
@@ -79,6 +80,9 @@
     "built": { "sentence": "Your desktop is built.", "note": true, "tone": "ok", "button": { "label": "See your desktop", "screen": "desktop" }, "screen": "desktop" },
     "built_unfinished": { "sentence": "The last build did not finish.", "tone": "problem", "button": { "label": "Make a plan to finish it", "action": "plan" }, "screen": "plan" },
     "ready": { "sentence": "Your desktop is ready.", "note": true, "tone": "ok", "button": { "label": "Connect", "action": "connect" }, "screen": "desktop" },
+    "off": { "sentence": "Your desktop is off.", "note": true, "tone": "info", "button": { "label": "Start and connect", "action": "connect" }, "screen": "desktop" },
+    "off_billed": { "sentence": "Your desktop is off, but Azure still charges for it.", "tone": "warn", "button": { "label": "Start and connect", "action": "connect" }, "screen": "desktop" },
+    "moving": { "sentence": "Your desktop is starting or stopping.", "tone": "info", "button": { "label": "Start and connect", "action": "connect" }, "screen": "desktop" },
     "removing": { "sentence": "Removing what was built.", "tone": "working", "button": null, "screen": "remove" },
     "removed": { "sentence": "Everything the stamp built is gone.", "tone": "ok", "button": { "label": "Make a new plan", "action": "plan" }, "screen": "plan" },
     "problem": { "sentence": "It stopped with a problem.", "tone": "problem", "button": null, "screen": null }
@@ -111,7 +115,7 @@
       "operator-not-signed-in": "out", "account-unreadable": "out", "signin-failed": "out", "az-cli-missing": "out",
       "wrong-tenant": "wrong", "tenant-mismatch": "wrong", "signin-subscription": "wrong"
     },
-    "about": "Signing in opens your normal browser or a Windows sign-in window, not this window. Pick the account that belongs to this desktop. The page never sees your name or password.",
+    "about": "Signing in opens your normal browser, not this window. Pick the account that belongs to this desktop. The page never sees your name or password.",
     "button": "Sign in"
   },
   "plan": {
@@ -187,7 +191,7 @@
   },
   "build": {
     "comment": "The owner's line: always the count from the plan's list, and beside it the plain name of the item it is on and how long that item has been running; when several run at once, the one that has run longest. stages turns a stage event's id into plain words by its start (first match wins). After the last event: still_working and a running clock.",
-    "about": "Building makes what the plan lists. It takes about 15 minutes, and the last step can wait up to 15 minutes more.",
+    "about": "Building makes what the plan lists. It takes about 15 minutes, and the last step can wait up to 15 minutes more. If there is a desktop already and it is off, start it first.",
     "need_plan": "Make a plan and look at it first. Building is offered only for a plan this window has shown.",
     "button": "Build it",
     "count_line": "{done} of {total} done",
@@ -251,9 +255,27 @@
     "device_rules_note": "Device rules are about the stamped desktop, not the PC in front of you.",
     "nothing_line": "There is no desktop yet.",
     "none_yet": "The status has not been read yet.",
-    "connect": "Connect",
     "connect_web": "Open in your normal browser instead",
     "refresh": "Refresh",
+    "stop": "Stop",
+    "stop_about": "Stop turns the desktop off, and Azure stops charging for the machine. The disk still costs a little. Shutting Windows down from inside does not end the charge.",
+    "power_comment": "By the power row's value word: the state shown at the top once the desktop can be connected to, the words on the Connect button, and whether Stop is offered. A word that is not here (and a card that was not read) gets default.",
+    "power": {
+      "default": { "state": "ready", "connect": "Connect", "stop": false },
+      "running": { "state": "ready", "connect": "Connect", "stop": true },
+      "stopped": { "state": "off_billed", "connect": "Start and connect", "stop": true },
+      "deallocated": { "state": "off", "connect": "Start and connect", "stop": false },
+      "starting": { "state": "moving", "connect": "Start and connect", "stop": true },
+      "stopping": { "state": "moving", "connect": "Start and connect", "stop": true },
+      "deallocating": { "state": "moving", "connect": "Start and connect", "stop": false }
+    },
+    "steps_comment": "While an action runs: its newest progress event in plain words (data/connect.json power.steps names the ids), in place of the action's title.",
+    "steps": {
+      "desktop settling": "The desktop is starting or stopping already. Waiting for that first",
+      "desktop stopping": "Turning the desktop off. This takes a few minutes",
+      "desktop starting": "Starting the desktop. This takes a few minutes",
+      "desktop readying": "The desktop is on. Waiting until it is ready for you"
+    },
     "refresh_seconds": 60,
     "not_ready_title": "Connect is not ready yet:",
     "read_at": "read {time}",
@@ -262,7 +284,7 @@
     "default_tone": "info",
     "value_tones": {
       "no-evidence": "unknown",
-      "running": "ok", "stopped": "info", "deallocated": "info",
+      "running": "ok", "stopped": "warn", "deallocated": "info", "starting": "info", "stopping": "info", "deallocating": "info", "while-off": "info",
       "Available": "ok", "NeedsAssistance": "warn", "Unavailable": "warn", "Shutdown": "info",
       "yours": "ok", "nobody": "warn", "someone-else": "problem",
       "not-checked": "info", "meets": "ok", "does-not-meet": "problem",
@@ -277,24 +299,28 @@
     "opened": {
       "connect": "The desktop was opened on this PC.",
       "connect-web": "The desktop was opened in your browser.",
-      "practice": "Practice mode: this would open the desktop now. Nothing was opened."
+      "stop": "The desktop was turned off. Azure stopped charging for the machine; the disk still costs a little."
+    },
+    "opened_practice": {
+      "connect": "Practice mode: this would open the desktop now. Nothing was opened.",
+      "connect-web": "Practice mode: this would open the desktop now. Nothing was opened."
     }
   },
   "remove": {
     "comment": "What goes and what stays is the undo prompt in data/confirmations.json; the words are typed by the person, never filled in by the page.",
     "button": "Remove what was built",
     "nothing_line": "Nothing is built, so there is nothing to remove.",
-    "after_line": "If the desktop is off, start it first: removing it while it is off has not been tried. After removing, the page checks by itself that everything is gone.",
+    "after_line": "If the desktop is off, start it first (Start and connect): removing it while it is off has not been tried. After removing, the page checks by itself that everything is gone.",
     "verify_ok": "Checked: everything the stamp built is gone.",
     "verify_title": "Result of the check"
   },
   "confirm": {
-    "comment": "A verb asks for a phrase by NAME (its confirm progress event). The page shows the prompt of that name from data/confirmations.json and the words to type, and sends back exactly what the person typed. button: ONLY for a phrase named here, a button may send the words; undo and the extra phrases are never here. button_about is what the page says instead of the terminal's prompt, which points at lines the page does not show.",
+    "comment": "A verb asks for a phrase by NAME (its confirm progress event). The page shows the prompt of that name from data/confirmations.json and the words to type, and sends back exactly what the person typed. button: ONLY for a phrase named here, a button may send the words; undo and the extra phrases are never here. button_about is what the page says instead of the terminal's prompt, where that points at lines the page does not show.",
     "title": "Please confirm",
     "type_line": "To go on, type exactly this and press Enter:",
     "send": "Send",
     "not_now": "Not now",
-    "buttons": { "apply": "Yes, build it" },
+    "buttons": { "apply": "Yes, build it", "stop": "Yes, turn it off", "stop_open_session": "Yes, turn it off", "stop_sessions_unread": "Yes, turn it off" },
     "button_about": { "apply": "This builds what the plan lists, in the tenant you are signed in to." },
     "must_be_typed": "These words must be typed by you."
   },
@@ -342,6 +368,16 @@
       "confirm-phrase-empty": { "message": "Nothing was confirmed, so nothing was done.", "next": "Start again when you are ready.", "calm": true },
       "nothing-stamped": { "message": "Nothing is built.", "next": "Make a plan first.", "action": "plan", "label": "Make a plan" },
       "connect-not-ready": { "message": "The desktop is not ready to connect yet.", "next": "Look at the status rows below, then refresh.", "screen": "desktop", "label": "See your desktop" },
+      "desktop-missing": { "message": "The desktop was not found in Azure.", "next": "Check what was built, or make a plan to put it back.", "screen": "check", "label": "Go to Check" },
+      "desktop-ambiguous": { "message": "Azure lists more than one desktop with this stamp's tag, so none was touched.", "next": "Delete the one that does not belong, in the Azure portal." },
+      "desktop-power-unread": { "message": "Azure did not say whether the desktop is on, so nothing was changed.", "next": "Wait a minute and try again." },
+      "desktop-power-unknown": { "message": "Azure gave a power state this page does not know, so nothing was changed.", "next": "See the log for the word." },
+      "desktop-power-role": { "message": "The stamp is not allowed to turn the desktop on or off.", "next": "It needs the Contributor role on its resource group. Run the first-time setup (stamp bootstrap) again in a terminal." },
+      "desktop-settle-late": { "message": "The desktop was starting or stopping already, and that is taking too long.", "next": "Look at the Power row below, then try again.", "screen": "desktop", "label": "See your desktop" },
+      "desktop-stop-late": { "message": "Azure has not said yet that the desktop is off. It may still be charging for it.", "next": "Look at the Power row below. If it does not say Off in a few minutes, press Stop again.", "screen": "desktop", "label": "See your desktop" },
+      "desktop-start-late": { "message": "The desktop did not start in time.", "next": "Look at the Power row below, then try again.", "action": "connect", "label": "Try again" },
+      "desktop-start-failed": { "message": "Azure could not start the desktop and turned it off again.", "next": "Often there is no room for this size in the region at the moment. Try again later.", "action": "connect", "label": "Try again" },
+      "desktop-ready-late": { "message": "The desktop is on, but it is not ready for a connection yet.", "next": "Wait until the row Desktop ready says Available, then connect.", "screen": "desktop", "label": "See your desktop" },
       "connect-open-failed": { "message": "The desktop could not be opened on this PC.", "next": "Try opening it in the browser instead.", "screen": "desktop", "label": "See your desktop" },
       "desktop-user-missing": { "message": "The values file does not say who the desktop is for.", "next": "Run the first-time setup (stamp bootstrap) again in a terminal." },
       "vm-name-device-exists": { "message": "An old device entry with the desktop's name is still in the tenant, left from a desktop that was removed.", "next": "Delete that device in Microsoft Entra (Devices), then make a plan again.", "action": "plan", "label": "Make a plan" },

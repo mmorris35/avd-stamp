@@ -11,6 +11,7 @@
 #   the stamp's current record (state_dir/current.json)          the operator
 #   ARM (the stamp identity, inside its resource group), Graph (the stamp identity; one read under the operator's sign-in)
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'Power.ps1')   # stamp stop, stamp start and the start stamp connect does first
 
 function Get-ConnectRules { return (Get-StampData 'connect') }
 
@@ -60,9 +61,9 @@ function Get-ConnectReady {
       .SYNOPSIS
       The ONE readiness rule (data/connect.json connect_ready), for stamp status and stamp connect. Three rows only:
       Assigned is the required word; and either Power is on and Desktop ready is one of the accepted statuses, or Power is
-      off (Start VM on Connect starts it). One of the three unread: not ready. -Enforced: the stamp's sign-in rules are
-      enforced; until the rule that lets a PC outside the tenant in exists, that is not ready either.
-      Returns @{ ready; reasons }.
+      off or on its way (stamp connect starts the desktop first). One of the three unread: not ready. -Enforced: the stamp's
+      sign-in rules are enforced; until the rule that lets a PC outside the tenant in exists, that is not ready either.
+      Returns @{ ready; reasons; start } where start says that connect has to start the desktop, or wait for it, first.
     #>
     param([Parameter(Mandatory)] $Rows, [bool] $Enforced = $false)
     $all = Get-ConnectRules
@@ -71,7 +72,7 @@ function Get-ConnectReady {
     $reasons = [System.Collections.Generic.List[string]]::new()
     $byId = @{}
     foreach ($r in @($Rows)) { $byId[[string] $r.id] = $r }
-    $unread = $false
+    $unread = $false; $start = $false
     foreach ($id in @($rule.rows_used)) {
         if (-not $byId.ContainsKey([string] $id) -or [string] $byId[[string] $id].value -ceq $noEvidence) {
             $label = [string] (@($all.card.rows | Where-Object { [string] $_.id -ceq [string] $id })[0].label)
@@ -83,17 +84,19 @@ function Get-ConnectReady {
         $power = [string] $byId['power'].value
         $status = [string] $byId['desktop_ready'].value
         if ($assigned -cne [string] $rule.assigned_required) { $reasons.Add(([string] $rule.reasons.not_assigned).Replace('{value}', $assigned)) }
-        if (@($rule.power_on) -ccontains $power) {
+        if (@($all.power.on) -ccontains $power) {
             if (@($rule.ready_statuses) -cnotcontains $status) { $reasons.Add(([string] $rule.reasons.not_ready_status).Replace('{value}', $status)) }
-        } elseif (@($rule.power_off) -cnotcontains $power) { $reasons.Add(([string] $rule.reasons.power_other).Replace('{value}', $power)) }
+        } elseif ((@($all.power.off) + @($all.power.moving)) -ccontains $power) { $start = $true }
+        else { $reasons.Add(([string] $rule.reasons.power_other).Replace('{value}', $power)) }
     }
     if ($Enforced -and -not [bool] $rule.outside_pc.rule_exists) { $reasons.Add([string] $rule.outside_pc.reason) }
-    return [ordered]@{ ready = ($reasons.Count -eq 0); reasons = @($reasons) }
+    return [ordered]@{ ready = ($reasons.Count -eq 0); reasons = @($reasons); start = $start }
 }
 
 function Find-StampAvdResources {
     # The four resources status reads, by type among the stamp-tagged resources of the resource group. Returns the ARM id
-    # per key (or $null when none carries the tag).
+    # per key (or $null when none carries the tag). Two virtual machines with the tag: refused by name, because no reader and
+    # no stop may pick one of them.
     param([Parameter(Mandatory)] $Arm, [Parameter(Mandatory)][hashtable] $V)
     $rg = Get-RequiredValue -V $V -Key 'resource_group_name'
     $rows = @($Arm.ListStampResources($rg, [string] (Get-GateRules).verify_clean.tag_key) | Where-Object { $null -ne $_ })
@@ -101,6 +104,7 @@ function Find-StampAvdResources {
     $out = [ordered]@{}
     foreach ($k in 'virtual_machine', 'host_pool', 'application_group', 'workspace') {
         $hit = @($rows | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'type') -ieq [string] $types[$k] })
+        if ($k -eq 'virtual_machine' -and $hit.Count -gt 1) { throw (New-Refusal 'desktop-ambiguous' ([string] (Get-ConnectRules).power.refusals.ambiguous).Replace('{count}', [string] $hit.Count)) }
         $out[$k] = $(if ($hit.Count -ge 1) { [string] (Get-ReadbackField -Object $hit[0] -Name 'id') } else { $null })
     }
     return $out
@@ -170,7 +174,9 @@ function Get-StatusCard {
         $rows += , (New-CardRow -Id 'desktop_ready' -Value $null -Text $null -Reason $hostReason -ReadUtc $now)
         $rows += , (New-CardRow -Id 'assigned' -Value $null -Text $null -Reason $hostReason -ReadUtc $now)
     } else {
-        $rows += , (New-CardRow -Id 'desktop_ready' -Value ([string] $sessionHost.status) -Text $null -Reason $null -ReadUtc $now)
+        # While the machine is off the service can go on saying Available for some minutes: the row says what is true.
+        $off = (@($rules.power.off) -ccontains [string] $rows[0].value)
+        $rows += , (New-CardRow -Id 'desktop_ready' -Value ([string] $(if ($off) { $rules.card.desktop_ready.while_off.value } else { $sessionHost.status })) -Text ([string] $(if ($off) { $rules.card.desktop_ready.while_off.text } else { '' })) -Reason $null -ReadUtc $now)
         $upn = if ($V.ContainsKey('desktop_user_upn')) { [string] $V['desktop_user_upn'] } else { '' }
         $assignedUser = [string] $sessionHost.assigned_user
         $word = if ([string]::IsNullOrWhiteSpace($assignedUser)) { $rules.card.assigned.nobody } elseif ($upn -and $assignedUser -ieq $upn) { $rules.card.assigned.yours } else { $rules.card.assigned.someone_else }
@@ -234,16 +240,26 @@ function New-ConnectAddress {
     return $address
 }
 
+function Assert-ConnectReady {
+    param([Parameter(Mandatory)] $Card)
+    if (-not $Card.connect_ready.ready) { throw (New-Refusal 'connect-not-ready' "refused: the desktop is not ready to connect: $(@($Card.connect_ready.reasons) -join '; ')") }
+}
+
 function Invoke-StampConnect {
-    # stamp connect [-Web]: the readiness rule first, then the desktop is opened on this machine. The log says which way.
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [switch] $Web)
+    # stamp connect [-Web]: the readiness rule first; a desktop that is off is started (Start-StampDesktop, lib/Power.ps1) and
+    # the rule is asked again; then the desktop is opened on this machine. The log says which way.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir, [switch] $Web)
     $rules = Get-ConnectRules
     $card = Get-StatusCard -Clients $Clients -V $V -Current $Current
     Write-StatusCard -Card $card -Readback $Readback
-    if (-not $card.connect_ready.ready) { throw (New-Refusal 'connect-not-ready' "refused: the desktop is not ready to connect: $(@($card.connect_ready.reasons) -join '; ')") }
+    Assert-ConnectReady -Card $card
     $upn = if ($V.ContainsKey('desktop_user_upn')) { [string] $V['desktop_user_upn'] } else { '' }
     if ([string]::IsNullOrWhiteSpace($upn)) { throw (New-Refusal 'desktop-user-missing' 'refused: the values file has no desktop_user_upn; run stamp bootstrap again') }
     if (-not $card.ids.application_group) { throw (New-Refusal 'connect-desktop-id' 'refused: no application group with the stamp''s tag was found in the resource group') }
+    if ($card.connect_ready.start) {
+        $card = Start-StampDesktop -Clients $Clients -V $V -Readback $Readback -Current $Current -Account $Account -StateDir $StateDir
+        Assert-ConnectReady -Card $card
+    }
     $desktopId = [string] $Clients.arm.GetDesktopObjectId($card.ids.application_group)
     $way = if (-not $Web -and $Clients.launcher.HasHandler([string] $rules.launcher.ms_avd.scheme)) { 'ms_avd' } else { 'web' }
     $workspaceId = $null

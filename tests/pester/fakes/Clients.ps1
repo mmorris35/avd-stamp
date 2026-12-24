@@ -148,6 +148,19 @@ function New-FakeState {
         vm_read_throws      = $false
         session_host        = $null
         session_host_never_registers = $false
+        # stamp stop and stamp start. A POST puts the VM on its way and ARM shows the word on the way for power_reads more
+        # reads, then the new one; power_stuck: it stays on its way for ever; start_falls_back: the start ends deallocated
+        # again (no room in the region); power_forbidden: both POSTs answer 403. host_reads: how many reads of the session
+        # host after a start still say Unavailable; host_keeps_word: the service goes on saying what it said before the stop,
+        # with the old heartbeat. user_sessions: the state words; user_sessions_throw: the listing answers 403.
+        power_reads         = 1
+        power_stuck         = $false
+        start_falls_back    = $false
+        power_forbidden     = $false
+        host_reads          = 1
+        host_keeps_word     = $false
+        user_sessions       = @()
+        user_sessions_throw = $false
         assigned_vm_id      = ''
         tf_values           = [ordered]@{}
         # Workstation. host_pool_rdp: the host pool's property string as ARM answers it ($null: no host pool yet);
@@ -497,12 +510,35 @@ function New-FakeClients {
         $s = Read-FakeState
         if ($s.vm_read_throws) { throw (New-Refusal 'forbidden' 'refused: ARM GetVirtualMachine answered 403 AuthorizationFailed (fake)') }
         if ($null -eq $s.vm -or @($s.azure_resources | Where-Object { $_.id -eq $vmId }).Count -eq 0) { return $null }
+        if ($s.vm.Contains('next') -and -not $s.power_stuck) {
+            if ([int] $s.vm.reads -gt 0) { $s.vm.reads = [int] $s.vm.reads - 1 }
+            else {
+                $s.vm.power_state = [string] $s.vm.next; $s.vm.Remove('next')
+                if ($s.vm.power_state -eq 'running' -and $null -ne $s.session_host) { $s.session_host['reads'] = [int] $s.host_reads }
+            }
+            Save-FakeState $s
+        }
         [ordered]@{ vm_id = [string] $s.vm.vm_id; power_state = [string] $s.vm.power_state; encryption_at_host = [bool] $s.vm.encryption_at_host } }
     $arm | Add-Member ScriptMethod GetSessionHost { param($hostPoolId, $name)
         $null = $hostPoolId, $name
         $s = Read-FakeState
         if ($null -eq $s.session_host) { return $null }
+        if ($s.session_host.Contains('reads') -and -not $s.host_keeps_word) {
+            # The agent reports in again some reads after the machine runs: the word and the heartbeat move together.
+            if ([int] $s.session_host.reads -gt 0) { $s.session_host.reads = [int] $s.session_host.reads - 1; $s.session_host.status = 'Unavailable' }
+            else { $s.session_host.Remove('reads'); $s.session_host.status = 'Available'; $s.session_host.last_heartbeat = (Get-FakeClockBase).AddSeconds([int] $s.clock_seconds).ToString('o') }
+            Save-FakeState $s
+        }
         [ordered]@{ status = [string] $s.session_host.status; last_heartbeat = [string] $s.session_host.last_heartbeat; assigned_user = [string] $s.session_host.assigned_user } }
+    # stamp stop and stamp start: Azure takes the request (202) and goes on by itself. The service keeps the session host's last
+    # word after a stop, as the live one does for some minutes.
+    $arm | Add-Member ScriptMethod DeallocateVirtualMachine { param($vmId) Invoke-FakePowerAction -VmId $vmId -Action 'deallocate' -On 'deallocating' -Next 'deallocated' }
+    $arm | Add-Member ScriptMethod StartVirtualMachine { param($vmId) Invoke-FakePowerAction -VmId $vmId -Action 'start' -On 'starting' -Next $(if ((Read-FakeState).start_falls_back) { 'deallocated' } else { 'running' }) }
+    $arm | Add-Member ScriptMethod ListUserSessionStates { param($hostPoolId)
+        $null = $hostPoolId
+        $s = Read-FakeState
+        if ($s.user_sessions_throw) { throw (New-Refusal 'forbidden' 'refused: ARM ListUserSessions answered 403 AuthorizationFailed (fake)') }
+        @($s.user_sessions | ForEach-Object { [string] $_ }) }
     # GET the host pool: properties.customRdpProperty as the service holds it; $null when there is no host pool.
     $arm | Add-Member ScriptMethod GetHostPoolRdpProperties { param($hostPoolId)
         $s = Read-FakeState
@@ -515,7 +551,8 @@ function New-FakeClients {
     # The clock: a fixed base plus clock_seconds, so polls and windows are deterministic. Sleep advances it and records the call.
     $clock = [pscustomobject]@{ kind = 'fake'; name = 'Clock' }
     $clock | Add-Member ScriptMethod Now { return (Get-FakeClockBase).AddSeconds([int] (Read-FakeState).clock_seconds) }
-    $clock | Add-Member ScriptMethod Sleep { param([int] $Seconds) $s = Read-FakeState; $s.calls += @("sleep $Seconds"); $s.clock_seconds = [int] $s.clock_seconds + $Seconds; Save-FakeState $s }
+    $clock | Add-Member ScriptMethod Sleep { param([int] $Seconds) $s = Read-FakeState; $s.calls += @("sleep $Seconds"); $s.clock_seconds = [int] $s.clock_seconds + $Seconds; Save-FakeState $s
+        $delay = 0; $null = [int]::TryParse([string] $env:STAMP_FAKE_EVENT_DELAY_MS, [ref] $delay); if ($delay -gt 0) { Start-Sleep -Milliseconds $delay } }   # practice mode: a wait that can be watched
 
     # J10: the operator's delegated Graph and ARM client for stamp bootstrap and the plan-time identity check, the surface of
     # lib/identity/BootstrapClient.ps1 (Invoke, List, AccountShow) over the fake world; every POST and PUT counts as a write.
@@ -785,6 +822,17 @@ function Invoke-FakeBootstrapRequest {
         }
         default { throw "fake bootstrap client: unexpected $Method $path" }
     }
+}
+
+function Invoke-FakePowerAction {
+    # POST {vm}/start or /deallocate: 404 for a VM that is not there, 403 without the role, else 202 and the VM is on its way.
+    param([Parameter(Mandatory)][string] $VmId, [Parameter(Mandatory)][string] $Action, [Parameter(Mandatory)][string] $On, [Parameter(Mandatory)][string] $Next)
+    $s = Read-FakeState
+    $s.calls += @("POST vm $Action"); Save-FakeState $s
+    if ($s.power_forbidden) { throw (New-Refusal 'forbidden' "refused: ARM $Action answered 403 AuthorizationFailed (fake)") }
+    if ($null -eq $s.vm -or @($s.azure_resources | Where-Object { $_.id -eq $VmId }).Count -eq 0) { throw (New-Refusal 'not-found' "refused: ARM $Action answered 404 ResourceNotFound (fake)") }
+    $s.vm.power_state = $On; $s.vm['next'] = $Next; $s.vm['reads'] = [int] $s.power_reads
+    Save-FakeState $s
 }
 
 function Get-FakeClockBase { return [datetime]::new(2026, 12, 21, 12, 0, 0, [System.DateTimeKind]::Utc) }

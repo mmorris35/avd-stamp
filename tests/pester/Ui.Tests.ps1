@@ -115,8 +115,8 @@ Describe 'D (unit): data/ui.json is the page''s only source of words, actions an
             $e.Exception.Reason | Should -Be 'ui-verb-never'
         } finally { $rows.Remove("do-$verb") }
     }
-    It 'only apply''s word may be sent by a button: undo and the extra phrases are never under confirm.buttons' {
-        @($Data.confirm.buttons.Keys) | Should -Be @('apply')
+    It 'only the words of apply and stop may be sent by a button: undo and the extra phrases are never under confirm.buttons' {
+        @($Data.confirm.buttons.Keys | Sort-Object) | Should -Be @('apply', 'stop', 'stop_open_session', 'stop_sessions_unread')
         (Get-StampData 'confirmations').phrases.apply | Should -Be 'yes'
     }
     It 'the page never says "compliant" or "certified", and the device row says "Meets the device rules" only from the verb' {
@@ -198,13 +198,23 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         $Own.window.HasExited | Should -BeFalse
     }
     It 'the page arrives, then the person closes the window: each is said once' {
+        Set-StandIn -Seconds 60
+        $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
+        Get-UiWindowNews -Session $Own | Should -Be ''
+        $Own.token = $null   # the server clears it when the address is used
+        Get-UiWindowNews -Session $Own | Should -Be 'arrived'
+        Get-UiWindowNews -Session $Own | Should -Be ''
+        $Own.window.Kill($true); $Own.window.WaitForExit(30000) | Should -BeTrue
+        Get-UiWindowNews -Session $Own | Should -Be 'closed'
+        Get-UiWindowNews -Session $Own | Should -Be ''
+    }
+    It 'the program handed the page to another process and ended: the window is open, and never called closed' {
         Set-StandIn -Seconds 0
         $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
         $Own.window.WaitForExit(30000) | Should -BeTrue
-        Get-UiWindowNews -Session $Own | Should -Be '' -Because 'a program that ended before the page arrived may only have handed it over'
-        $Own.token = $null   # the server clears it when the address is used
+        Get-UiWindowNews -Session $Own | Should -Be ''
+        $Own.token = $null
         Get-UiWindowNews -Session $Own | Should -Be 'arrived'
-        Get-UiWindowNews -Session $Own | Should -Be 'closed'
         Get-UiWindowNews -Session $Own | Should -Be ''
     }
     It 'a window that never opens is said, once, and never called open; twin: before the time limit nothing is said' {
@@ -377,13 +387,20 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
     }
     It 'every row value stamp status can write has its own icon in data, and every kind the read-back writes for the desktop has plain words' {
         $card = (Get-StampData 'connect').card
-        foreach ($part in 'redirections', 'disk', 'policies', 'assigned', 'device_rules', 'remote_sign_in') {
+        foreach ($part in 'desktop_ready', 'redirections', 'disk', 'policies', 'assigned', 'device_rules', 'remote_sign_in') {
             foreach ($k in @($card[$part].Keys)) { if ($card[$part][$k] -is [System.Collections.IDictionary]) { $Data.desktop.value_tones.ContainsKey([string] $card[$part][$k].value) | Should -BeTrue -Because "$part $k" } }
         }
         $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'Workstation.ps1') -Raw
         $types = @([regex]::Matches($text, "type = '([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value })
         $types.Count | Should -Be 3
         foreach ($type in $types) { $Data.check.kinds.ContainsKey($type) | Should -BeTrue -Because $type }
+    }
+    It 'the power word picks the words on the Connect button and whether Stop is there; a word the page does not know gets the default' {
+        $view = { param($Value) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @([ordered]@{ id = 'power'; label = 'x'; value = $Value; text = 'y'; read_utc = $null; reason = $null }) } }).power }
+        foreach ($row in @('running', 'Connect', $true), @('stopped', 'Start and connect', $true), @('deallocated', 'Start and connect', $false), @('no-evidence', 'Connect', $false)) {
+            $p = & $view $row[0]
+            "$($p.connect) $($p.stop)" | Should -Be "$($row[1]) $($row[2])" -Because $row[0]
+        }
     }
     It 'policies that are not on the desktop have a button that puts them on; twin: policies that are on have none' {
         $view = { param($Value) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @([ordered]@{ id = 'policies'; label = 'x'; value = $Value; text = 'y'; read_utc = $null; reason = $null }) } }).rows[0] }
@@ -724,6 +741,28 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s.notice | Should -Be 'Practice mode: this would open the desktop now. Nothing was opened.'
         $f = Join-Path (Get-UiWorldRoot -Ui $ui) 'fake' 'fake-state.json'
         @((Get-Content -LiteralPath $f -Raw | ConvertFrom-Json -AsHashtable -Depth 16).launcher_calls).Count | Should -Be $calls   # the fake launcher records the address and opens nothing
+    }
+    It 'stop: asks once with a button, says what it is doing, then the desktop is off and the button says Start and connect; that starts it and opens it' {
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.user_sessions = @('Disconnected'); $s.power_reads = 6; $s.host_reads = 6 }
+        (Get-UiNow -Ui $ui).desktop.power.stop | Should -BeTrue
+        (Start-UiAction -Ui $ui -Action 'stop').Status | Should -Be 202
+        $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        $s.confirm.button | Should -Be 'Yes, turn it off'
+        ($s.confirm.about -join ' ') | Should -Match '^Someone is signed in to the desktop, or left programs open on it\.'
+        (Send-Ui -Ui $ui -Path '/api/confirm' -Method 'POST' -Body '{}' -Origin $ui.Origin).Status | Should -Be 200
+        $all = @(Wait-UiState -Ui $ui -State 'off', 'problem')
+        $all[-1].state | Should -Be 'off'
+        @($all | ForEach-Object { if ($_.running) { $_.running.title } }) | Should -Contain 'Turning the desktop off. This takes a few minutes'
+        $all[-1].notice | Should -Match '^The desktop was turned off\.'
+        "$($all[-1].button.label) $($all[-1].desktop.power.stop)" | Should -Be 'Start and connect False'
+        (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202
+        $all = @(Wait-UiState -Ui $ui -State 'ready', 'problem')
+        $all[-1].state | Should -Be 'ready'
+        $titles = @($all | ForEach-Object { if ($_.running) { $_.running.title } })
+        $titles | Should -Contain 'Starting the desktop. This takes a few minutes'
+        $titles | Should -Contain 'The desktop is on. Waiting until it is ready for you'
+        $all[-1].button.label | Should -Be 'Connect'
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.user_sessions = @() }
     }
     It 'Connect is greyed out with the reason while the desktop is not ready' {
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.session_host.status = 'Unavailable' }
