@@ -403,7 +403,8 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
         $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
         ($out -join "`n") | Should -Match 'marker hits \(not built, notbuilt, not-built, Stub:; case-insensitive\) in lib, ops, signers, modules, stamp.ps1, cycle.ps1 outside the known-unbuilt list = 0'
-        ($out -join "`n") | Should -Match 'known unbuilt \(data/live-seam.json, printed, not counted\): signers/tpm.ps1 \[S2\]'
+        ($out -join "`n") | Should -Match 'known unbuilt \(data/live-seam.json, printed, not counted\): modules/identity/main.tf \[J11 fence\]'
+        ($out -join "`n") | Should -Not -Match 'signers/tpm.ps1 \[' -Because 'the TPM signer is built and left the known-unbuilt list'
         ($out -join "`n") | Should -Match "'exit 69' in stamp.ps1 = 0"
         ($out -join "`n") | Should -Match 'smoke stamp bootstrap exit 2'
     }

@@ -5,7 +5,7 @@ Every file is committed, reviewed and merged like code: only a reviewed pull req
 
 | file | holds | read by |
 |---|---|---|
-| profiles.json | allowed `profile` and `mode` values; `allowed_signers` per profile | `lib/Values.ps1` (profile, mode); signer selection (J3) reads `allowed_signers` |
+| profiles.json | allowed `profile` and `mode` values; `allowed_signers` per profile; `blocked_reason` on a profile that gets no signer yet | `lib/Values.ps1` (profile, mode); signer selection (`signers/Signer.ps1` `Select-Signer`) alone reads `allowed_signers` and `blocked_reason` |
 | confirmations.json | the typed confirmations (apply, undo, enforce), and the prompt texts | `lib/Confirm.ps1` |
 | freshness.json | the freshness record's maximum age in days, and the path of the committed catalog | `lib/Freshness.ps1` |
 | catalog.json | the committed catalog whose sha256 the freshness record must name | `lib/Freshness.ps1` |
