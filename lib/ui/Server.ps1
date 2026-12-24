@@ -635,6 +635,7 @@ function Open-UiPage {
     if ($program) {
         Close-UiWindow -Session $Session   # its cookie has just stopped working
         try {
+            $null = New-PrivateDirectory -Path ([string] $Session.profile_dir)   # only this person can read or write it
             $si = [System.Diagnostics.ProcessStartInfo]::new($program)
             $si.UseShellExecute = $false
             foreach ($a in @((Get-UiData).window.arguments)) { $si.ArgumentList.Add(([string] $a).Replace('{address}', $Address).Replace('{profile}', [string] $Session.profile_dir)) }
@@ -700,10 +701,11 @@ function Start-UiServer {
     $listener.Start()
     $say = { param([string] $Text) Write-Information -MessageData $Text -InformationAction Continue }
     $address = New-UiAddress -Session $Session
+    $open = -not $NoBrowser
     $show = {
         # The address is printed only when the page has no window of its own: it works once, so a second try with it fails.
         param([string] $Address, [string] $Words)
-        if (-not $NoBrowser -and (Open-UiPage -Session $Session -Address $Address) -eq 'window') { & $say ([string] $d.messages.window_opened); return }
+        if ($open -and (Open-UiPage -Session $Session -Address $Address) -eq 'window') { & $say ([string] $d.messages.window_opened); return }
         & $say $Words
         & $say $Address
         & $say ([string] $d.messages.press_enter)

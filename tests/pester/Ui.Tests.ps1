@@ -144,8 +144,8 @@ Describe 'D (unit): data/ui.json is the page''s only source of words, actions an
         }
         (Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'ui' 'Server.ps1') -Raw) | Should -Match "'stamp\.ps1'"
     }
-    It 'nothing is loaded from the internet and nothing is inline: one HTML, one CSS and one JS file, own addresses only' {
-        @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'ui') -File | ForEach-Object Name | Sort-Object) | Should -Be @('index.html', 'ui.css', 'ui.js')
+    It 'nothing is loaded from the internet and nothing is inline: one HTML, one CSS, one JS file and the icon, own addresses only' {
+        @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'ui') -File | ForEach-Object Name | Sort-Object) | Should -Be @('icon.png', 'index.html', 'ui.css', 'ui.js')
         $html = Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' 'index.html') -Raw
         foreach ($f in 'index.html', 'ui.css', 'ui.js') { (Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' $f) -Raw) | Should -Not -Match '(?i)https?://|//cdn|@import|url\(' -Because $f }
         $html | Should -Not -Match '(?i)\son[a-z]+\s*=|\sstyle\s*=|<style|<iframe|<script(?![^>]*\ssrc="/ui\.js")'
@@ -188,6 +188,7 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         Close-UiWindow -Session $Own
         $p.WaitForExit(10000) | Should -BeTrue
         $Own.window | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $Own.profile_dir | Should -BeTrue -Because 'the folder is made for this person only, before the program starts'
     }
     It 'opened again, the old window goes first: there is never a second one' {
         Set-StandIn -Seconds 60
@@ -521,7 +522,7 @@ Describe 'D2 and D3 (end-to-end over HTTP, a real ui.ps1 -Offline): who may talk
         $r.Json.message | Should -Be "This page never does that. ($verb)"
         (Get-UiNow -Ui $ui).running | Should -BeNullOrEmpty
     }
-    It 'no file but the page''s three is served: <path>' -ForEach @(@{ path = '/data/ui.json' }, @{ path = '/stamp.ps1' }, @{ path = '/..%2Fstamp.ps1' }, @{ path = '/ui/../stamp.ps1' }, @{ path = '/index.html' }) {
+    It 'no file but the page''s own is served: <path>' -ForEach @(@{ path = '/data/ui.json' }, @{ path = '/stamp.ps1' }, @{ path = '/..%2Fstamp.ps1' }, @{ path = '/ui/../stamp.ps1' }, @{ path = '/index.html' }) {
         $r = Send-Ui -Ui $ui -Path $path
         # 403 too: on Windows the escaped path '/..%2Fstamp.ps1' is answered 403, not 400 or 404. What matters is the next line: no file comes back.
         if ($r.Status -eq 403) { Write-Information -MessageData "note: $path was answered 403 with: $($r.Text)" -InformationAction Continue }
