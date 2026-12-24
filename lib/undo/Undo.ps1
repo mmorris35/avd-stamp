@@ -90,7 +90,7 @@ function Invoke-Undo {
     Write-StampLog "undo: $($assignedBefore.Count) Intune assignment set(s) removed; $($compliance.Count + $catalog.Count) object(s) read back unassigned"
 
     # Step 3b: the programs stamp app put into Intune (lib/App.ps1), before the desktop goes.
-    Remove-StampAppsForUndo -Apps $Clients.apps
+    Remove-StampAppsForUndo -Apps $Clients.apps -GroupId (Get-RequiredValue -V $V -Key 'device_group_id')
 
     # Step 4: terraform destroy in the data stages (identity first, everything else with AVD last).
     $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }); reason = [string] $st.reason } })

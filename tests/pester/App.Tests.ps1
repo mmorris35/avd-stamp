@@ -247,6 +247,12 @@ Describe 'who else has a say' {
         $saved = $Current; try { $script:Current = $null; (Invoke-App (New-TestMsi)).why | Should -Be 'nothing-stamped' } finally { $script:Current = $saved }
         (Read-FakeState).win32_apps.Count | Should -Be 0
     }
+    It 'a listing that leaves the notes out never leads to a second app: such a row is read in full' {
+        $m = New-TestMsi; (Invoke-App $m).why | Should -Be ''
+        $apps = (New-FakeClients).apps
+        $apps | Add-Member -Force ScriptMethod List { @((Read-FakeState).win32_apps | ForEach-Object { [ordered]@{ id = $_.id; displayName = $_.displayName } }) }
+        @(Get-StampApps -Apps $apps).Count | Should -Be 1
+    }
     It 'a 403 is a refusal, never "nothing there"; another run holding the lock is one too' {
         Edit-FakeState { param($s) $s.app_forbidden = $true }
         (Invoke-App (New-TestMsi)).why | Should -Be 'forbidden'
@@ -272,6 +278,30 @@ Describe 'off again, looking, and stamp undo' {
         Edit-FakeState { param($s) $s.app_reads = 0 }
         (Invoke-App -Remove).why | Should -Be ''
         (Read-FakeState).win32_apps.Count | Should -Be 0
+    }
+    It 'R1: the desktop has the old version and the update has not arrived: -Remove is refused before the question, because the old one would stay' {
+        Edit-FakeState { param($s) $s.app_reads = 100000 }
+        (Invoke-App (New-TestMsi -Version '1.3.0' -Code '{22222222-BBBB-4BBB-8BBB-000000000130}')).why | Should -Be 'app-installed-late'
+        $r = Invoke-App -Remove
+        "$($r.why)|$($r.asked)" | Should -Be 'app-remove-old|'
+        (Read-FakeState).win32_apps[0].assignments[0].intent | Should -Be 'required'
+        (Invoke-App).log | Should -Match 'still has 1\.2\.0; the change to 1\.3\.0 is on its way'
+        Edit-FakeState { param($s) $s.app_reads = 0 }
+        (Invoke-App).log | Should -Match 'on the desktop: 1\.3\.0'
+        (Invoke-App -Remove).why | Should -Be ''
+        (Read-FakeState).installed.Count | Should -Be 0
+    }
+    It 'the desktop is off: looking still shows what Intune holds, and says that the desktop was not read' {
+        Edit-FakeState { param($s) $s.vm.power_state = 'deallocated' }
+        $r = Invoke-App
+        $r.why | Should -Be ''; $r.log | Should -Match 'was not read'; $r.log | Should -Match 'in Intune 1\.2\.0 \(required\); on the desktop: not read'
+    }
+    It 'undo says so when it deletes a program that somebody assigned elsewhere too' {
+        Edit-FakeState { param($s) $s.win32_apps[0].assignments = @($s.win32_apps[0].assignments) + @(@{ intent = 'available'; target = @{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' } }) }
+        $script:Log = [System.Collections.Generic.List[string]]::new(); Mock Write-StampLog { $script:Log.Add($Message) }
+        Remove-StampAppsForUndo -Apps (New-FakeClients).apps -GroupId ([string] $V.device_group_id)
+        ($Log -join ' ') | Should -Match 'Example Tool was assigned to something else'
+        @((Read-FakeState).win32_apps).Count | Should -Be 0
     }
     It 'without arguments it only looks: Intune''s version, the assignment, the ids and what the desktop has' {
         $r = Invoke-Stamp -Verb app -Values $world.values
@@ -357,8 +387,8 @@ Describe 'the live clients over a scripted transport' {
         "$($Sent[0].method) $($Sent[0].url)" | Should -Be "POST https://management.azure.com$Vm/runCommand?api-version=2024-07-01"
         $b = $Sent[0].body | ConvertFrom-Json
         $b.commandId | Should -Be 'RunPowerShellScript'
-        ($b.script -join "`n") | Should -Be ((@($Rules.look.script) -join "`n").Replace('{product_code}', '{22222222-BBBB-4BBB-8BBB-000000000120}'))
-        ($b.script -join ' ') | Should -Not -Match '(?i)remove-|set-|new-|invoke-|start-|stop-'
+        ($b.script -join "`n") | Should -Be ((@($Rules.look.script) -join "`n").Replace('{upgrade_code}', '{22222222-BBBB-4BBB-8BBB-000000000120}'))
+        ($b.script -join ' ').Replace('New-Object -ComObject WindowsInstaller.Installer', '') | Should -Not -Match '(?i)remove-|set-|new-|invoke-|start-|stop-'
         @($Sent | Select-Object -Skip 1 | ForEach-Object { $_.url } | Sort-Object -Unique) | Should -Be @('https://management.azure.com/op?monitor=true')
         { $arm.ReadInstalledVersion($Vm, "x'; calc") } | Should -Throw
         $away = New-LiveArmClient -Values @{ subscription_id = '44444444-4444-4444-4444-444444444444' } -Transport (New-Wire { [ordered]@{ status = 202; headers = @{ Location = 'https://example.org/op' }; body = '' } })
@@ -366,7 +396,7 @@ Describe 'the live clients over a scripted transport' {
         $Sent.Count | Should -Be 1 -Because 'our token never follows an address on another host'
     }
     It 'the look''s script, run here: "none" for a product that is not there' {
-        $text = (@($Rules.look.script) -join "`n").Replace('{product_code}', '{22222222-BBBB-4BBB-8BBB-000000000120}')
+        $text = (@($Rules.look.script) -join "`n").Replace('{upgrade_code}', '{22222222-BBBB-4BBB-8BBB-000000000120}')
         if (-not $IsWindows) { $e = $null; $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref] $null, [ref] $e); $e.Count | Should -Be 0; return }
         & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $text | Should -Be 'stamp-app:none'
     }

@@ -54,14 +54,14 @@
   },
   "file_states": { "address": "azureStorageUriRequestSuccess", "address_wait": "azureStorageUriRequestPending", "commit": "commitFileSuccess", "commit_wait": "commitFilePending" },
   "look": {
-    "comment": "The one read-only script the stamp runs on the desktop: the version Windows itself lists for the product code. Its one argument is the product code, checked to be a GUID. The answer is one line that begins with prefix.",
-    "learn": "https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key (HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{ProductCode}, DisplayVersion)",
+    "comment": "The one read-only script the stamp runs on the desktop: every version of the program Windows Installer has there, found by the MSI's UpgradeCode, so that an older version still on the desktop is seen too. Its one argument is the upgrade code, checked to be a GUID. The answer is one line that begins with prefix: the versions, or none.",
+    "learn": "https://learn.microsoft.com/en-us/windows/win32/msi/installer-relatedproducts and https://learn.microsoft.com/en-us/windows/win32/msi/installer-productinfo (VersionString)",
     "prefix": "stamp-app:",
     "none": "none",
     "script": [
-      "$v = 'none'",
-      "foreach ($r in 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall') { $k = \"$r\\{product_code}\"; if (Test-Path -LiteralPath $k) { $v = [string] (Get-ItemProperty -LiteralPath $k).DisplayVersion } }",
-      "\"stamp-app:$v\""
+      "$i = New-Object -ComObject WindowsInstaller.Installer",
+      "$v = @($i.RelatedProducts('{upgrade_code}') | ForEach-Object { [string] $i.ProductInfo($_, 'VersionString') } | Sort-Object)",
+      "'stamp-app:' + $(if ($v.Count -gt 0) { $v -join ', ' } else { 'none' })"
     ]
   },
   "steps": {
@@ -84,6 +84,9 @@
     "no_restart": "app: no restart; the desktop looks for new programs about once an hour",
     "none": "app: the stamp has put no program on the desktop",
     "removed": "app: {name} is off the desktop and gone from Intune",
+    "on_the_way": "app: the desktop still has {old}; the change to {version} is on its way",
+    "desktop_off": "app: the desktop is not running, so what is on it was not read",
+    "undo_elsewhere": "undo: {name} was assigned to something else than the stamp's device group too; that assignment goes with it",
     "undo": "undo: {count} program(s) the stamp put into Intune deleted there, so that none lands on the next desktop"
   },
   "refusals": {
@@ -110,6 +113,7 @@
     "assign_readback": "refused: the assignment does not read back as asked",
     "look": "refused: the look at the desktop gave no answer that can be read",
     "installed_late": "refused: the program is assigned, but it is not on the desktop after {minutes} minutes; it may still come. Run stamp app again to look",
+    "remove_old": "refused: the desktop still has version {old}, and Intune would only take away {version}, so {old} would stay there with nothing to manage it. Wait until {version} is on the desktop (stamp app shows it), then remove",
     "removed_late": "refused: the program is still on the desktop after {minutes} minutes; it may still go. Run stamp app -Remove again"
   }
 }

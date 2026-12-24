@@ -115,7 +115,10 @@ function Get-StampApps {
     # The programs the stamp put into Intune: those whose notes begin with its mark, each read in full. Callers wrap in @().
     param([Parameter(Mandatory)] $Apps)
     $mark = [string] (Get-AppRules).mark
-    return @($Apps.List() | Where-Object { $null -ne $_ -and ([string] (Get-ReadbackField -Object $_ -Name 'notes')).StartsWith($mark, [System.StringComparison]::Ordinal) } | ForEach-Object { $Apps.Get([string] (Get-ReadbackField -Object $_ -Name 'id')) })
+    $marked = { param($App) ([string] (Get-ReadbackField -Object $App -Name 'notes')).StartsWith($mark, [System.StringComparison]::Ordinal) }
+    # A row without notes may only be a short one: it is read in full too, or the stamp could miss its own app and add a second.
+    $rows = @($Apps.List() | Where-Object { $null -ne $_ -and ($null -eq (Get-ReadbackField -Object $_ -Name 'notes') -or (& $marked $_)) })
+    return @($rows | ForEach-Object { $Apps.Get([string] (Get-ReadbackField -Object $_ -Name 'id')) } | Where-Object { & $marked $_ })
 }
 
 function Get-AppFacts {
@@ -228,14 +231,14 @@ function Assert-AppDesktop {
 }
 
 function Wait-AppOnDesktop {
-    # Looks at the desktop until the product code's version there is -Want ('none' for a removal). A look that fails is not an
-    # answer: it is logged and the next one is tried.
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][string] $VmId, [Parameter(Mandatory)][string] $ProductCode, [Parameter(Mandatory)][string] $Want, [Parameter(Mandatory)][string] $Late, [Parameter(Mandatory)][string] $LateText)
+    # Looks at the desktop until what it has of the program is -Want and nothing else ('none' for a removal). A look that fails
+    # is not an answer: it is logged and the next one is tried.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][string] $VmId, [Parameter(Mandatory)][string] $UpgradeCode, [Parameter(Mandatory)][string] $Want, [Parameter(Mandatory)][string] $Late, [Parameter(Mandatory)][string] $LateText)
     $rules = Get-AppRules
     $started = [datetime] $Clients.clock.Now()
     while ($true) {
         $got = $null
-        try { $got = [string] $Clients.arm.ReadInstalledVersion($VmId, $ProductCode) } catch { Write-StampLog "app: $(Get-ReadFailure -ErrorRecord $_)" }
+        try { $got = [string] $Clients.arm.ReadInstalledVersion($VmId, $UpgradeCode) } catch { Write-StampLog "app: $(Get-ReadFailure -ErrorRecord $_)" }
         if ($null -ne $got -and $got -ceq $Want) { return }
         $minutes = [int] [math]::Floor((([datetime] $Clients.clock.Now()) - $started).TotalMinutes)
         if ($minutes -ge [int] $rules.waits.installed_minutes) { throw (New-AppRefusal $Late $LateText @{ minutes = $rules.waits.installed_minutes }) }
@@ -309,11 +312,11 @@ function Install-StampApp {
         & $say 'assigned'
     } finally { $lock.Dispose() }
     $first = $null
-    try { $first = [string] $Clients.arm.ReadInstalledVersion($vmId, $Msi.product_code) } catch { Write-StampLog "app: $(Get-ReadFailure -ErrorRecord $_)" }
+    try { $first = [string] $Clients.arm.ReadInstalledVersion($vmId, $Msi.upgrade_code) } catch { Write-StampLog "app: $(Get-ReadFailure -ErrorRecord $_)" }
     if ($first -cne $Msi.version) {
         Invoke-AppRestart -Clients $Clients -VmId $vmId
         Write-AppStep -Step 'installing'
-        Wait-AppOnDesktop -Clients $Clients -VmId $vmId -ProductCode $Msi.product_code -Want $Msi.version -Late 'app-installed-late' -LateText 'installed_late'
+        Wait-AppOnDesktop -Clients $Clients -VmId $vmId -UpgradeCode $Msi.upgrade_code -Want $Msi.version -Late 'app-installed-late' -LateText 'installed_late'
     }
     & $say 'installed' @{ name = $Msi.name; version = $Msi.version }
 }
@@ -334,17 +337,17 @@ function Uninstall-StampApp {
         $null = Get-AppAssignment -Apps $Clients.apps -Id $app.id -GroupId $groupId
         $vmId = Assert-AppDesktop -Clients $Clients -V $V -Current $Current
         Write-StampLog "app: $($app.name) $($app.version)"
+        # Intune takes away the version it knows. Another one that is still there would stay for ever: refused, before the question.
+        $here = $(if (Test-Guid $app.upgrade_code) { [string] $Clients.arm.ReadInstalledVersion($vmId, $app.upgrade_code) } else { [string] $rules.look.none })
+        if ($here -cne [string] $rules.look.none -and $here -cne $app.version) { throw (New-AppRefusal 'app-remove-old' 'remove_old' @{ old = $here; version = $app.version }) }
         Confirm-TypedPhrase -Name 'app_remove' | Out-Null
         if ($app.published) { Set-AppAssignment -Clients $Clients -Id $app.id -GroupId $groupId -Intent ([string] $rules.app.uninstall_intent) }
     } finally { $lock.Dispose() }
-    if (Test-Guid $app.product_code) {
-        $first = $null
-        try { $first = [string] $Clients.arm.ReadInstalledVersion($vmId, $app.product_code) } catch { Write-StampLog "app: $(Get-ReadFailure -ErrorRecord $_)" }
-        if ($first -cne [string] $rules.look.none) {
-            Invoke-AppRestart -Clients $Clients -VmId $vmId
-            Write-AppStep -Step 'removing'
-            Wait-AppOnDesktop -Clients $Clients -VmId $vmId -ProductCode $app.product_code -Want ([string] $rules.look.none) -Late 'app-removed-late' -LateText 'removed_late'
-        }
+    if (Test-Guid $app.upgrade_code) {
+        # Also when it was not there a moment ago: an install that was on its way may just have ended.
+        if ($here -cne [string] $rules.look.none) { Invoke-AppRestart -Clients $Clients -VmId $vmId }
+        Write-AppStep -Step 'removing'
+        Wait-AppOnDesktop -Clients $Clients -VmId $vmId -UpgradeCode $app.upgrade_code -Want ([string] $rules.look.none) -Late 'app-removed-late' -LateText 'removed_late'
     }
     $Clients.apps.Delete($app.id)
     Write-StampLog (Format-AppText -Text ([string] $rules.lines.removed) -With @{ name = $app.name })
@@ -356,12 +359,15 @@ function Show-StampApp {
     $rules = Get-AppRules
     $ours = @(Get-StampApps -Apps $Clients.apps | ForEach-Object { Get-AppFacts -App $_ })
     if ($ours.Count -eq 0) { Write-StampLog ([string] $rules.lines.none); return }
-    $vmId = Assert-AppDesktop -Clients $Clients -V $V -Current $Current
+    $vmId = $null
+    try { $vmId = Assert-AppDesktop -Clients $Clients -V $V -Current $Current }
+    catch { if (-not ($_.Exception -is [StampRefusal]) -or [string] $_.Exception.Reason -cne 'app-desktop-off') { throw }; Write-StampLog ([string] $rules.lines.desktop_off) }
     $groupId = Get-RequiredValue -V $V -Key 'device_group_id'
     foreach ($app in $ours) {
         $intent = Get-AppAssignment -Apps $Clients.apps -Id $app.id -GroupId $groupId
-        $got = [string] $Clients.arm.ReadInstalledVersion($vmId, $app.product_code)
+        $got = $(if ($null -eq $vmId) { 'not read' } else { [string] $Clients.arm.ReadInstalledVersion($vmId, $app.upgrade_code) })
         Write-StampLog "app: $($app.name): in Intune $($app.version) ($intent$(if (-not $app.published) { ', not published yet' })); on the desktop: $got"
+        if ($null -ne $vmId -and $got -cne $app.version -and $got -cne [string] $rules.look.none) { Write-StampLog (Format-AppText -Text ([string] $rules.lines.on_the_way) -With @{ old = $got; version = $app.version }) }
         Write-StampLog "app: id $($app.id), changed $($app.changed), device group $groupId"
     }
 }
@@ -369,9 +375,14 @@ function Show-StampApp {
 function Remove-StampAppsForUndo {
     # stamp undo, before the desktop goes: every program of the stamp out of Intune. The device group stays, so one that stayed
     # assigned would land on the next desktop.
-    param([Parameter(Mandatory)] $Apps)
+    param([Parameter(Mandatory)] $Apps, [Parameter(Mandatory)][string] $GroupId)
     $ours = @(Get-StampApps -Apps $Apps)
-    foreach ($a in $ours) { $Apps.Delete([string] (Get-ReadbackField -Object $a -Name 'id')) }
+    foreach ($a in $ours) {
+        $id = [string] (Get-ReadbackField -Object $a -Name 'id')
+        try { $null = Get-AppAssignment -Apps $Apps -Id $id -GroupId $GroupId }
+        catch { if (-not ($_.Exception -is [StampRefusal]) -or [string] $_.Exception.Reason -cne 'app-assignment-foreign') { throw }; Write-StampLog (Format-AppText -Text ([string] (Get-AppRules).lines.undo_elsewhere) -With @{ name = [string] (Get-ReadbackField -Object $a -Name 'displayName') }) }
+        $Apps.Delete($id)
+    }
     if ($ours.Count -gt 0) { Write-StampLog (Format-AppText -Text ([string] (Get-AppRules).lines.undo) -With @{ count = $ours.Count }) }
 }
 

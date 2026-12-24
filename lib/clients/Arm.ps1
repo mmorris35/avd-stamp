@@ -65,11 +65,11 @@ function New-ArmClientRequest {
             return New-LiveRequest -Method ([string] $call.method) -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM $Name"
         }
         'RunCommand' {
-            # The one script that can go out is data/app.json look.script, with a product code that is a GUID.
+            # The one script that can go out is data/app.json look.script, with an upgrade code that is a GUID.
             $id = Test-ArmResourceId -Id ([string] $Arguments.id) -Type ([string] $call.resource_type)
-            if (-not (Test-Guid ([string] $Arguments.productCode))) { throw (New-Refusal 'app-look' ([string] (Get-StampData 'app').refusals.look)) }
-            $code = ([guid] [string] $Arguments.productCode).ToString('B').ToUpperInvariant()
-            $body = [ordered]@{ commandId = [string] $call.command_id; script = @((Get-StampData 'app').look.script | ForEach-Object { ([string] $_).Replace('{product_code}', $code) }) }
+            if (-not (Test-Guid ([string] $Arguments.upgradeCode))) { throw (New-Refusal 'app-look' ([string] (Get-StampData 'app').refusals.look)) }
+            $code = ([guid] [string] $Arguments.upgradeCode).ToString('B').ToUpperInvariant()
+            $body = [ordered]@{ commandId = [string] $call.command_id; script = @((Get-StampData 'app').look.script | ForEach-Object { ([string] $_).Replace('{upgrade_code}', $code) }) }
             return New-LiveRequest -Method 'POST' -Url (New-ArmUrl (([string] $call.path).Replace('{id}', $id)) $call.api_version) -Body ($body | ConvertTo-Json -Compress) -Resource 'arm' -What 'ARM RunCommand'
         }
         default { throw (New-Refusal 'arm-call-unknown' "refused: '$Name' is listed in data but New-ArmClientRequest does not build it") }
@@ -98,12 +98,12 @@ function New-LiveArmClient {
     $arm | Add-Member ScriptMethod DeallocateVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'DeallocateVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
     $arm | Add-Member ScriptMethod StartVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'StartVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
     $arm | Add-Member ScriptMethod RestartVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'RestartVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
-    # stamp app: the version Windows on the desktop lists for a product code, 'none', or a refusal. Azure answers 202 with an
+    # stamp app: the versions Windows on the desktop has of the program with an upgrade code ('1.2.0', or several), 'none', or a refusal. Azure answers 202 with an
     # address on its own host that answers 202 until the script has run.
-    $arm | Add-Member ScriptMethod ReadInstalledVersion { param($vmId, $productCode)
+    $arm | Add-Member ScriptMethod ReadInstalledVersion { param($vmId, $upgradeCode)
         $look = (Get-StampData 'app')
         $call = (Get-LiveClientRules).arm.calls.RunCommand
-        $request = New-ArmClientRequest -Name 'RunCommand' -Values $this.Values -Arguments @{ id = $vmId; productCode = $productCode }
+        $request = New-ArmClientRequest -Name 'RunCommand' -Values $this.Values -Arguments @{ id = $vmId; upgradeCode = $upgradeCode }
         $r = Send-LiveRequest -Client $this.Transport -Request $request
         $waited = 0
         while ([int] $r.status -eq 202) {

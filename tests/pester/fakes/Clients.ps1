@@ -552,7 +552,7 @@ function New-FakeClients {
         @($s.user_sessions | ForEach-Object { [string] $_ }) }
     $arm | Add-Member ScriptMethod RestartVirtualMachine { param($vmId) $null = $vmId; $s = Read-FakeState; $s.calls += @('POST vm restart'); $s.app_reads = 0; Save-FakeState $s }
     # The Intune agent on the desktop, seen through the one look: what is assigned and published is installed after app_reads looks.
-    $arm | Add-Member ScriptMethod ReadInstalledVersion { param($vmId, $productCode)
+    $arm | Add-Member ScriptMethod ReadInstalledVersion { param($vmId, $upgradeCode)
         $null = $vmId
         $s = Read-FakeState
         if ($s.app_look_throws) { throw (New-Refusal 'app-look' 'refused: the look at the desktop gave no answer (fake)') }
@@ -560,13 +560,15 @@ function New-FakeClients {
         else {
             foreach ($a in @($s.win32_apps | Where-Object { $_.publishingState -eq 'published' -and @($_.assignments).Count -eq 1 })) {
                 $m = $a.msiInformation
-                # A major upgrade takes the versions with the same upgrade code away and puts the new one there.
-                foreach ($k in @($s.installed.Keys)) { if ([string] $s.installed[$k].upgrade -ieq [string] $m.upgradeCode) { $s.installed.Remove($k) } }
-                if ([string] $a.assignments[0].intent -eq 'required') { $s.installed[[string] $m.productCode] = [ordered]@{ version = [string] $m.productVersion; upgrade = [string] $m.upgradeCode } }
+                if ([string] $a.assignments[0].intent -eq 'required') {
+                    # A major upgrade takes the versions with the same upgrade code away and puts the new one there.
+                    foreach ($k in @($s.installed.Keys)) { if ([string] $s.installed[$k].upgrade -ieq [string] $m.upgradeCode) { $s.installed.Remove($k) } }
+                    $s.installed[[string] $m.productCode] = [ordered]@{ version = [string] $m.productVersion; upgrade = [string] $m.upgradeCode }
+                } elseif ($s.installed.Contains([string] $m.productCode)) { $s.installed.Remove([string] $m.productCode) }   # uninstall: only the product code Intune knows
             }
         }
         Save-FakeState $s
-        if ($s.installed.Contains([string] $productCode)) { [string] $s.installed[[string] $productCode].version } else { 'none' } }
+        $have = @($s.installed.Values | Where-Object { [string] $_.upgrade -ieq [string] $upgradeCode } | ForEach-Object { [string] $_.version } | Sort-Object); if ($have.Count -gt 0) { $have -join ', ' } else { 'none' } }
     # GET the host pool: properties.customRdpProperty as the service holds it; $null when there is no host pool.
     $arm | Add-Member ScriptMethod GetHostPoolRdpProperties { param($hostPoolId)
         $s = Read-FakeState
