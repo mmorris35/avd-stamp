@@ -64,7 +64,7 @@
       "device_ambiguous": "more than one Entra device carries the desktop's name",
       "compliance_policy_missing": "the stamp's compliance policy was not found",
       "device_group_missing": "the values file holds no device group",
-      "field_missing": "the answer did not hold the value",
+      "field_missing": "Microsoft's answer left this out. Try again later",
       "not_checked": "not checked"
     }
   },

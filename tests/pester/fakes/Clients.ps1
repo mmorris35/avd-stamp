@@ -171,6 +171,24 @@ function New-FakeState {
     return $state
 }
 
+function Write-FakeProgressRows {
+    # stamp.ps1 -Progress on the fakes: what the live client's line reader would write, one started and one done event per
+    # changed address, two in flight at a time, spaced by STAMP_FAKE_EVENT_DELAY_MS (ui.ps1 -Offline sets it from
+    # data/ui.json so a practice build can be watched; unset means no wait). Without -Progress it does nothing.
+    param([AllowNull()][AllowEmptyCollection()][object[]] $Rows)
+    if (-not (Test-StampProgress)) { return }
+    $delay = 0
+    $null = [int]::TryParse([string] $env:STAMP_FAKE_EVENT_DELAY_MS, [ref] $delay)
+    $kind = [string] (Get-StampData 'terraform').progress.resource_kind
+    $names = @{ create = 'create'; update = 'update'; delete = 'delete'; replace = 'create' }
+    $list = @($Rows | Where-Object { $null -ne $_ })
+    for ($i = 0; $i -le $list.Count; $i++) {
+        if ($i -lt $list.Count) { Write-StampProgress -Kind $kind -Id ([string] $list[$i].address) -State started -More ([ordered]@{ action = [string] $names[[string] $list[$i].action] }) }
+        if ($delay -gt 0 -and $list.Count -gt 0) { Start-Sleep -Milliseconds $delay }
+        if ($i -gt 0) { Write-StampProgress -Kind $kind -Id ([string] $list[$i - 1].address) -State done -Seconds ([math]::Round(2 * $delay / 1000, 1)) -More ([ordered]@{ action = [string] $names[[string] $list[$i - 1].action] }) }
+    }
+}
+
 function New-FakeClients {
     $graph = [pscustomobject]@{ kind = 'fake'; name = 'Graph' }
     $graph | Add-Member ScriptMethod GetOrganization { (Read-FakeState).organization }
@@ -423,6 +441,7 @@ function New-FakeClients {
         if ($s.egress_after_body) { $s.egress = $s.egress_after_body }
         if ($null -ne $joinRefused) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply (all) exited 1: $joinRefused (fake)") }
         if ($failsAfter) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply exited 1 after stage '$failsAfter' (fake)") }
+        Write-FakeProgressRows -Rows $rows
         Save-FakeState $s; @{ resources_changed = $rows.Count; changes = @($rows) } }
     # Destroy in stages (identity objects first, Azure resources last), answering with the addresses each stage deleted (D4).
     # Within the identity stage the policies go first and the strength after them, as Terraform orders them (module.ca depends
@@ -462,6 +481,7 @@ function New-FakeClients {
             $rows += $stageRows
         }
         if ([int] $s.listing_lag_polls -gt 0 -and $before.Count -gt 0) { $s.stale_objects = $before; $s.stale_polls_left = [int] $s.listing_lag_polls }
+        Write-FakeProgressRows -Rows $rows
         $s.calls += @('destroy'); Save-FakeState $s; @{ resources_changed = $rows.Count; changes = @($rows) } }
 
     # ARM (az) side: the signed-in account and the resource-group listing.

@@ -92,7 +92,7 @@
         "send": false,
         "value": "",
         "state": "not-documented",
-        "what": "MTP/PTP devices",
+        "what": "phones and cameras as storage",
         "learn_quote": "Supported values: `*`: Redirect all supported devices, including ones that are connected later. A list of MTP or PTP peripherals by device instance path. `DynamicDevices`: Redirect all supported devices that are connected later. Default value: `*`",
         "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
         "unsent_effect": "open",

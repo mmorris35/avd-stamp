@@ -1,0 +1,691 @@
+# The page's server (ui.ps1). It serves three files and a small JSON API on 127.0.0.1 and starts `stamp.ps1 <verb>` as a
+# child process, as cycle.ps1 does (R1): it never calls Graph, ARM or Terraform and loads no gate, undo or client code. It
+# decides nothing (R2): every label, order, tone, state sentence, allowed action and refusal text is data/ui.json, and
+# everything it shows comes from what a verb wrote: the progress events (stamp.ps1 -Progress), the read-back and the plan
+# record. It hands the page only the fields data/ui.json names (R4): no user name, domain or id leaves through any answer
+# except the log view, which says so.
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot '..' 'assertion-endpoint' 'AssertionEndpoint.ps1')   # the loopback pattern: Get-FreeLoopbackPort, New-RunToken
+
+function Get-UiData {
+    if (-not (Get-Variable -Name UiData -Scope Script -ErrorAction SilentlyContinue) -or $null -eq $script:UiData) { $script:UiData = Get-StampData 'ui' }
+    return $script:UiData
+}
+
+function Get-UiActions {
+    # The action rows of data/ui.json by name (the comment key is not an action).
+    $out = [ordered]@{}
+    $rows = (Get-UiData).actions
+    foreach ($k in @($rows.Keys)) { if ($rows[$k] -is [System.Collections.IDictionary]) { $out[[string] $k] = $rows[$k] } }
+    return $out
+}
+
+function Assert-UiData {
+    # R3: a verb on the never list (enforce, bootstrap, breakglass) under actions stops the server before it listens.
+    $never = @((Get-UiData).never.verbs | ForEach-Object { [string] $_ })
+    $actions = Get-UiActions
+    foreach ($name in @($actions.Keys)) {
+        if ([string] $actions[$name].verb -in $never -or $name -in $never) { throw (New-Refusal 'ui-verb-never' "refused: data/ui.json actions names '$name' ($($actions[$name].verb)); the page never starts $($never -join ', ')") }
+    }
+}
+
+function New-UiSession {
+    # One server's state. Reads the values file for state_dir only (the settings shown are read later, by the keys data names).
+    param([Parameter(Mandatory)][string] $ValuesPath, [switch] $Practice, [string] $RepoRoot = (Get-RepoRoot))
+    Assert-UiData
+    $values = Read-JsonFile $ValuesPath
+    if (-not $values.ContainsKey('state_dir') -or [string]::IsNullOrWhiteSpace([string] $values['state_dir'])) { throw (New-Refusal 'values-missing-key' "refused: the values file has no 'state_dir'") }
+    $stateDir = Resolve-PriorRecordsDir -Dir ([string] $values['state_dir'])
+    $port = Get-FreeLoopbackPort
+    return @{
+        values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; run_dir = (Join-Path $stateDir 'ui')
+        practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
+        token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
+        signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; removed = $false
+    }
+}
+
+function New-UiAddress {
+    # A new one-time address. The old token and the old cookie stop working at once (D3).
+    param([Parameter(Mandatory)] $Session)
+    $Session.token = New-RunToken
+    $Session.cookie = $null
+    return "$($Session.origin)/?$([string] (Get-UiData).security.token_parameter)=$($Session.token)"
+}
+
+function Test-UiSecretEqual {
+    param([AllowNull()][string] $Given, [AllowNull()][string] $Expected)
+    if ([string]::IsNullOrEmpty($Given) -or [string]::IsNullOrEmpty($Expected)) { return $false }
+    return [System.Security.Cryptography.CryptographicOperations]::FixedTimeEquals([Text.Encoding]::UTF8.GetBytes($Given), [Text.Encoding]::UTF8.GetBytes($Expected))
+}
+
+function Get-UiInterruptAction {
+    # D3: Ctrl+C in the window while a run is in progress warns once first; the second one stops the server (never the run).
+    param([bool] $Running, [bool] $Warned)
+    if ($Running -and -not $Warned) { return 'warn' }
+    return 'stop'
+}
+
+function Format-UiTime {
+    param([double] $Seconds)
+    $s = [int] [math]::Max(0, [math]::Floor($Seconds))
+    if ($s -lt 60) { return "$s s" }
+    return ('{0} min {1:00} s' -f [int] [math]::Floor($s / 60), ($s % 60))
+}
+
+function Read-UiEvents {
+    # The progress file of a run, one event per line (lib/Common.ps1 Write-StampProgress). A line that is not JSON is skipped.
+    param([AllowNull()][string] $Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    $text = ''
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try { $text = ([System.IO.StreamReader]::new($fs, [Text.Encoding]::UTF8)).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { return @() }
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($line in ($text -split "`n")) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try { $out.Add(($line | ConvertFrom-Json -AsHashtable)) } catch { Write-Debug 'a progress line that is not JSON was skipped' }
+    }
+    return @($out.ToArray())
+}
+
+function Get-UiPlainName {
+    # A resource address as plain words and a group, through data plan.types (by '<type>.<name>', then by '<type>'). The
+    # address itself is never shown outside the log. A type data does not know is the other group.
+    param([Parameter(Mandatory)][string] $Address)
+    $plan = (Get-UiData).plan
+    $parts = @(($Address -replace '\[[^\]]*\]', '') -split '\.')
+    $i = 0
+    while ($i + 1 -lt $parts.Count -and $parts[$i] -eq 'module') { $i += 2 }
+    $type = if ($i -lt $parts.Count) { [string] $parts[$i] } else { '' }
+    $name = if ($i + 1 -lt $parts.Count) { [string] $parts[$i + 1] } else { '' }
+    foreach ($key in @("$type.$name", $type)) { if ($plan.types.ContainsKey($key)) { return [ordered]@{ group = [string] $plan.types[$key].group; name = [string] $plan.types[$key].name } } }
+    return [ordered]@{ group = [string] $plan.other_group; name = [string] $plan.other_name }
+}
+
+function Get-UiNamedItems {
+    # One row per address: its plain name, numbered when several items share a name ("Sign-in rule 3").
+    param([AllowEmptyCollection()][string[]] $Addresses)
+    $plain = @(foreach ($a in $Addresses) { $p = Get-UiPlainName -Address $a; [ordered]@{ address = $a; group = $p.group; base = $p.name } })
+    $totals = @{}
+    foreach ($p in $plain) { $totals[$p.base] = 1 + [int] $totals[$p.base] }
+    $seen = @{}
+    return @(foreach ($p in $plain) {
+            $seen[$p.base] = 1 + [int] $seen[$p.base]
+            [ordered]@{ address = $p.address; group = $p.group; name = $(if ($totals[$p.base] -gt 1) { "$($p.base) $($seen[$p.base])" } else { $p.base }) }
+        })
+}
+
+function Get-UiPlanView {
+    param([Parameter(Mandatory)] $Session)
+    $d = (Get-UiData).plan
+    $settings = @()
+    $values = @{}
+    try { $values = Read-JsonFile $Session.values_path } catch { $values = @{} }
+    foreach ($row in @($d.settings)) {
+        $key = [string] $row.values_key
+        $value = if ($values.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace([string] $values[$key])) { [string] $values[$key] } elseif ($row.ContainsKey('default')) { [string] $row.default } else { '' }
+        $settings += , ([ordered]@{ label = [string] $row.label; value = $value })
+    }
+    if ($null -eq $Session.plan) { return [ordered]@{ made = $false; settings = @($settings) } }
+    $items = @(Get-UiNamedItems -Addresses @($Session.plan.changes | ForEach-Object { [string] $_.address }))
+    # A delete or a replace is a line of its own, never inside the number. A delete is a swap only for a resource that data
+    # names (plan.swappable), and only when the same plan makes it again.
+    $removals = @(); $kept = @()
+    $bare = { param([string] $Address) $Address -replace '\[[^\]]*\]$', '' }
+    $made = @($Session.plan.changes | Where-Object { [string] $_.action -eq 'create' } | ForEach-Object { & $bare ([string] $_.address) })
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $change = @($Session.plan.changes)[$i]
+        if (-not $d.removal_actions.ContainsKey([string] $change.action)) { $kept += , $items[$i]; continue }
+        $row = $(if ([string] $change.action -eq 'delete' -and (& $bare ([string] $change.address)) -cin @($d.swappable) -and (& $bare ([string] $change.address)) -cin $made) { $d.swapped } else { $d.removal_actions[[string] $change.action] })
+        $label = [string] $items[$i].name
+        if ((& $bare ([string] $change.address)) -ceq [string] $d.rule_address -and [string] $change.address -match '\["([^"]+)"\]$') {
+            $rules = (Get-StampData 'ca-templates').templates
+            if ($rules.ContainsKey($Matches[1])) { $label = ([string] $d.rule_line).Replace('{name}', [string] $rules[$Matches[1]].plain_name) }
+        }
+        $removals += , ([ordered]@{ label = $label; word = [string] $row.word; tone = [string] $row.tone })
+    }
+    $groups = @(foreach ($g in @($d.groups)) {
+            $n = @($kept | Where-Object { $_.group -eq [string] $g.id }).Count
+            if ($n -gt 0) { [ordered]@{ label = [string] $g.label; count = $n } }
+        })
+    $total = $kept.Count
+    $lost = [bool] $Session.plan.desktop_lost
+    # D4: Build is offered only for a plan this page has shown. 'Shown' means that it was in an answer to the page.
+    $Session.plan.shown = $true
+    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); line = $(if ($total -eq 1) { [string] $d.count_line_one } elseif ($total -gt 0) { ([string] $d.count_line).Replace('{total}', [string] $total) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
+}
+
+function Get-UiBuildView {
+    <#
+      .SYNOPSIS
+      The Build (and Remove) list from a run's progress events. The owner's line: always the count from the plan's list
+      ("12 of 33 done"), the plain name of the item it is on and how long that item has been running; when several run at
+      once, the one that has run longest. After the last event: still working, and a running clock.
+    #>
+    param([Parameter(Mandatory)] $Build, [datetime] $Now = [datetime]::UtcNow)
+    $d = (Get-UiData).build
+    $events = @($Build.events)
+    $addresses = [System.Collections.Generic.List[string]]::new()
+    foreach ($a in @($Build.planned)) { if (-not $addresses.Contains([string] $a)) { $addresses.Add([string] $a) } }
+    $state = @{}
+    foreach ($e in $events) {
+        if ([string] $e.kind -ne 'resource') { continue }
+        $id = [string] $e.id
+        if (-not $addresses.Contains($id)) { $addresses.Add($id) }
+        if (-not $state.ContainsKey($id)) { $state[$id] = @{ state = 'waiting'; started = $null; seconds = 0 } }
+        switch ([string] $e.state) {
+            'started' { $state[$id].state = 'working'; $state[$id].started = ([datetime] $e.utc).ToUniversalTime() }
+            'working' { $state[$id].state = 'working'; if ($null -eq $state[$id].started) { $state[$id].started = ([datetime] $e.utc).ToUniversalTime().AddSeconds(-1 * [double] $e.seconds) } }
+            # Of a replace, the delete alone is not done yet: the new one still has to be made, so the count never goes down.
+            { $_ -eq 'done' -and [string] $e['action'] -eq 'delete' -and $id -cin @($Build['replaced']) } { break }
+            'done' { $state[$id].state = 'done'; $state[$id].seconds = [double] $e.seconds }
+            'failed' { $state[$id].state = 'failed' }
+        }
+    }
+    $items = @()
+    $current = $null
+    foreach ($row in @(Get-UiNamedItems -Addresses @($addresses.ToArray()))) {
+        $st = if ($state.ContainsKey($row.address)) { $state[$row.address] } else { @{ state = 'waiting'; started = $null; seconds = 0 } }
+        $word = [string] $st.state
+        if ($word -eq 'working' -and -not $Build.running) { $word = $(if ($Build.result -eq 'ok') { 'done' } else { 'failed' }) }
+        $seconds = if ($word -eq 'working' -and $null -ne $st.started) { ($Now - $st.started).TotalSeconds } else { [double] $st.seconds }
+        if ($word -eq 'working' -and ($null -eq $current -or $seconds -gt $current.seconds)) { $current = @{ name = $row.name; seconds = $seconds } }
+        $items += , ([ordered]@{ name = $row.name; state = $word; word = [string] $d.item_words[$word]; tone = [string] $d.item_tones[$word]; time = $(if ($word -eq 'waiting') { '' } else { Format-UiTime $seconds }) })
+    }
+    $done = @($items | Where-Object { $_.state -eq 'done' }).Count
+    $total = $items.Count
+    $removing = ([string] $Build.kind -eq 'remove')
+    $count = if ($removing) { ([string] $d.remove_count_line).Replace('{done}', [string] $done) } else { ([string] $d.count_line).Replace('{done}', [string] $done).Replace('{total}', [string] $total) }
+    $line = ''
+    if ($Build.running) {
+        if ($null -ne $current) { $line = ([string] $d.on_line).Replace('{name}', [string] $current.name).Replace('{time}', (Format-UiTime $current.seconds)) }
+        else {
+            $lastUtc = if ($events.Count -gt 0) { ([datetime] $events[-1].utc).ToUniversalTime() } else { $Now }
+            $stage = [string] $d.stage_default
+            $open = @($events | Where-Object { [string] $_.kind -eq 'stage' -and [string] $_.state -eq 'started' })
+            if ($open.Count -gt 0) { foreach ($s in @($d.stages)) { if (([string] $open[-1].id).StartsWith([string] $s.starts_with, [System.StringComparison]::Ordinal)) { $stage = [string] $s.name; break } } }
+            $line = "$stage. " + ([string] $d.still_working).Replace('{time}', (Format-UiTime ($Now - $lastUtc).TotalSeconds))
+        }
+    } elseif ($removing) { $line = ([string] $d.remove_finished_line).Replace('{done}', [string] $done) }
+    else { $line = ([string] $d.finished_line).Replace('{done}', [string] $done).Replace('{total}', [string] $total) }
+    return [ordered]@{ kind = [string] $Build.kind; running = [bool] $Build.running; done = $done; total = $total; count = $count; now = $line; items = @($items) }
+}
+
+function Get-UiCheckView {
+    # The read-back as a checklist: per type, how many are OK. Only the type and the state are read from each object.
+    param([Parameter(Mandatory)] $Readback)
+    $d = (Get-UiData).check
+    $rows = @()
+    $byType = [ordered]@{}
+    foreach ($o in @($Readback.objects | Where-Object { $null -ne $_ })) {
+        $type = [string] $o.type
+        if (-not $byType.Contains($type)) { $byType[$type] = @{ ok = 0; total = 0 } }
+        $byType[$type].total++
+        if ([string] $o.state -ceq [string] $d.ok_state) { $byType[$type].ok++ }
+    }
+    foreach ($type in @($byType.Keys)) {
+        $ok = ($byType[$type].ok -eq $byType[$type].total)
+        $rows += , ([ordered]@{ label = $(if ($d.kinds.ContainsKey($type)) { [string] $d.kinds[$type] } else { $type }); line = ([string] $d.line).Replace('{ok}', [string] $byType[$type].ok).Replace('{total}', [string] $byType[$type].total); tone = $(if ($ok) { 'ok' } else { 'missing' }); word = $(if ($ok) { [string] $d.ok_word } else { [string] $d.missing_word }) })
+    }
+    $counts = $Readback.counts
+    $mode = ''
+    if ($null -ne $counts) {
+        if ([int] $counts[[string] $d.enforced_count] -gt 0) { $mode = [string] $d.enforced_line }
+        elseif ([int] $counts[[string] $d.test_mode_count] -gt 0) { $mode = [string] $d.test_mode_line }
+    }
+    return [ordered]@{ rows = @($rows); mode_line = $mode; read_utc = [string] $Readback.finished_utc }
+}
+
+function Get-UiCardView {
+    # The card stamp status wrote, row by row, only the fields data desktop.pass_on names. A row this page does not know is
+    # shown by its own label: nothing here lists the rows.
+    param([Parameter(Mandatory)] $Readback)
+    $d = (Get-UiData).desktop
+    $card = $Readback.card
+    if ($null -eq $card) { return $null }
+    $rows = @()
+    foreach ($r in @($card.rows | Where-Object { $null -ne $_ })) {
+        $row = [ordered]@{}
+        foreach ($k in @($d.pass_on)) { if ($r.Contains([string] $k)) { $row[[string] $k] = $r[[string] $k] } }
+        $value = [string] $row['value']
+        $row['tone'] = $(if ($d.value_tones.ContainsKey($value)) { [string] $d.value_tones[$value] } else { [string] $d.default_tone })
+        $id = [string] $row['id']
+        if ($d.row_buttons.ContainsKey($id) -and $d.row_buttons[$id] -is [System.Collections.IDictionary] -and $d.row_buttons[$id].ContainsKey($value)) {
+            $row['button'] = $d.row_buttons[$id][$value]
+            if ($row.button.ContainsKey('text')) { $row['text'] = [string] $row.button.text }
+        }
+        $rows += , $row
+    }
+    return [ordered]@{ stamped = [bool] $card.stamped; rows = @($rows); ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
+}
+
+function Get-UiPendingConfirm {
+    # The phrase a running verb is waiting for: the confirm events of this run past the lines already sent.
+    param([Parameter(Mandatory)] $Session)
+    $run = $Session.run
+    if ($null -eq $run -or $run.finished) { return $null }
+    $asked = @(Read-UiEvents -Path $run.progress | Where-Object { [string] $_.kind -eq 'confirm' })
+    if ($asked.Count -le [int] $run.answered) { return $null }
+    return [string] $asked[[int] $run.answered].id
+}
+
+function Get-UiProblemView {
+    # D5: a refusal by its NAME, through data refusals; a name data does not know gets the fixed sentence, the name and
+    # "see the log". The stamp's own sentence is never used. An error (not a refusal) gets the error sentence.
+    param([Parameter(Mandatory)] $Last)
+    $d = Get-UiData
+    if ([string] $Last.result -eq 'refused' -and $Last.refusal) {
+        $name = [string] $Last.refusal
+        if ($d.refusals.known.ContainsKey($name)) {
+            $row = $d.refusals.known[$name]
+            $button = $null
+            if ($row.ContainsKey('action')) { $button = [ordered]@{ label = [string] $row.label; action = [string] $row.action } }
+            elseif ($row.ContainsKey('screen')) { $button = [ordered]@{ label = [string] $row.label; screen = [string] $row.screen } }
+            return [ordered]@{ known = $true; name = $name; message = [string] $row.message; next = [string] $row.next; button = $button }
+        }
+        return [ordered]@{ known = $false; name = $name; message = [string] $d.refusals.unknown.sentence; next = [string] $d.refusals.unknown.next; button = $null }
+    }
+    return [ordered]@{ known = $false; name = ''; message = [string] $d.messages.error; next = [string] $d.messages.see_log; button = $null }
+}
+
+function Get-UiState {
+    # Everything the page shows, as one answer. The page renders it and decides nothing.
+    param([Parameter(Mandatory)] $Session)
+    $d = Get-UiData
+    $run = $Session.run
+    $active = ($null -ne $run -and -not $run.finished -and -not $run.quiet)
+    $pending = Get-UiPendingConfirm -Session $Session
+    $actions = Get-UiActions
+    $current = $null
+    $currentPath = Join-Path $Session.state_dir 'current.json'
+    if (Test-Path -LiteralPath $currentPath -PathType Leaf) { try { $current = Read-JsonFile $currentPath } catch { $current = $null } }
+
+    # A person who said no at a confirmation has no problem: the page stays where it was, with one line.
+    $calm = ($null -ne $Session.last -and [string] $Session.last.result -eq 'refused' -and $d.refusals.known.ContainsKey([string] $Session.last.refusal) -and $d.refusals.known[[string] $Session.last.refusal].ContainsKey('calm'))
+    $key = 'nothing_built'
+    if ($active) { $key = $(if ($pending) { 'confirm' } else { [string] $actions[[string] $run.action].state_while }) }
+    elseif ($null -ne $Session.last -and [string] $Session.last.result -ne 'ok' -and -not $calm) { $key = 'problem' }
+    elseif ($null -ne $current) {
+        if ($current.ContainsKey('state') -and [string] $current.state -ne 'applied') { $key = 'built_unfinished' }
+        elseif ($null -ne $Session.plan -and @($Session.plan.changes).Count -gt 0) { $key = 'planned_change' }   # a desktop is there, and a plan to change it
+        elseif ($null -ne $Session.card -and $Session.card.ready) { $key = 'ready' }
+        else { $key = 'built' }
+    }
+    elseif ($Session.removed) { $key = 'removed' }
+    elseif ([string] $Session.signin -ne 'in') { $key = 'sign_in_first' }
+    elseif ($null -ne $Session.plan) { $key = 'planned' }
+    $state = $d.states[$key]
+    $enforced = ($null -ne $current -and $current.ContainsKey('enforced') -and $current.enforced -eq $true)
+    $note = $(if ($calm -and -not $active) { [string] $d.refusals.known[[string] $Session.last.refusal].message } elseif ($state.ContainsKey('note')) { [string] $(if ($enforced) { $d.notes.enforced } else { $d.notes.test_mode }) } else { '' })
+    $problem = $null
+    $button = $state.button
+    if ($key -eq 'problem') { $problem = Get-UiProblemView -Last $Session.last; $button = $problem.button }
+
+    $confirm = $null
+    if ($pending) {
+        $c = Get-StampData 'confirmations'
+        $about = @()
+        $hasButton = $d.confirm.buttons.ContainsKey($pending)
+        if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
+        elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
+        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }) }
+    }
+
+    $build = $null
+    if ($active -and [string] $run.view -eq 'build') {
+        $build = Get-UiBuildView -Build @{ kind = $run.build_kind; running = $true; result = $null; planned = @($run.planned); replaced = @($run.replaced); events = @(Read-UiEvents -Path $run.progress) }
+    } elseif ($null -ne $Session.build) { $build = Get-UiBuildView -Build $Session.build }
+
+    $c = Get-StampData 'confirmations'
+    $signin = $d.signin.states[[string] $Session.signin]
+    return [ordered]@{
+        practice  = [bool] $Session.practice
+        title     = $(if ($Session.practice) { [string] $d.practice.title_prefix + [string] $d.title } else { [string] $d.title })
+        banner    = $(if ($Session.practice) { [string] $d.practice.banner } else { '' })
+        state     = $key
+        sentence  = [string] $state.sentence
+        note      = $note
+        tone      = [string] $state.tone
+        screen    = $state.screen
+        button    = $button
+        problem   = $problem
+        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = [string] $actions[[string] $run.action].title; time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
+        confirm   = $confirm
+        notice    = $Session.notice
+        signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $signin.text; tone = [string] $signin.tone }
+        plan      = (Get-UiPlanView -Session $Session)
+        build     = $build
+        can_build = [bool] ($null -ne $Session.plan -and -not $active)
+        check     = $Session.check
+        desktop   = $Session.card
+        built     = [bool] ($null -ne $current)
+        remove    = [ordered]@{ about = [string] $c.prompts.undo; verify = $Session.verify }
+        screens   = @($d.screens)
+        tones     = $d.tones
+        texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
+            build = [ordered]@{ about = $d.build.about; need_plan = $d.build.need_plan; button = $d.build.button }; check = [ordered]@{ about = $d.check.about; button = $d.check.button; none_yet = $d.check.none_yet }
+            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.connect; connect_web = $d.desktop.connect_web; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; read_at = $d.desktop.read_at; no_evidence_word = $d.desktop.no_evidence_word; refresh_seconds = $d.desktop.refresh_seconds }
+            remove = [ordered]@{ button = $d.remove.button; nothing_line = $d.remove.nothing_line; after_line = $d.remove.after_line; verify_ok = $d.remove.verify_ok; verify_title = $d.remove.verify_title }
+            confirm = [ordered]@{ title = $d.confirm.title; type_line = $d.confirm.type_line; send = $d.confirm.send; not_now = $d.confirm.not_now; must_be_typed = $d.confirm.must_be_typed }
+            log = [ordered]@{ show = $d.log.show; caution = $d.log.caution; empty = $d.log.empty }; see_log = $d.messages.see_log }
+    }
+}
+
+function Stop-UiQuietRun {
+    # A timed read is the only thing the server ever stops: it reads only, so nothing is left locked (D4).
+    param([Parameter(Mandatory)] $Session)
+    $run = $Session.run
+    if ($null -eq $run -or $run.finished -or -not $run.quiet) { return }
+    try { if (-not $run.process.HasExited) { $run.process.Kill($true) } } catch { Write-Debug 'the timed read had already ended' }
+    try { $run.process.Dispose() } catch { Write-Debug 'dispose' }
+    $run.finished = $true
+    $Session.run = $null
+}
+
+function Start-UiRun {
+    # Starts `stamp.ps1 <verb>` for one action of data/ui.json. Returns @{ status; body } for the HTTP answer.
+    param([Parameter(Mandatory)] $Session, [AllowNull()][AllowEmptyString()][string] $Action)
+    $d = Get-UiData
+    $actions = Get-UiActions
+    if ($Action -in @($d.never.verbs | ForEach-Object { [string] $_ })) { return @{ status = 403; body = [ordered]@{ ok = $false; name = 'never'; message = "$([string] $d.messages.never) ($Action)" } } }
+    if ([string]::IsNullOrEmpty($Action) -or -not $actions.Contains($Action)) { return @{ status = 400; body = [ordered]@{ ok = $false; name = 'unknown-action'; message = [string] $d.messages.unknown_action } } }
+    $a = $actions[$Action]
+    $quiet = ($a.ContainsKey('quiet') -and [bool] $a.quiet)
+    Update-UiRun -Session $Session
+    if ($null -ne $Session.run -and -not $Session.run.finished) {
+        if ($quiet) { return @{ status = 200; body = [ordered]@{ ok = $true; skipped = $true } } }
+        if ($Session.run.quiet) { Stop-UiQuietRun -Session $Session }   # a click never loses to a timed read
+        else { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'busy'; message = [string] $d.messages.busy } } }
+    }
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Session.repo 'stamp.ps1'), [string] $a.verb, '-Values', [string] $Session.values_path)
+    $planned = @(); $replaced = @()
+    if ($a.ContainsKey('expect_plan') -and [bool] $a.expect_plan) {
+        if ($null -eq $Session.plan -or -not $Session.plan.shown) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'plan-first'; message = [string] $d.messages.plan_first } } }
+        $arguments += @('-ExpectPlan', [string] $Session.plan.run_id)
+        $planned = @($Session.plan.changes | ForEach-Object { [string] $_.address })
+        $replaced = @($Session.plan.changes | Where-Object { [string] $_.action -eq 'replace' } | ForEach-Object { [string] $_.address })
+    }
+    if (-not (Test-Path -LiteralPath $Session.run_dir)) { New-Item -ItemType Directory -Path $Session.run_dir -Force | Out-Null }
+    $Session.run_count++
+    $progress = Join-Path $Session.run_dir "progress-$PID-$($Session.run_count).jsonl"
+    if (Test-Path -LiteralPath $progress) { Remove-Item -LiteralPath $progress -Force }
+    $arguments += @('-Progress', $progress) + @($a.arguments | ForEach-Object { [string] $_ })
+    $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true; $si.CreateNoWindow = $true
+    $si.WorkingDirectory = $Session.repo
+    foreach ($x in $arguments) { $si.ArgumentList.Add([string] $x) }
+    $p = [System.Diagnostics.Process]::new()
+    $p.StartInfo = $si
+    $null = $p.Start()
+    $view = if ($a.ContainsKey('view')) { [string] $a.view } else { '' }
+    $Session.run = @{
+        action = $Action; verb = [string] $a.verb; quiet = $quiet; view = $view; build_kind = $(if ($a.ContainsKey('build_kind')) { [string] $a.build_kind } else { 'build' }); planned = @($planned); replaced = @($replaced)
+        process = $p; progress = $progress; out = $p.StandardOutput.ReadLineAsync(); err = $p.StandardError.ReadLineAsync(); out_done = $false; err_done = $false
+        answered = 0; finished = $false; clock = [System.Diagnostics.Stopwatch]::StartNew()
+    }
+    if (-not $quiet) {
+        $Session.last = $null; $Session.notice = $null
+        if ($view -eq 'plan') { $Session.removed = $false }
+        if ($view -eq 'build') { $Session.build = $null }
+        $Session.log.Add("--- $([string] $a.title) ---")
+    }
+    return @{ status = 202; body = [ordered]@{ ok = $true; started = $Action } }
+}
+
+function Update-UiRun {
+    # Called from the server loop: moves the child's output into the log, and when the child has ended reads what it wrote.
+    param([Parameter(Mandatory)] $Session)
+    $run = $Session.run
+    if ($null -eq $run -or $run.finished) { return }
+    foreach ($stream in 'out', 'err') {
+        while (-not $run["${stream}_done"] -and $run[$stream].IsCompleted) {
+            $line = $null
+            try { $line = $run[$stream].GetAwaiter().GetResult() } catch { $line = $null }
+            if ($null -eq $line) { $run["${stream}_done"] = $true; break }
+            if (-not $run.quiet) { $Session.log.Add(($line -replace '\x1b\[[0-9;]*m', '')) }
+            $run[$stream] = $(if ($stream -eq 'out') { $run.process.StandardOutput.ReadLineAsync() } else { $run.process.StandardError.ReadLineAsync() })
+        }
+    }
+    $max = [int] (Get-UiData).log.max_lines
+    if ($Session.log.Count -gt $max) { $Session.log.RemoveRange(0, $Session.log.Count - $max) }
+    if (-not ($run.out_done -and $run.err_done -and $run.process.HasExited)) { return }
+    $exit = [int] $run.process.ExitCode
+    $run.process.Dispose()
+    $run.finished = $true
+    Complete-UiRun -Session $Session -Run $run -Exit $exit
+}
+
+function Complete-UiRun {
+    # A run has ended: its result, the refusal's name, and the part of its read-back or plan record its view shows.
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)] $Run, [Parameter(Mandatory)][int] $Exit)
+    $d = Get-UiData
+    $a = (Get-UiActions)[[string] $Run.action]
+    $events = @(Read-UiEvents -Path $Run.progress)
+    $runId = ''
+    foreach ($e in $events) { if ($e.ContainsKey('run')) { $runId = [string] $e.run; break } }
+    $result = switch ($Exit) { 0 { 'ok' } 2 { 'refused' } default { 'failed' } }
+    $refusal = ''
+    foreach ($e in $events) { if ([string] $e.kind -eq 'end' -and $e.ContainsKey('reason')) { $refusal = [string] $e.reason } }
+    $readback = $null
+    if ($runId -match '^[0-9a-f]{12}$') {
+        $path = Join-Path $Session.state_dir 'readback' "readback-$($Run.verb)-$runId.json"
+        if (Test-Path -LiteralPath $path -PathType Leaf) { try { $readback = Read-JsonFile $path } catch { $readback = $null } }
+    }
+    if ($result -eq 'ok' -and $a.ContainsKey('proves_sign_in') -and [bool] $a.proves_sign_in) { $Session.signin = 'in' }
+    if ($result -eq 'refused' -and $d.signin.refusals.ContainsKey($refusal)) { $Session.signin = [string] $d.signin.refusals[$refusal] }
+    switch ([string] $Run.view) {
+        'plan' {
+            $Session.plan = $null
+            if ($result -eq 'ok') { $Session.build = $null }   # the Build screen is about the new plan now
+            $record = Join-Path $Session.state_dir 'plans' "plan-$runId.json"
+            if ($result -eq 'ok' -and (Test-Path -LiteralPath $record -PathType Leaf)) {
+                $plan = Read-JsonFile $record
+                $Session.plan = @{ run_id = $runId; shown = $false; desktop_lost = [bool] ($plan.ContainsKey('desktop_lost') -and $plan.desktop_lost); changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
+            }
+        }
+        'build' {
+            # A run that changed nothing (a no at the confirmation, a refusal before the first item) leaves no list behind.
+            $Session.build = $null
+            if (@($events | Where-Object { [string] $_.kind -eq 'resource' }).Count -gt 0) { $Session.build = @{ kind = $Run.build_kind; running = $false; result = $result; planned = @($Run.planned); replaced = @($Run.replaced); events = $events } }
+            $Session.card = $null
+            if ($result -eq 'ok') { $Session.plan = $null; $Session.check = $null; if ($Run.build_kind -eq 'remove') { $Session.verify = $null } }
+        }
+        'check' { if ($null -ne $readback) { $Session.check = Get-UiCheckView -Readback $readback } }
+        'card' {
+            if ($null -ne $readback) { $card = Get-UiCardView -Readback $readback; if ($null -ne $card) { $Session.card = $card } }
+            if ($result -eq 'ok' -and $d.desktop.opened.ContainsKey([string] $Run.action)) { $Session.notice = [string] $(if ($Session.practice) { $d.desktop.opened.practice } else { $d.desktop.opened[[string] $Run.action] }) }
+        }
+        'verify' {
+            $Session.verify = [ordered]@{ ok = ($result -eq 'ok'); text = $(if ($result -eq 'ok') { [string] $d.remove.verify_ok } else { '' }) }
+            if ($result -eq 'ok') { $Session.removed = $true }
+        }
+    }
+    if (-not $Run.quiet) { $Session.last = @{ action = [string] $Run.action; result = $result; refusal = $refusal; exit = $Exit } }
+    $Session.run = $null
+    try { Remove-Item -LiteralPath $Run.progress -Force -ErrorAction SilentlyContinue } catch { Write-Debug 'progress file already gone' }
+    if ($result -eq 'ok' -and $a.ContainsKey('then')) { $null = Start-UiRun -Session $Session -Action ([string] $a.then) }
+}
+
+function Send-UiTyped {
+    # The typed line, exactly as typed, to the waiting verb. -Button: only for a phrase data confirm.buttons names does the
+    # server send the words itself; for every other phrase a button is refused by name.
+    param([Parameter(Mandatory)] $Session, [AllowNull()][AllowEmptyString()][string] $Line, [switch] $Button)
+    $d = Get-UiData
+    $pending = Get-UiPendingConfirm -Session $Session
+    if (-not $pending) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'no-confirm'; message = [string] $d.messages.no_confirm } } }
+    if ($Button) {
+        if (-not $d.confirm.buttons.ContainsKey($pending)) { return @{ status = 403; body = [ordered]@{ ok = $false; name = 'must-be-typed'; message = [string] $d.confirm.must_be_typed } } }
+        $Line = [string] (Get-StampData 'confirmations').phrases[$pending]
+    }
+    if ($null -eq $Line) { $Line = '' }
+    if ($Line.Length -gt [int] $d.security.max_typed_length -or $Line -match '[\x00-\x1f]') { return @{ status = 400; body = [ordered]@{ ok = $false; name = 'bad-request'; message = [string] $d.messages.bad_request } } }
+    $Session.run.process.StandardInput.WriteLine($Line)
+    $Session.run.process.StandardInput.Flush()
+    $Session.run.answered = 1 + [int] $Session.run.answered
+    return @{ status = 200; body = [ordered]@{ ok = $true } }
+}
+
+function Send-UiResponse {
+    param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][int] $Status, [string] $Type = 'application/json; charset=utf-8', [byte[]] $Body = [byte[]]::new(0), [hashtable] $Headers = @{})
+    $r = $Context.Response
+    try {
+        $r.StatusCode = $Status
+        $fixed = (Get-UiData).security.headers
+        foreach ($k in @($fixed.Keys)) { $r.Headers[[string] $k] = [string] $fixed[$k] }
+        foreach ($k in @($Headers.Keys)) { $r.AppendHeader([string] $k, [string] $Headers[$k]) }
+        $r.ContentType = $Type
+        $r.ContentLength64 = $Body.Length
+        if ($Body.Length -gt 0) { $r.OutputStream.Write($Body, 0, $Body.Length) }
+    } catch { Write-Debug "response not sent: $($_.Exception.GetType().Name)" }
+    finally { try { $r.Close() } catch { Write-Debug 'response already closed' } }
+}
+
+function Send-UiJson {
+    param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][int] $Status, [Parameter(Mandatory)] $Value)
+    Send-UiResponse -Context $Context -Status $Status -Body ([Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 12 -Compress)))
+}
+
+function Read-UiBody {
+    # A POST body: JSON, no longer than data max_body_bytes, an object whose ONLY key is -Key (or no key at all when -Key is
+    # empty). Anything else is $null: the page may send a verb name and a typed line, and nothing more (D2).
+    param([Parameter(Mandatory)] $Request, [AllowEmptyString()][string] $Key)
+    $max = [int] (Get-UiData).security.max_body_bytes
+    if ($Request.ContentLength64 -gt $max) { return $null }
+    $buffer = [byte[]]::new($max + 1)
+    $read = 0
+    while ($read -le $max) { $n = $Request.InputStream.Read($buffer, $read, $buffer.Length - $read); if ($n -le 0) { break }; $read += $n }
+    if ($read -gt $max) { return $null }
+    try { $body = [Text.Encoding]::UTF8.GetString($buffer, 0, $read) | ConvertFrom-Json -AsHashtable } catch { return $null }
+    if ($body -isnot [System.Collections.IDictionary]) { return $null }
+    $keys = @($body.Keys)
+    if ($Key -eq '') { if ($keys.Count -ne 0) { return $null }; return @{} }
+    if ($keys.Count -ne 1 -or [string] $keys[0] -cne $Key -or $body[$Key] -isnot [string]) { return $null }
+    return $body
+}
+
+function Invoke-UiRequest {
+    # One request. In this order: the Host header, the one-time token, the cookie, the Origin of a POST, then the route.
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)] $Context)
+    $d = Get-UiData
+    $sec = $d.security
+    $request = $Context.Request
+    $forbidden = { Send-UiResponse -Context $Context -Status 403 -Type 'text/plain; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes([string] $d.messages.forbidden)) }
+    try {
+        if ([string] $request.Headers['Host'] -cne [string] $Session.host) { & $forbidden; return }
+        $path = [string] $request.Url.AbsolutePath
+        $method = [string] $request.HttpMethod
+        $given = [string] $request.QueryString[[string] $sec.token_parameter]
+        if ($method -ceq 'GET' -and $path -ceq '/' -and $given) {
+            if (-not (Test-UiSecretEqual -Given $given -Expected $Session.token)) { & $forbidden; return }
+            $Session.token = $null   # it works once
+            $Session.cookie = New-RunToken
+            Send-UiResponse -Context $Context -Status 303 -Headers @{ 'Location' = '/'; 'Set-Cookie' = "$([string] $sec.cookie_name)=$($Session.cookie); HttpOnly; SameSite=Strict; Path=/" }
+            return
+        }
+        $cookie = $request.Cookies[[string] $sec.cookie_name]
+        if ($null -eq $cookie -or -not (Test-UiSecretEqual -Given ([string] $cookie.Value) -Expected $Session.cookie)) { & $forbidden; return }
+        if ($method -ceq 'GET') {
+            if ($sec.files.ContainsKey($path)) {
+                $file = Join-Path $Session.repo 'ui' ([string] $sec.files[$path].file)
+                Send-UiResponse -Context $Context -Status 200 -Type ([string] $sec.files[$path].type) -Body ([System.IO.File]::ReadAllBytes($file))
+                return
+            }
+            if ($path -ceq '/api/state') { Send-UiJson -Context $Context -Status 200 -Value (Get-UiState -Session $Session); return }
+            if ($path -ceq '/api/log') { Send-UiJson -Context $Context -Status 200 -Value ([ordered]@{ lines = @($Session.log.ToArray()) }); return }
+            Send-UiJson -Context $Context -Status 404 -Value ([ordered]@{ ok = $false; name = 'not-found' })
+            return
+        }
+        if ($method -cne 'POST') { Send-UiJson -Context $Context -Status 405 -Value ([ordered]@{ ok = $false; name = 'method' }); return }
+        if ([string] $request.Headers['Origin'] -cne [string] $Session.origin) { & $forbidden; return }
+        $bad = @{ status = 400; body = [ordered]@{ ok = $false; name = 'bad-request'; message = [string] $d.messages.bad_request } }
+        $answer = $null
+        switch -CaseSensitive ($path) {
+            '/api/run' { $body = Read-UiBody -Request $request -Key 'action'; $answer = $(if ($null -eq $body) { $bad } else { Start-UiRun -Session $Session -Action ([string] $body.action) }) }
+            '/api/typed' { $body = Read-UiBody -Request $request -Key 'line'; $answer = $(if ($null -eq $body) { $bad } else { Send-UiTyped -Session $Session -Line ([string] $body.line) }) }
+            '/api/confirm' { $body = Read-UiBody -Request $request -Key ''; $answer = $(if ($null -eq $body) { $bad } else { Send-UiTyped -Session $Session -Button }) }
+            default { $answer = @{ status = 404; body = [ordered]@{ ok = $false; name = 'not-found' } } }
+        }
+        Send-UiJson -Context $Context -Status ([int] $answer.status) -Value $answer.body
+    } catch {
+        Write-Information -MessageData "[ui] a request failed: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))" -InformationAction Continue   # to the window only, never to the page
+        Send-UiJson -Context $Context -Status 500 -Value ([ordered]@{ ok = $false; name = 'error'; message = [string] $d.messages.error })
+    }
+}
+
+function Open-UiPage {
+    # The page in the default browser, without a command interpreter (the openers of data/connect.json).
+    param([Parameter(Mandatory)][string] $Address)
+    try {
+        if ($IsWindows) { $si = [System.Diagnostics.ProcessStartInfo]::new($Address); $si.UseShellExecute = $true; $null = [System.Diagnostics.Process]::Start($si); return $true }
+        $openers = (Get-StampData 'connect').launcher.openers
+        $si = [System.Diagnostics.ProcessStartInfo]::new([string] $(if ($IsMacOS) { $openers.macos } else { $openers.linux }))
+        $si.UseShellExecute = $false; $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
+        $si.ArgumentList.Add($Address)
+        $null = [System.Diagnostics.Process]::Start($si)
+        return $true
+    } catch { return $false }
+}
+
+function Start-UiServer {
+    <#
+      .SYNOPSIS
+      The server loop: 127.0.0.1 only, one thread. It answers requests, moves the running verb's output along, and watches
+      the window: Enter makes a new one-time address (the old cookie stops working; the page shows the run in progress);
+      Ctrl+C during a run warns once first. Closing the browser does not stop a run, and there is no way to stop one from
+      the page: a killed run leaves the state locked.
+    #>
+    param([Parameter(Mandatory)] $Session, [switch] $NoBrowser)
+    $d = Get-UiData
+    $listener = [System.Net.HttpListener]::new()
+    $listener.Prefixes.Add("http://$($Session.host)/")
+    $listener.Start()
+    $say = { param([string] $Text) Write-Information -MessageData $Text -InformationAction Continue }
+    $address = New-UiAddress -Session $Session
+    & $say ([string] $d.messages.address)
+    & $say $address
+    & $say ([string] $d.messages.press_enter)
+    if (-not $NoBrowser) { $null = Open-UiPage -Address $address }
+    $redirected = [Console]::IsInputRedirected
+    $lineTask = $null
+    $lineReader = $(if ($redirected) { [System.IO.StreamReader]::new([Console]::OpenStandardInput()) } else { $null })
+    $inputOpen = $true
+    $warned = $false
+    if (-not $redirected) { try { [Console]::TreatControlCAsInput = $true } catch { Write-Debug 'no console' } }
+    $pending = $null
+    try {
+        while ($listener.IsListening) {
+            if ($null -eq $pending) { $pending = $listener.GetContextAsync() }
+            if ($pending.Wait(100)) { $context = $pending.Result; $pending = $null; Invoke-UiRequest -Session $Session -Context $context }
+            Update-UiRun -Session $Session
+            $enter = $false; $interrupt = $false
+            if ($redirected) {
+                if ($inputOpen) {
+                    if ($null -eq $lineTask) { $lineTask = $lineReader.ReadLineAsync() }   # not [Console]::In: its ReadLineAsync blocks
+                    if ($lineTask.IsCompleted) { $line = $lineTask.GetAwaiter().GetResult(); $lineTask = $null; if ($null -eq $line) { $inputOpen = $false } else { $enter = $true } }
+                }
+            } else {
+                while ([Console]::KeyAvailable) {
+                    $k = [Console]::ReadKey($true)
+                    if ($k.Key -eq [ConsoleKey]::Enter) { $enter = $true }
+                    elseif ($k.Key -eq [ConsoleKey]::C -and ($k.Modifiers -band [ConsoleModifiers]::Control)) { $interrupt = $true }
+                }
+            }
+            if ($enter) {
+                $address = New-UiAddress -Session $Session
+                & $say ([string] $d.messages.new_address)
+                & $say $address
+                if (-not $NoBrowser) { $null = Open-UiPage -Address $address }
+            }
+            if ($interrupt) {
+                $running = ($null -ne $Session.run -and -not $Session.run.finished -and -not $Session.run.quiet)
+                if ((Get-UiInterruptAction -Running $running -Warned $warned) -eq 'warn') { $warned = $true; & $say ([string] $d.messages.run_in_window) }
+                else { break }
+            }
+        }
+    } finally {
+        if (-not $redirected) { try { [Console]::TreatControlCAsInput = $false } catch { Write-Debug 'no console' } }
+        try { $listener.Stop(); $listener.Close() } catch { Write-Debug 'listener already closed' }
+    }
+}

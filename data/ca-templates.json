@@ -71,7 +71,7 @@
   },
   "templates": {
     "mfa-all-users": {
-      "display_name": "MFA for all users (custom strength)",
+      "display_name": "MFA for all users (custom strength)", "plain_name": "everyone needs MFA",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-mfa-strength",
       "all_users_all_apps_invariant": true,
       "users": {
@@ -94,7 +94,7 @@
       "allowed_exclusions": {}
     },
     "compliant-device": {
-      "display_name": "Require a compliant device",
+      "display_name": "Require a compliant device", "plain_name": "only from a device that meets the device rules",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
       "users": {
         "include_users": [
@@ -118,7 +118,7 @@
       "allowed_exclusions": {}
     },
     "block-legacy-auth": {
-      "display_name": "Block legacy authentication",
+      "display_name": "Block legacy authentication", "plain_name": "old sign-in methods without MFA are blocked",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication",
       "users": {
         "include_users": [
@@ -143,7 +143,7 @@
       "allowed_exclusions": {}
     },
     "block-unknown-platforms": {
-      "display_name": "Block unknown or unsupported device platforms",
+      "display_name": "Block unknown or unsupported device platforms", "plain_name": "unknown kinds of device are blocked",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
       "users": {
         "include_users": [
@@ -187,7 +187,7 @@
       }
     },
     "sign-in-frequency": {
-      "display_name": "Sign-in frequency",
+      "display_name": "Sign-in frequency", "plain_name": "sign in again after a set time",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/howto-conditional-access-session-lifetime",
       "users": {
         "include_users": [
@@ -208,7 +208,7 @@
       "allowed_exclusions": {}
     },
     "admin-portals-mfa": {
-      "display_name": "MFA for admins on Microsoft admin portals",
+      "display_name": "MFA for admins on Microsoft admin portals", "plain_name": "admins need MFA on Microsoft's admin pages",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-old-require-mfa-admin-portals",
       "users": {
         "include_roles_from_data": "admin_roles"
@@ -228,7 +228,7 @@
       "allowed_exclusions": {}
     },
     "terms-of-use": {
-      "display_name": "Terms of use on Microsoft admin portals",
+      "display_name": "Terms of use on Microsoft admin portals", "plain_name": "accept the terms of use on Microsoft's admin pages",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-require-terms-of-use",
       "requires_terms_of_use_id": true,
       "users": {
@@ -251,7 +251,7 @@
       "allowed_exclusions": {}
     },
     "device-class-block-all": {
-      "display_name": "Device class: block all but Autopilot Windows devices and the stamped VM",
+      "display_name": "Device class: block all but Autopilot Windows devices and the stamped VM", "plain_name": "only the stamped desktop and approved Windows devices",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices",
       "device_class": true,
       "users": {
@@ -288,7 +288,7 @@
       }
     },
     "device-class-platforms": {
-      "display_name": "Device class: block macOS, iOS, Android, Linux and unknown platforms",
+      "display_name": "Device class: block macOS, iOS, Android, Linux and unknown platforms", "plain_name": "Macs, phones and Linux are blocked",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
       "device_class": true,
       "users": {

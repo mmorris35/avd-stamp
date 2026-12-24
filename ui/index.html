@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Your desktop</title>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<div id="banner" class="banner" role="status" hidden></div>
+<div class="page">
+  <header class="top" aria-live="polite">
+    <div class="status">
+      <span id="tone" class="badge"></span>
+      <h1 id="sentence"></h1>
+    </div>
+    <p id="sub" class="sub"></p>
+    <div id="mainwrap" class="mainwrap"></div>
+    <p id="flash" class="flash" role="alert" hidden></p>
+  </header>
+  <section id="problem" class="panel problem" aria-live="polite" hidden></section>
+  <section id="confirm" class="panel ask" aria-live="polite" hidden></section>
+  <nav id="nav" class="steps" aria-label="Steps"></nav>
+  <main id="screen" class="panel screen" tabindex="-1"></main>
+  <details id="log" class="log">
+    <summary id="logsummary"></summary>
+    <p id="logcaution" class="caution"></p>
+    <pre id="logtext" tabindex="0"></pre>
+  </details>
+</div>
+<script src="/ui.js"></script>
+</body>
+</html>

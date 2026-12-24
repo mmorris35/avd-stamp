@@ -112,7 +112,7 @@ Describe 'B: every device redirection is named, not left to a default' {
             $r.exit | Should -Be 0 -Because $r.output
             $row = Get-CardRow $w 'redirections'
             $row.value | Should -Be 'open'
-            $row.text | Should -Be 'Open: MTP/PTP devices. Not known: webcams. The rest is closed, except security keys and sound'
+            $row.text | Should -Be 'Open: phones and cameras as storage. Not known: webcams. The rest is closed, except security keys and sound'
             @((Get-Card $w).rows | Where-Object { $_.id -eq 'redirections' }).Count | Should -Be 1
         }
         It 'B3: status says what was changed when the live string is not data''s, and no evidence when it was not read' {
