@@ -87,6 +87,34 @@ function Get-ChangesNotInPlan {
     return @(foreach ($c in @($Applied | Where-Object { $null -ne $_ })) { if ($known.Add([string] (Get-ReadbackField -Object $c -Name 'address'))) { $c } })
 }
 
+function Get-DestructiveChanges {
+    # The rows of a list of changes that delete or replace something (data summary.destructive_actions). Callers wrap in @().
+    param([AllowNull()] $Changes)
+    $actions = @((Get-StampData 'terraform').summary.destructive_actions)
+    return @(@($Changes) | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'action') -cin $actions })
+}
+
+function Test-DesktopLost {
+    # Whether a recorded plan deletes or replaces the desktop itself or its pool (data summary.desktop_addresses).
+    param([AllowNull()] $Changes)
+    $addresses = @((Get-StampData 'terraform').summary.desktop_addresses)
+    return (@(Get-DestructiveChanges -Changes $Changes | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'address') -cin $addresses }).Count -gt 0)
+}
+
+function Assert-DestructionPlanned {
+    # Between a stage's fresh plan and its apply, in the live client and the fake: every delete or replace must be in -Planned
+    # with the same address and action, or the stage is refused (plan-changed) before anything of it is done. -Planned is the
+    # list the caller allows; $null means that the caller gave none, which refuses too, so that no caller can forget it.
+    param([Parameter(Mandatory)][string] $Stage, [Parameter(Mandatory)][AllowNull()][AllowEmptyCollection()] $Changes, [Parameter(Mandatory)][AllowNull()][AllowEmptyCollection()] $Planned)
+    if ($null -eq $Planned) { throw (New-Refusal 'plan-changed' 'refused: Apply was given no list of the changes that were planned (an empty list allows no delete or replace)') }
+    $key = { param($Row) "$([string] (Get-ReadbackField -Object $Row -Name 'action')) $([string] (Get-ReadbackField -Object $Row -Name 'address'))" }
+    $listed = @(@($Planned) | Where-Object { $null -ne $_ } | ForEach-Object { & $key $_ })
+    foreach ($row in @(Get-DestructiveChanges -Changes $Changes)) {
+        if ((& $key $row) -cin $listed) { continue }
+        throw (New-Refusal 'plan-changed' ([string] (Get-StampData 'terraform').summary.plan_changed_line).Replace('{action}', [string] $row.action).Replace('{address}', [string] $row.address).Replace('{stage}', $Stage))
+    }
+}
+
 function Set-FailedStageName {
     # Marks an error with the stage it stopped in (Exception.Data), so the caller can say which stage stopped without reading
     # the error text. Used by the Terraform clients' staged calls, live and fake.

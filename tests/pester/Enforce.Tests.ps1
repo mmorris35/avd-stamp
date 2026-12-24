@@ -214,16 +214,16 @@ Describe 'enforce: Security Defaults goes off ONLY after the CA MFA policy reads
         Edit-FakeState { param($st) foreach ($p in $st.ca_policies) { if (([string] $p.displayName).StartsWith('stamp: ') -and $p.id -ne $mfaId) { $p.state = 'enabled' } } }
         $stage = (Get-StampData 'gates').enforce.security_defaults_stage
         $stages = @([ordered]@{ name = $stage.name; arguments = @('apply') + @($stage.targets | ForEach-Object { "-target=$_" }) })
-        $e = { $c.terraform.Apply('run0', $stages, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'true'; TF_VAR_allow_change = 'true' }) } | Should -Throw -PassThru
+        $e = { $c.terraform.Apply('run0', $stages, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'true'; TF_VAR_allow_change = 'true' }, @()) } | Should -Throw -PassThru
         $e.Exception.Message | Should -Match 'N1'
         (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
         $rb.counts.resources_changed | Should -Be 0
     }
     It 'twin: allow_change without the MFA policy enabled is refused by the fake Terraform (the module precondition), and never reached by the wrapper' {
         $c = New-FakeClients
-        $e = { $c.terraform.Apply('run0', @([ordered]@{ name = 'singletons'; arguments = @('apply', '-target=module.tenant_singletons') }), @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'true'; TF_VAR_allow_change = 'true' }) } | Should -Throw -PassThru
+        $e = { $c.terraform.Apply('run0', @([ordered]@{ name = 'singletons'; arguments = @('apply', '-target=module.tenant_singletons') }), @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'true'; TF_VAR_allow_change = 'true' }, @()) } | Should -Throw -PassThru
         $e.Exception.Message | Should -Match "reads state 'enabledForReportingButNotEnforced', not 'enabled' \(N1\)"
-        $e2 = { $c.terraform.Apply('run0', @([ordered]@{ name = 'all'; arguments = @('apply') }), @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'true' }) } | Should -Throw -PassThru
+        $e2 = { $c.terraform.Apply('run0', @([ordered]@{ name = 'all'; arguments = @('apply') }), @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'true' }, @()) } | Should -Throw -PassThru
         $e2.Exception.Message | Should -Match 'never changes isEnabled'
     }
     It 'twin: with no prior record, enforce refuses the switch by name after enabling CA (the record is what undo restores from)' {
@@ -307,19 +307,19 @@ Describe 'review B1: a plain apply after enforce keeps Conditional Access enable
         Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabledForReportingButNotEnforced' } } }
         $c = New-FakeClients
         $stage = @([ordered]@{ name = 'singletons'; arguments = @('apply', '-target=module.tenant_singletons') })
-        $e = { $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'true' }) } | Should -Throw -PassThru
+        $e = { $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'true' }, @()) } | Should -Throw -PassThru
         $e.Exception.Message | Should -Match "reads state 'enabledForReportingButNotEnforced', not 'enabled' \(C1\)"
         (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeFalse
         # (b) the same tenant values without the flag (not enforced, Security Defaults off from before the stamp) are not refused
-        $null = $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'false' })
+        $null = $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'false' }, @())
         # (c) with the policy enabled the flag passes
         Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -eq $mfaName) { $p.state = 'enabled' } } }
-        $null = $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'true' })
+        $null = $c.terraform.Apply('run0', $stage, @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false'; TF_VAR_ca_enforced = 'true' }, @())
     }
     It 'twin: the fake Terraform models the dependency pull-in: a singletons-stage apply WITHOUT the flag would revert the policies' {
         # This is why every stage carries TF_VAR_ca_enforced (data/gates.json enforce.ca_state_owner). Proven on the fake, in-process.
         $c = New-FakeClients
-        $null = $c.terraform.Apply('run0', @([ordered]@{ name = 'singletons'; arguments = @('apply', '-target=module.tenant_singletons') }), @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false' })
+        $null = $c.terraform.Apply('run0', @([ordered]@{ name = 'singletons'; arguments = @('apply', '-target=module.tenant_singletons') }), @{ TF_VAR_security_defaults_is_enabled = 'false'; TF_VAR_security_defaults_current = 'false' }, @())
         $s = Read-FakeState
         @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -eq 'enabled' }).Count | Should -Be 0
         @($s.calls | Where-Object { $_ -like 'terraform ca-policy * state=enabledForReportingButNotEnforced' }).Count | Should -BeGreaterThan 0

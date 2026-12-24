@@ -384,7 +384,9 @@ function Invoke-WithTerraformSession {
 
 function Invoke-TerraformStage {
     # One stage: plan -out, show -json (the summary, logged), then apply <planfile> when -ApplyIt. Returns the summary.
-    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $StageName, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $StageArguments, [Parameter(Mandatory)] $Environment, [AllowEmptyCollection()][string[]] $Secrets, [Parameter(Mandatory)][string] $RunDir, [switch] $ApplyIt)
+    # Before the apply, a delete or replace that -Planned does not list refuses (Assert-DestructionPlanned); -Destroying is
+    # Destroy's own call, where deleting is the point.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $StageName, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $StageArguments, [Parameter(Mandatory)] $Environment, [AllowEmptyCollection()][string[]] $Secrets, [Parameter(Mandatory)][string] $RunDir, [switch] $ApplyIt, [switch] $Destroying, [AllowNull()][AllowEmptyCollection()] $Planned = $null)
     $c = (Get-TerraformRules).commands
     $planFile = Join-Path $RunDir "$StageName-$([string] $c.plan_file_name)"
     try {
@@ -395,6 +397,7 @@ function Invoke-TerraformStage {
         $summary.changes = @(foreach ($c in @($summary.changes)) { [ordered]@{ stage = $StageName; address = [string] $c.address; action = [string] $c.action } })
         foreach ($line in @(Get-TerraformChangeLines -Changes @($summary.changes))) { Write-StampLog $line }
         if ($ApplyIt) {
+            if (-not $Destroying) { Assert-DestructionPlanned -Stage $StageName -Changes $summary.changes -Planned $Planned }
             $null = Invoke-TerraformRun -Client $Client -Arguments (ConvertTo-TerraformStageArguments -StageArguments $StageArguments -PlanFile $planFile -For apply) -Environment $Environment -What "apply ($StageName)" -Secrets $Secrets
         }
         return $summary
@@ -405,7 +408,7 @@ function New-LiveTerraformClient {
     <#
       .SYNOPSIS
       The live Terraform client. Plan($values, $variables) -> @{ resources_planned; ca_state_changes; changes }; Apply($planId, $stages,
-      $variables) -> @{ resources_changed; changes }; Destroy($stages) -> @{ resources_changed; changes }: the fake's surface. changes
+      $variables, $plannedChanges) -> @{ resources_changed; changes }; Destroy($stages) -> @{ resources_changed; changes }: the fake's surface. changes
       is one row @{ stage; address; action } per resource a stage changes. Construction touches
       nothing (no binary lookup, no process), so the harness can inspect the surface offline.
     #>
@@ -432,8 +435,10 @@ function New-LiveTerraformClient {
         })
     }
     $client | Add-Member -MemberType ScriptMethod -Name Apply -Value {
-        param($planId, $stages, $variables)
+        param($planId, $stages, $variables, $plannedChanges)
         $self = $this
+        $allowed = $plannedChanges
+        if ($null -eq $allowed) { Assert-DestructionPlanned -Stage '(none)' -Changes @() -Planned $null }   # before any process
         $rootVars = Get-TerraformRootVariables -Values $self.Values
         $perCall = $variables
         $planName = [string] $planId
@@ -448,7 +453,7 @@ function New-LiveTerraformClient {
             $changed = 0
             $changes = @()
             foreach ($st in $list) {
-                $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt
+                $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt -Planned $allowed
                 $changed += [int] $summary.resources_planned
                 $changes += @($summary.changes)
             }
@@ -471,7 +476,7 @@ function New-LiveTerraformClient {
             $changes = @()
             foreach ($st in $list) {
                 # B: an error is marked with the stage it stopped in, so undo can say which one without reading the text.
-                try { $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt }
+                try { $summary = Invoke-TerraformStage -Client $self -StageName ([string] $st.name) -StageArguments @($st.arguments | ForEach-Object { [string] $_ }) -Environment $e -Secrets $Secrets -RunDir $RunDir -ApplyIt -Destroying }
                 catch { Set-FailedStageName -Exception $_.Exception -Stage ([string] $st.name); throw }
                 $changed += [int] $summary.resources_planned
                 $changes += @($summary.changes)
