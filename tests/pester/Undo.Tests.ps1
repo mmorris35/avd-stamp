@@ -171,6 +171,15 @@ Describe 'an apply that fails part way can be undone or finished (end-to-end)' {
         (Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped).exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'apply-incomplete'
     }
+    It 'undo that can''t turn the sign-in rules back says what protects the tenant right now, and removes nothing' {
+        $script:w = Initialize-EnforcedWorld
+        Edit-FakeState { param($s) $s.apply_fails_after = 'none' }
+        $before = @((Read-FakeState).stamp_objects).Count
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
+        $u.exit | Should -Be 2
+        $u.output | Should -Match 'undo stopped before it removed anything\. Still in place now: 8 of 8 sign-in rules are on, and Security Defaults \(.+\) is off'
+        @((Read-FakeState).stamp_objects).Count | Should -Be $before
+    }
     It 'twin: a failed re-apply after enforce keeps the enforced flag in the record' {
         $script:w = Initialize-EnforcedWorld
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0

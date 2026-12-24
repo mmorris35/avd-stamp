@@ -130,6 +130,13 @@ jobs:
       - name: Wrapper offline harness (Pester and PSScriptAnalyzer, exact versions from tests/pester/requirements.psd1)
         shell: pwsh
         run: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1 (after the harness, which must pass without a terraform)
+        with:
+          terraform_version: 1.15.1
+          terraform_wrapper: false
+      - name: Moves and targeted stages - real terraform through the live client's stage; without the settling step it must fail as the live run did
+        shell: pwsh
+        run: pwsh -NoProfile -File ci/staged_moves.ps1
       - name: Pester results
         if: always()
         shell: pwsh
