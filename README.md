@@ -72,11 +72,11 @@ flowchart LR
     subgraph OP["Operator's Windows machine"]
         UI["Local UI<br/>127.0.0.1, one-time token"]
         W["stamp wrapper<br/>PowerShell 7 + Terraform"]
-        TPM[("TPM<br/>non-exportable,<br/>UI-protected key")]
+        KEY[("Signing key<br/>in the Windows profile,<br/>not exportable")]
         EP["Local assertion endpoint<br/>(per run)"]
         UI --> W
         W --> EP
-        EP -- "sign each assertion" --> TPM
+        EP -- "sign each assertion" --> KEY
     end
 
     subgraph ENTRA["Microsoft Entra tenant"]
@@ -114,7 +114,7 @@ flowchart LR
     UI -- "Connect" --> HP
 ```
 
-The stamp's management calls run as its own app identity. That identity's certificate key lives in the operator machine's TPM and can't be exported. A copy of the installed tool on another machine has no key, so it can't sign in. The operator confirms their presence (Windows Hello or PIN) once per run.
+The stamp's management calls run as its own app identity. Today that identity's key is a software key in the operator's Windows profile, marked as not exportable. A copy of the tool alone has no key, so it can't sign in. Moving the key into the PC's TPM is planned.
 
 ## The run: plan, apply report-only, enforce
 

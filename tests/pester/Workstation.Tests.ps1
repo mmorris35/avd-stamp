@@ -77,8 +77,8 @@ Describe 'B: every device redirection is named, not left to a default' {
         (Compare-RdpProperties -Live $live.Replace('drivestoredirect:s:', 'drivestoredirect:s:*')).different | Should -Be @('drivestoredirect')
         foreach ($n in 'camerastoredirect', 'devicestoredirect') {
             $live | Should -Match "(^|;)${n}:s:;"
-            (Compare-RdpProperties -Live $live.Replace("${n}:s:;", '')).missing | Should -Be @($n)
-            (Compare-RdpProperties -Live $live.Replace("${n}:s:;", "${n}:s:*;")).different | Should -Be @($n)
+            (Compare-RdpProperties -Live $live.Replace(";${n}:s:;", ";")).missing | Should -Be @($n)
+            (Compare-RdpProperties -Live $live.Replace(";${n}:s:;", ";${n}:s:*;")).different | Should -Be @($n)
         }
         (Compare-RdpProperties -Live ($live + 'somethingnew:s:*;')).unexpected | Should -Be @('somethingnew')
         (Compare-RdpProperties -Live ($live + 'keyboardhook:i:2;')).ok | Should -BeTrue   # named in data as not a redirection: never judged
@@ -121,7 +121,7 @@ Describe 'B: every device redirection is named, not left to a default' {
             @((Get-Card $w).rows | Where-Object { $_.id -eq 'redirections' }).Count | Should -Be 1
         }
         It 'B3: a desktop the earlier version built: status names the two that are not closed yet, until the next build' {
-            Edit-FakeState { param($s) $s.host_pool_rdp = ([string] $s.host_pool_rdp).Replace('camerastoredirect:s:;', '').Replace('devicestoredirect:s:;', '') }
+            Edit-FakeState { param($s) $s.host_pool_rdp = ([string] $s.host_pool_rdp).Replace(';camerastoredirect:s:;devicestoredirect:s:;', ';') }
             (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
             (Get-CardRow $w 'redirections').value | Should -Be 'changed'
             (Get-CardRow $w 'redirections').text | Should -Be 'Not as the stamp set it: webcams, phones and cameras as storage'
