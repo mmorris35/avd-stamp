@@ -79,11 +79,11 @@ input[type="text"] { font: inherit; padding: 0.6rem 0.8rem; border-radius: 10px;
 .w55 { width: 55%; } .w60 { width: 60%; } .w65 { width: 65%; } .w70 { width: 70%; } .w75 { width: 75%; } .w80 { width: 80%; } .w85 { width: 85%; } .w90 { width: 90%; } .w95 { width: 95%; } .w100 { width: 100%; }
 
 ul.list { list-style: none; margin: 0.5rem 0 0; padding: 0; }
-ul.list li { display: grid; grid-template-columns: minmax(12rem, 1.2fr) auto minmax(0, 1.6fr); gap: 0.5rem 1.25rem; align-items: center; padding: 0.7rem 0; border-top: 1px solid var(--line); }
+ul.list li { display: grid; grid-template-columns: minmax(10rem, 1.2fr) minmax(8rem, 1.3fr) minmax(0, 1fr); gap: 0.5rem 1.25rem; align-items: center; padding: 0.7rem 0; border-top: 1px solid var(--line); }
 ul.list li:first-child { border-top: 0; }
-ul.list .label { font-weight: 600; }
+ul.list .label { font-weight: 600; overflow-wrap: anywhere; }
 ul.list .detail { color: var(--soft); overflow-wrap: anywhere; }
-ul.list .badge { font-size: 0.95rem; }
+ul.list .badge { font-size: 0.95rem; justify-self: start; white-space: normal; border-radius: 1.2rem; }
 @media (max-width: 760px) { ul.list li { grid-template-columns: 1fr; } h1 { font-size: 1.8rem; } }
 
 .log { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.5rem; }

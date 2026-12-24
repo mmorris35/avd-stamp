@@ -103,7 +103,6 @@
     S.confirm.about.forEach(function (line) { c.appendChild(el('p', '', line)); });
     var row = el('div', 'row');
     if (S.confirm.button) {
-      if (S.confirm.button_about) { c.appendChild(el('p', '', S.confirm.button_about)); }
       row.appendChild(button(S.confirm.button, 'primary', function () { post('/api/confirm', {}); }));
     } else {
       c.appendChild(el('p', '', t.type_line));
@@ -141,7 +140,9 @@
       var li = el('li');
       li.appendChild(el('span', 'label', r.label));
       li.appendChild(r.tone ? badge(r.tone, r.word) : el('span', '', r.word));
-      li.appendChild(el('span', 'detail', r.detail || ''));
+      var detail = el('span', 'detail', r.button ? '' : r.detail || '');
+      if (r.button) { detail.appendChild(button(r.button.label, '', function () { act(r.button); }, !!S.running)); }
+      li.appendChild(detail);
       ul.appendChild(li);
     });
     return ul;
@@ -230,7 +231,7 @@
       m.appendChild(list(card.rows.map(function (r) {
         var none = r.tone === 'unknown';
         var when = r.read_utc ? d.read_at.replace('{time}', new Date(r.read_utc).toLocaleTimeString()) : '';
-        return { label: r.label, tone: r.tone, word: none ? d.no_evidence_word : r.text, detail: none ? r.reason : when };
+        return { label: r.label, tone: r.tone, word: none ? d.no_evidence_word : r.text, detail: none ? r.reason : when, button: r.button };
       })));
       m.appendChild(el('p', 'soft', d.device_rules_note));
     },

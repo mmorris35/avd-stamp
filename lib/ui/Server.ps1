@@ -231,6 +231,8 @@ function Get-UiCardView {
         foreach ($k in @($d.pass_on)) { if ($r.Contains([string] $k)) { $row[[string] $k] = $r[[string] $k] } }
         $value = [string] $row['value']
         $row['tone'] = $(if ($d.value_tones.ContainsKey($value)) { [string] $d.value_tones[$value] } else { [string] $d.default_tone })
+        $id = [string] $row['id']
+        if ($d.row_buttons.ContainsKey($id) -and $d.row_buttons[$id] -is [System.Collections.IDictionary] -and $d.row_buttons[$id].ContainsKey($value)) { $row['button'] = $d.row_buttons[$id][$value] }
         $rows += , $row
     }
     return [ordered]@{ stamped = [bool] $card.stamped; rows = @($rows); ready = [bool] $card.connect_ready.ready; reasons = @($card.connect_ready.reasons | ForEach-Object { [string] $_ }) }
@@ -297,9 +299,10 @@ function Get-UiState {
     if ($pending) {
         $c = Get-StampData 'confirmations'
         $about = @()
-        if ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
         $hasButton = $d.confirm.buttons.ContainsKey($pending)
-        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); button_about = $(if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { [string] $d.confirm.button_about[$pending] } else { '' }) }
+        if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
+        elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
+        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }) }
     }
 
     $build = $null

@@ -239,6 +239,36 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         ($v | ConvertTo-Json -Depth 6) | Should -Not -Match 'onmicrosoft|77777777'
         $v.ready | Should -BeFalse
     }
+    It 'after the last resource, while the policies are put on: the count stays full and the line says what it waits for' {
+        $t = [datetime]::UtcNow
+        $events = @(
+            @{ utc = $t.AddSeconds(-90).ToString('o'); kind = 'resource'; id = 'module.avd.azurerm_subnet.x'; state = 'started'; seconds = 0 }
+            @{ utc = $t.AddSeconds(-80).ToString('o'); kind = 'resource'; id = 'module.avd.azurerm_subnet.x'; state = 'done'; seconds = 10 }
+            @{ utc = $t.AddSeconds(-70).ToString('o'); kind = 'stage'; id = [string] (Get-StampData 'terraform').progress.workstation_stage; state = 'started'; seconds = 0 }
+        )
+        $v = Get-UiBuildView -Build @{ kind = 'build'; running = $true; result = $null; planned = @('module.avd.azurerm_subnet.x'); events = $events } -Now $t
+        $v.count | Should -Be '1 of 1 done'
+        $v.now | Should -Match '^Everything is made\. Putting the policies on the desktop .*Still working, for 1 min 10 s$'
+    }
+    It 'every row value stamp status can write has its own icon in data, and every kind the read-back writes for the desktop has plain words' {
+        $card = (Get-StampData 'connect').card
+        foreach ($part in 'redirections', 'disk', 'policies', 'assigned', 'device_rules', 'remote_sign_in') {
+            foreach ($k in @($card[$part].Keys)) { if ($card[$part][$k] -is [System.Collections.IDictionary]) { $Data.desktop.value_tones.ContainsKey([string] $card[$part][$k].value) | Should -BeTrue -Because "$part $k" } }
+        }
+        $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'Workstation.ps1') -Raw
+        $types = @([regex]::Matches($text, "type = '([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value })
+        $types.Count | Should -Be 3
+        foreach ($type in $types) { $Data.check.kinds.ContainsKey($type) | Should -BeTrue -Because $type }
+    }
+    It 'policies that are not on the desktop have a button that puts them on; twin: policies that are on have none' {
+        $view = { param($Value) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @([ordered]@{ id = 'policies'; label = 'x'; value = $Value; text = 'y'; read_utc = $null; reason = $null }) } }).rows[0] }
+        (& $view 'not-on').button.action | Should -Be 'workstation'
+        (& $view 'on').Contains('button') | Should -BeFalse
+    }
+    It 'the page never calls the desktop secure: the sign-in rules may still be in test mode' {
+        foreach ($k in @($Data.states.Keys)) { if ($Data.states[$k] -is [System.Collections.IDictionary]) { [string] $Data.states[$k].sentence | Should -Not -Match '(?i)secure' } }
+        $Data.title | Should -Not -Match '(?i)secure'
+    }
     It 'the checklist: OK or missing per kind, a kind data does not know by its own name, and no id' {
         $rb = @{ finished_utc = '2026-01-01T00:00:00Z'; counts = @{ ca_policies_report_only = 2; ca_policies_enabled = 0 }; objects = @(@{ id = 'cccccccc-0000-0000-0000-000000000001'; type = 'ca-policy'; state = 'OK' }, @{ id = 'cccccccc-0000-0000-0000-000000000002'; type = 'ca-policy'; state = 'MISSING' }, @{ id = 'x'; type = 'new-kind'; state = 'OK' }) }
         $v = Get-UiCheckView -Readback $rb
@@ -301,7 +331,7 @@ Describe 'D2 and D3 (end-to-end over HTTP, a real ui.ps1 -Offline): who may talk
         if ($method -eq 'POST') { $a['Body'] = '{"action":"plan"}' }
         $r = Send-Ui @a
         $r.Status | Should -Be 403
-        $r.Text | Should -Not -Match 'Secure desktop|"state"'
+        $r.Text | Should -Not -Match 'Your desktop|"state"'
     }
     It 'a wrong token is refused; the right one is swapped for a cookie (HttpOnly, SameSite=Strict) and sends the browser to / with no token in the address' {
         (Send-Ui -Ui $ui -Path '/?t=not-the-token' -Cookie '').Status | Should -Be 403
@@ -417,7 +447,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s = Get-UiNow -Ui $ui
         $s.practice | Should -BeTrue
         $s.banner | Should -Be 'Practice mode: made-up data. Nothing here touches a tenant'
-        $s.title | Should -Be 'PRACTICE MODE: Secure desktop'
+        $s.title | Should -Be 'PRACTICE MODE: Your desktop'
         $s.state | Should -Be 'sign_in_first'
         $s.sentence | Should -Be 'Start by signing in.'
         $s.button.action | Should -Be 'signin'
@@ -455,6 +485,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s.confirm.name | Should -Be 'apply'
         $s.confirm.button | Should -Be 'Yes, build it'
         $s.confirm.words | Should -Be ''
+        @($s.confirm.about) | Should -Be @('This builds what the plan lists, in the tenant you are signed in to.')   # one sentence, not the terminal's prompt too
         (Send-Ui -Ui $ui -Method POST -Path '/api/confirm' -Body '{}' -Origin $ui.Origin).Status | Should -Be 200
         $seen = Wait-UiState -Ui $ui -State 'built', 'ready', 'problem'
         $seen[-1].state | Should -Be 'built'
@@ -469,7 +500,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $seen[-1].build.now | Should -Be "Finished: $total of $total done."
         @($seen[-1].build.items | Where-Object { $_.word -ne 'Done' }).Count | Should -Be 0
         ($seen[-1].build | ConvertTo-Json -Depth 6) | Should -Not -Match 'azurerm|module\.|msgraph'
-        $seen[-1].sentence | Should -Be 'Your secure desktop is built.'
+        $seen[-1].sentence | Should -Be 'Your desktop is built.'
     }
     It 'check: the read-back as a checklist, OK or missing, and "Sign-in rules: test mode" from the read-back' {
         (Start-UiAction -Ui $ui -Action 'readback').Status | Should -Be 202
@@ -479,18 +510,20 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s.check.rows.Count | Should -BeGreaterThan 4
         @($s.check.rows | Where-Object { $_.word -ne 'OK' }).Count | Should -Be 0
         @($s.check.rows | ForEach-Object { $_.label }) | Should -Contain 'Sign-in rules'
+        @($s.check.rows | Where-Object { $_.label -cmatch 'Microsoft\.|^[a-z-]+$' }).Count | Should -Be 0 -Because 'every kind has plain words'
         $s.check.mode_line | Should -Match '^Sign-in rules: test mode'
     }
     It 'your desktop: the card from stamp status, row by row, the device row saying whose device it is about; ready to connect' {
         (Start-UiAction -Ui $ui -Action 'status').Status | Should -Be 202
         $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
         $s.state | Should -Be 'ready'
-        $s.sentence | Should -Be 'Your secure desktop is ready.'
+        $s.sentence | Should -Be 'Your desktop is ready.'
         $s.button.action | Should -Be 'connect'
         $s.desktop.ready | Should -BeTrue
-        $s.desktop.rows.Count | Should -BeGreaterOrEqual 6
+        $s.desktop.rows.Count | Should -Be @((Get-StampData 'connect').card.rows).Count
+        @($s.desktop.rows | Where-Object { $_.id -eq 'policies' })[0].value | Should -Be 'on'   # stamp apply's last step put them on
         @($s.desktop.rows | Where-Object { $_.label -match 'about the desktop, not the PC in front of you' }).Count | Should -Be 1
-        @($s.desktop.rows | Where-Object { $_.id -eq 'device_rules' })[0].text | Should -Be 'Not checked yet: the device rules are in test mode'
+        @($s.desktop.rows | Where-Object { $_.id -eq 'device_rules' })[0].tone | Should -Be 'unknown'   # the fake device holds no answer; the policies are assigned, so it is not 'not checked yet'
         $s.texts.desktop.device_rules_note | Should -Be 'Device rules are about the stamped desktop, not the PC in front of you.'
     }
     It 'connect (<action>): says what it would open and opens nothing' -ForEach @(@{ action = 'connect'; calls = 1 }, @{ action = 'connect-web'; calls = 2 }) {

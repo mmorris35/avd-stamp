@@ -1,7 +1,7 @@
 {
   "comment": "The page (ui.ps1). Every label, order, colour word, state sentence, main button, allowed action, refusal text and pass-on rule the page uses is here; lib/ui/Server.ps1 and ui/ui.js hold none of their own. The page starts stamp.ps1 <verb> as a child process and shows what the verb wrote: its progress events, its read-back and its plan record. Trusted-path list: the server reads this file and data/confirmations.json, data/connect.json (reviewed pull request only), the operator's values file (state_dir and the keys under plan.settings), run files in state_dir (the operator), and the browser's two inputs: an action name from actions and a typed line. Nothing here is a tenant value.",
   "schema_version": 1,
-  "title": "Secure desktop",
+  "title": "Your desktop",
   "practice": {
     "banner": "Practice mode: made-up data. Nothing here touches a tenant",
     "title_prefix": "PRACTICE MODE: ",
@@ -37,6 +37,7 @@
     "plan": { "verb": "plan", "arguments": [], "title": "Making the plan", "state_while": "working", "proves_sign_in": true, "view": "plan" },
     "apply": { "verb": "apply", "arguments": [], "title": "Building", "state_while": "building", "expect_plan": true, "proves_sign_in": true, "view": "build", "build_kind": "build" },
     "readback": { "verb": "readback", "arguments": [], "title": "Checking what was built", "state_while": "working", "proves_sign_in": true, "view": "check" },
+    "workstation": { "verb": "workstation", "arguments": [], "title": "Putting the policies on the desktop", "state_while": "working", "then": "status", "proves_sign_in": true },
     "status": { "verb": "status", "arguments": [], "title": "Reading the desktop's status", "state_while": "working", "view": "card" },
     "status-timed": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "view": "card" },
     "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "proves_sign_in": true, "view": "card" },
@@ -53,16 +54,16 @@
     { "id": "remove", "title": "Remove" }
   ],
   "states": {
-    "comment": "The top of the page: one big sentence and one main button, by the current state. tone picks the icon and the word beside it (tones). button.action starts an action; button.screen only moves to a screen.",
+    "comment": "The top of the page: one big sentence and one main button, by the current state. The words never call the desktop secure: the sign-in rules are in test mode until stamp enforce, and the page has no way to know that they are on. tone picks the icon and the word beside it (tones). button.action starts an action; button.screen only moves to a screen.",
     "sign_in_first": { "sentence": "Start by signing in.", "tone": "info", "button": { "label": "Sign in", "action": "signin" }, "screen": "signin" },
     "nothing_built": { "sentence": "Nothing is built yet.", "tone": "info", "button": { "label": "Make a plan", "action": "plan" }, "screen": "plan" },
     "planned": { "sentence": "The plan is ready. Nothing is built yet.", "tone": "info", "button": { "label": "Look at the plan", "screen": "plan" }, "screen": "plan" },
     "working": { "sentence": "Working on it.", "tone": "working", "button": null, "screen": null },
     "confirm": { "sentence": "Waiting for you to confirm.", "tone": "ask", "button": null, "screen": null },
-    "building": { "sentence": "Building your secure desktop.", "tone": "working", "button": null, "screen": "build" },
-    "built": { "sentence": "Your secure desktop is built.", "tone": "ok", "button": { "label": "See your desktop", "screen": "desktop" }, "screen": "desktop" },
+    "building": { "sentence": "Building your desktop.", "tone": "working", "button": null, "screen": "build" },
+    "built": { "sentence": "Your desktop is built.", "tone": "ok", "button": { "label": "See your desktop", "screen": "desktop" }, "screen": "desktop" },
     "built_unfinished": { "sentence": "The last build did not finish.", "tone": "problem", "button": { "label": "Make a plan to finish it", "action": "plan" }, "screen": "plan" },
-    "ready": { "sentence": "Your secure desktop is ready.", "tone": "ok", "button": { "label": "Connect", "action": "connect" }, "screen": "desktop" },
+    "ready": { "sentence": "Your desktop is ready.", "tone": "ok", "button": { "label": "Connect", "action": "connect" }, "screen": "desktop" },
     "removing": { "sentence": "Removing what was built.", "tone": "working", "button": null, "screen": "remove" },
     "removed": { "sentence": "Everything the stamp built is gone.", "tone": "ok", "button": { "label": "Make a new plan", "action": "plan" }, "screen": "plan" },
     "problem": { "sentence": "It stopped with a problem.", "tone": "problem", "button": null, "screen": null }
@@ -152,7 +153,7 @@
   },
   "build": {
     "comment": "The owner's line: always the count from the plan's list, and beside it the plain name of the item it is on and how long that item has been running; when several run at once, the one that has run longest. stages turns a stage event's id into plain words by its start (first match wins). After the last event: still_working and a running clock.",
-    "about": "Building makes what the plan lists. It can take 20 minutes or more.",
+    "about": "Building makes what the plan lists. It takes about 15 to 20 minutes.",
     "need_plan": "Make a plan and look at it first. Building is offered only for a plan this window has shown.",
     "button": "Build it",
     "count_line": "{done} of {total} done",
@@ -166,7 +167,8 @@
       { "starts_with": "terraform init", "name": "Getting ready" },
       { "starts_with": "terraform plan", "name": "Working out the changes" },
       { "starts_with": "terraform show", "name": "Reading the changes" },
-      { "starts_with": "terraform apply", "name": "Making the changes" }
+      { "starts_with": "terraform apply", "name": "Making the changes" },
+      { "starts_with": "workstation", "name": "Everything is made. Putting the policies on the desktop (this can wait for the desktop to register)" }
     ],
     "stage_default": "Checking before it starts",
     "remove_count_line": "{done} removed so far",
@@ -196,6 +198,14 @@
       "stamp-resource-group": "Resource group",
       "state-resource-group": "Resource group for the stamp's own records",
       "state-storage-account": "Storage for the stamp's own records",
+      "Microsoft.DesktopVirtualization/hostPools": "Desktop pool",
+      "Microsoft.DesktopVirtualization/hostPools/sessionHosts": "Desktop registered with its pool",
+      "Microsoft.DesktopVirtualization/applicationGroups": "Desktop entry",
+      "Microsoft.DesktopVirtualization/workspaces": "Workspace",
+      "Microsoft.Compute/virtualMachines": "The desktop (virtual machine)",
+      "redirections": "What crosses between the PC and the desktop",
+      "encryption-at-host": "Disk encrypted at the host",
+      "device-group-member": "The desktop in its device group",
       "leftover-device": "Leftover device entries"
     },
     "test_mode_line": "Sign-in rules: test mode. They report what they would do and block nothing yet.",
@@ -222,7 +232,13 @@
       "Available": "ok", "NeedsAssistance": "warn", "Unavailable": "warn", "Shutdown": "info",
       "yours": "ok", "nobody": "warn", "someone-else": "problem",
       "not-checked": "info", "meets": "ok", "does-not-meet": "problem",
-      "on": "ok", "off": "warn"
+      "on": "ok", "off": "warn", "not-on": "warn",
+      "closed": "ok", "open": "warn", "changed": "problem",
+      "encrypted-at-host": "ok", "not-encrypted-at-host": "warn"
+    },
+    "row_buttons": {
+      "comment": "By row id, then by value word: a button beside a row whose text names a verb the page can start.",
+      "policies": { "not-on": { "label": "Put them on", "action": "workstation" } }
     },
     "opened": {
       "connect": "The desktop was opened on this PC.",
@@ -239,13 +255,13 @@
     "verify_title": "Result of the check"
   },
   "confirm": {
-    "comment": "A verb asks for a phrase by NAME (its confirm progress event). The page shows the prompt of that name from data/confirmations.json and the words to type, and sends back exactly what the person typed. button: ONLY for a phrase named here, a button may send the words; undo and the extra phrases are never here.",
+    "comment": "A verb asks for a phrase by NAME (its confirm progress event). The page shows the prompt of that name from data/confirmations.json and the words to type, and sends back exactly what the person typed. button: ONLY for a phrase named here, a button may send the words; undo and the extra phrases are never here. button_about is what the page says instead of the terminal's prompt, which points at lines the page does not show.",
     "title": "Please confirm",
     "type_line": "To go on, type exactly this and press Enter:",
     "send": "Send",
     "not_now": "Not now",
     "buttons": { "apply": "Yes, build it" },
-    "button_about": { "apply": "This builds what the plan above lists, in the tenant you are signed in to." },
+    "button_about": { "apply": "This builds what the plan lists, in the tenant you are signed in to." },
     "must_be_typed": "These words must be typed by you."
   },
   "log": {
@@ -306,6 +322,12 @@
       "profile-change-refused": { "message": "The profile in the values file is not the one that was built.", "next": "Remove what was built before changing the profile." },
       "emergency-group-missing": { "message": "The emergency access group was not found.", "next": "Run the emergency access setup (stamp breakglass) in a terminal." },
       "breakglass-missing": { "message": "The emergency access accounts are not set up.", "next": "Run the emergency access setup (stamp breakglass) in a terminal." },
+      "workstation-device-missing": { "message": "The desktop is built, but Microsoft Entra does not list it yet, so its policies are not on it.", "next": "Wait a few minutes with the desktop running, then try again.", "action": "workstation", "label": "Put the policies on" },
+      "workstation-device-ambiguous": { "message": "More than one device in the tenant has the desktop's name, so its policies were not put on.", "next": "Delete the old one in Microsoft Entra (Devices), then try again.", "action": "workstation", "label": "Put the policies on" },
+      "workstation-group-readback": { "message": "The desktop is not in its device group yet.", "next": "Wait a minute, then try again.", "action": "workstation", "label": "Put the policies on" },
+      "workstation-stopped": { "message": "The desktop is built, but putting its policies on stopped with an error.", "next": "Try again. If it stops again, see the log.", "action": "workstation", "label": "Put the policies on" },
+      "intune-assign-readback": { "message": "Not every device policy is on the desktop yet.", "next": "Wait a minute, then try again.", "action": "workstation", "label": "Put the policies on" },
+      "intune-settings-readback": { "message": "A device policy setting is not what the stamp expects. The desktop still works.", "next": "The log names the setting. Trying again does not help: report it." },
       "throttled": { "message": "Microsoft asked us to slow down.", "next": "Wait a minute and try again." }
     }
   }
