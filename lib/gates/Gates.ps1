@@ -73,7 +73,11 @@ function Assert-LicencesPresent {
     $have = Get-EnabledServicePlans -Graph $Graph -Rules $rules
     if ($have.skus -eq 0) { throw (New-Refusal 'licence-none' 'refused: subscribedSkus returned no SKU; the tenant holds no licence the stamp can check (data/gates.json licences)') }
     $required = @($rules.required_service_plans.Keys | Sort-Object)
-    $missing = @(foreach ($k in $required) { if (-not $have.plans.Contains($k)) { "$k ($($rules.required_service_plans[$k].name))" } })
+    $missing = @(foreach ($k in $required) {
+            $row = $rules.required_service_plans[$k]
+            $does = @($k) + @($(if ($row.ContainsKey('instead')) { $row.instead.plans.Keys | Sort-Object }))   # another plan that Microsoft accepts for the same thing
+            if (@($does | Where-Object { $have.plans.Contains($_) }).Count -eq 0) { "$($does -join ' or ') ($($row.name))" }
+        })
     if ($missing.Count -gt 0) {
         throw (New-Refusal 'licence-missing' "refused: no enabled SKU with units carries service plan(s) $($missing -join ', ') (data/gates.json licences.required_service_plans; $($have.skus) SKU(s) read)")
     }

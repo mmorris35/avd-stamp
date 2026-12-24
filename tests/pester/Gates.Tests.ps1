@@ -97,6 +97,18 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
         (Get-LatestReadback $w).refusal | Should -Be 'emergency-group-short'
         $r.output | Should -Match 'has 1 member\(s\), minimum 2'
     }
+    It 'Windows for the desktop: <plan> is enough' -ForEach @(@{ plan = 'WIN10_PRO_ENT_SUB' }, @{ plan = 'WINBIZ' }, @{ plan = 'WIN10_ENT_LOC_F1' }) {
+        Edit-FakeState { param($s) foreach ($p in $s.subscribed_skus[0].servicePlans) { if ($p.servicePlanName -eq 'WIN10_PRO_ENT_SUB') { $p.servicePlanName = $plan } } }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 0 -Because $r.output
+    }
+    It 'twin: none of the three refuses, and names all three' {
+        Edit-FakeState { param($s) $s.subscribed_skus[0].servicePlans = @($s.subscribed_skus[0].servicePlans | Where-Object { $_.servicePlanName -ne 'WIN10_PRO_ENT_SUB' }) }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'licence-missing'
+        ($r.output -replace '\s+', ' ') | Should -Match 'WIN10_PRO_ENT_SUB or WIN10_ENT_LOC_F1 or WINBIZ'
+    }
     It 'twin: the operator outside the stamp-admin group refuses by name' {
         Edit-FakeState { param($s) foreach ($g in $s.groups) { if ($g.id -eq '22222222-2222-2222-2222-222222222222') { $g.members = @() } } }
         $r = Invoke-Stamp -Verb plan -Values $w.values
@@ -145,6 +157,9 @@ Describe 'gate data (unit)' {
         $lic = $Gates.licences
         $lic.learn | Should -Match 'learn.microsoft.com'
         foreach ($k in $lic.required_service_plans.Keys) { $lic.required_service_plans[$k].service_plan_id | Should -Match '^[0-9a-f-]{36}$' }
+        $other = $lic.required_service_plans.WIN10_PRO_ENT_SUB.instead
+        $other.learn | Should -Match 'virtual-desktop/licensing'
+        foreach ($k in $other.plans.Keys) { $other.plans[$k].service_plan_id | Should -Match '^[0-9a-f-]{36}$' }
         foreach ($k in $lic.any_of_service_plans.plans.Keys) { $lic.any_of_service_plans.plans[$k].service_plan_id | Should -Match '^[0-9a-f-]{36}$' }
         $lic.any_of_service_plans.learn | Should -Match 'licensing-fundamentals'
         @($lic.any_of_service_plans.plans.Keys) | Should -Contain 'AAD_PREMIUM_P2'

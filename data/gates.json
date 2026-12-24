@@ -22,7 +22,14 @@
     "required_service_plans": {
       "AAD_PREMIUM": { "name": "Microsoft Entra ID P1", "service_plan_id": "41781fb2-bc02-4b7c-bd55-b576c07bb09d", "why": "Conditional Access (security-defaults Learn table: 'Required licenses: At least Microsoft Entra ID P1')" },
       "INTUNE_A": { "name": "Microsoft Intune Plan 1", "service_plan_id": "c1ec4a95-1f05-45b3-a911-aa3fa01094f5", "why": "Intune compliance and settings-catalog policies (modules/intune)" },
-      "WIN10_PRO_ENT_SUB": { "name": "Windows 10/11 Enterprise", "service_plan_id": "21b439ba-a0ca-424f-a6cc-52f954a5b111", "why": "the AVD session host image is Windows 11 Enterprise (data/avd.json images)" }
+      "WIN10_PRO_ENT_SUB": { "name": "Windows 10/11 Enterprise", "service_plan_id": "21b439ba-a0ca-424f-a6cc-52f954a5b111", "instead": {
+        "comment": "Any one of these does as well: Learn lists Microsoft 365 F3 and Business Premium beside E3 and E5 as licences for a Windows Enterprise session host on Azure Virtual Desktop, and they carry these plans.",
+        "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/licensing",
+        "plans": {
+          "WINBIZ": { "name": "Windows 10/11 Business, in Microsoft 365 Business Premium", "service_plan_id": "8e229017-d77b-43d5-9305-903395523b99" },
+          "WIN10_ENT_LOC_F1": { "name": "Windows 10 Enterprise E3 (Local Only), in Microsoft 365 F3", "service_plan_id": "e041597c-9c7f-4ed9-99b0-2663301576f7" }
+        }
+      }, "why": "the AVD session host image is Windows 11 Enterprise (data/avd.json images)" }
     },
     "any_of_service_plans": {
       "comment": "NB13 (design 18 precondition, J7 brief review N1): the break-glass permanent-GA read uses the PIM APIs roleAssignmentScheduleInstances and roleEligibilitySchedules. Learn id-governance/licensing-fundamentals: 'You need either Microsoft Entra ID Governance licenses or Microsoft Entra ID P2 licenses to use PIM and all of its settings.' One of these plans must be present, or the plan refuses by name.",
