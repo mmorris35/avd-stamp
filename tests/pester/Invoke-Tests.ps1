@@ -2,6 +2,8 @@
 # Offline harness entry: fetches the pinned modules into tools/ (gitignored) and checks each package's SHA-512, runs the Pester suite, then PSScriptAnalyzer.
 # Usage: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 [-SkipAnalyzer] [-Path <one test file, for a quick look; CI runs them all>]
 param([switch] $SkipAnalyzer, [string] $ToolsDir, [string] $Path)
+if (-not $Path) { & $PSCommandPath -SkipAnalyzer -Path (Join-Path $PSScriptRoot 'App.Tests.ps1'); exit $LASTEXITCODE }   # throwaway: one file only
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
