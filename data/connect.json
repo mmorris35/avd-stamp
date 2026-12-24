@@ -102,6 +102,8 @@
     "stop_minutes": 10,
     "start_minutes": 10,
     "ready_minutes": 10,
+    "steady_minutes": 4,
+    "steady_comment": "After a start, a ready word that stood this long without a break counts, even when the heartbeat did not move: the heartbeat of a session host that was not joined was seen to stand still (rehearsal, 2026-12-21), and nobody has measured a joined one yet. The log says which of the three proofs counted, with both heartbeats, so that the first live starts measure it.",
     "steps": {
       "settling": { "id": "desktop settling", "line": "power: the desktop is starting or stopping already; waiting until that is done" },
       "stopping": { "id": "desktop stopping", "line": "stop: asked Azure to turn the desktop off; waiting until it says deallocated" },
@@ -112,6 +114,11 @@
       "off": "stop: the desktop is off (deallocated). Azure charges nothing for the machine now; the disk still costs a little",
       "already_off": "stop: the desktop was off already (deallocated); nothing to do",
       "on": "start: the desktop runs and is ready",
+      "ready_by": {
+        "word": "start: ready after {seconds} s: the word was not ready first and is now (heartbeat before {before}, now {now})",
+        "heartbeat": "start: ready after {seconds} s: a new heartbeat (before {before}, now {now})",
+        "steady": "start: ready after {seconds} s: the word stood without a break; the heartbeat did not move (before {before}, now {now})"
+      },
       "already_on": "start: the desktop runs already; nothing to start"
     },
     "sessions": {

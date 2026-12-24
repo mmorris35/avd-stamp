@@ -271,19 +271,23 @@ function Invoke-StampWorkstation {
 function Invoke-WorkstationAfterApply {
     # The last step of stamp apply: after the record says applied, with the state account closed. If it stops, the desktop
     # still works: the data line says so and what to run, and the run ends as a named refusal (exit code 2).
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)][string] $StateDir)
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
     $current = Read-JsonFile (Join-Path $StateDir 'current.json')
     # stamp.ps1 -Progress: every resource is done by now and this step can wait for minutes, so it says that it has started.
     $progress = (Get-StampData 'terraform').progress
     Write-StampProgress -Kind ([string] $progress.stage_kind) -Id ([string] $progress.workstation_stage) -State started
-    try { Invoke-StampWorkstation -Clients $Clients -V $V -Readback $Readback -Current $current -StateDir $StateDir }
-    catch {
+    $lock = $null
+    try {
+        $lock = Lock-StateAccount -Account $Account -StateDir $StateDir   # a stop or another run must not start under it
+        Invoke-StampWorkstation -Clients $Clients -V $V -Readback $Readback -Current $current -StateDir $StateDir
+    } catch {
         Write-StampLog ([string] (Get-WorkstationRules).lines.after_apply_stopped)
         $ex = $_.Exception
         while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
-        if ($ex -is [StampRefusal]) { throw $ex }
+        # Another run took the lock between the build and this step: the build is done, so the name says that, not "wait".
+        if ($ex -is [StampRefusal] -and [string] $ex.Reason -cne 'state-run-in-progress') { throw $ex }
         throw (New-Refusal 'workstation-stopped' "refused: the workstation step stopped: $($ex.Message)")
-    }
+    } finally { if ($null -ne $lock) { $lock.Dispose() } }
 }
 
 function Invoke-WorkstationReadback {

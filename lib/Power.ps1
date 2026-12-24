@@ -129,19 +129,26 @@ function Invoke-StampStop {
 
 function Wait-DesktopReady {
     # After a start: Azure Virtual Desktop must say the desktop is ready, and mean THIS start. Right after a stop it can still
-    # say Available from before, so the word counts only once the heartbeat differs from the one read while the desktop was
-    # off (-Before), or once a word that is not ready has been read since then (-SeenNotReady).
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][string] $HostPoolId, [AllowNull()][AllowEmptyString()][string] $Before, [bool] $SeenNotReady)
+    # say Available from before, so the word counts only once one of three things is true: a word that is not ready has been
+    # read since the desktop was off (-SeenNotReady); the heartbeat differs from the one read while it was off (-Before; $null
+    # when nothing was read then, and the first one read here becomes the mark); or the word has stood without a break for
+    # steady_minutes, longer than an old word lasts. The third is there because a heartbeat has been seen to stand still.
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][string] $HostPoolId, [AllowNull()] $Before, [bool] $SeenNotReady)
     $rules = Get-PowerRules
     $ready = @((Get-ConnectRules).connect_ready.ready_statuses)
     $name = [string] (Get-StampData 'avd').session_host.vm_name
-    $waited = 0
+    $waited = 0; $since = $null
     while ($true) {
         $h = $null
         try { $h = $Clients.arm.GetSessionHost($HostPoolId, $name) } catch { Write-StampLog "desktop ready: $(Get-ReadFailure -ErrorRecord $_)" }
-        if ($null -ne $h) {
-            if ($ready -cnotcontains [string] $h.status) { $SeenNotReady = $true }
-            elseif ($SeenNotReady -or [string] $h.last_heartbeat -cne [string] $Before) { return }
+        if ($null -eq $h) { $since = $null }
+        elseif ($ready -cnotcontains [string] $h.status) { $SeenNotReady = $true; $since = $null }
+        else {
+            $beat = [string] $h.last_heartbeat
+            if ($null -eq $since) { $since = $waited }
+            $why = if ($SeenNotReady) { 'word' } elseif ($null -ne $Before -and $beat -cne [string] $Before) { 'heartbeat' } elseif ($waited - $since -ge 60 * [int] $rules.steady_minutes) { 'steady' } else { '' }
+            if ($why) { Write-StampLog ([string] $rules.lines.ready_by[$why]).Replace('{seconds}', [string] $waited).Replace('{before}', [string] $Before).Replace('{now}', $beat); return }
+            if ($null -eq $Before) { $Before = $beat }
         }
         if ($waited -ge 60 * [int] $rules.ready_minutes) { throw (New-Refusal 'desktop-ready-late' ([string] $rules.refusals.ready_late).Replace('{minutes}', [string] $rules.ready_minutes)) }
         $Clients.clock.Sleep([int] $rules.poll_seconds)
@@ -169,7 +176,7 @@ function Start-StampDesktop {
             else {
                 $sessionHost = $null
                 try { $sessionHost = $Clients.arm.GetSessionHost($ids.host_pool, [string] (Get-StampData 'avd').session_host.vm_name) } catch { Write-StampLog "desktop ready: $(Get-ReadFailure -ErrorRecord $_)" }
-                $before = if ($null -ne $sessionHost) { [string] $sessionHost.last_heartbeat } else { '' }
+                $before = if ($null -ne $sessionHost) { [string] $sessionHost.last_heartbeat } else { $null }
                 $notReady = ($null -ne $sessionHost -and @((Get-ConnectRules).connect_ready.ready_statuses) -cnotcontains [string] $sessionHost.status)
                 if (@($rules.off) -ccontains $word) {
                     Write-PowerStep -Step 'starting'

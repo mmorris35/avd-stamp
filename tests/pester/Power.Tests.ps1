@@ -158,13 +158,40 @@ Describe 'stamp start, and stamp connect on a desktop that is off' {
         (Invoke-Power stop).why | Should -Be ''
         $old = [string] (Read-FakeState).session_host.last_heartbeat
         (Read-FakeState).session_host.status | Should -Be 'Available'
-        Edit-FakeState { param($s) $s.host_keeps_word = $true }
-        (Invoke-Power connect).why | Should -Be 'desktop-ready-late'
-        @((Read-FakeState).launcher_calls).Count | Should -Be 0 -Because 'nothing says that this start is ready'
-        Reset-World -Power 'deallocated'
         Edit-FakeState { param($s) $s.host_reads = 0 }
-        (Invoke-Power connect).why | Should -Be ''
+        $r = Invoke-Power connect
+        $r.why | Should -Be ''; $r.log | Should -Match 'a new heartbeat'
         [string] (Read-FakeState).session_host.last_heartbeat | Should -Not -Be $old
+    }
+    It 'a heartbeat that stands still: "Available" counts after the minutes in data, not at once and not never' {
+        Reset-World -Power 'deallocated'
+        Edit-FakeState { param($s) $s.host_keeps_word = $true }
+        $r = Invoke-Power connect
+        $r.why | Should -Be ''; $r.log | Should -Match 'the heartbeat did not move'
+        Get-Slept | Should -BeGreaterOrEqual (60 * $Rules.steady_minutes)
+        Get-Slept | Should -BeLessThan (60 * $Rules.ready_minutes)
+        $Rules.steady_minutes | Should -BeLessThan $Rules.ready_minutes
+    }
+    It 'a read that fails in between starts those minutes again; a word that is not ready ends the doubt' {
+        $clients = New-FakeClients
+        $words = [System.Collections.Generic.Queue[string]]::new()
+        $clients.arm | Add-Member -Force ScriptMethod GetSessionHost { param($hostPoolId, $name) $null = $hostPoolId, $name; $w = $(if ($words.Count -gt 0) { $words.Dequeue() } else { 'Available' }); if ($w -eq 'fail') { throw 'fake: no answer' }; [ordered]@{ status = $w; last_heartbeat = 'old'; assigned_user = '' } }.GetNewClosure()
+        $polls = [int] (60 * $Rules.steady_minutes / $Rules.poll_seconds)
+        foreach ($i in 1..($polls - 1)) { $words.Enqueue('Available') }; $words.Enqueue('fail')
+        Wait-DesktopReady -Clients $clients -HostPoolId 'x' -Before 'old' -SeenNotReady $false
+        Get-Slept | Should -Be (2 * 60 * $Rules.steady_minutes)
+        Reset-World
+        foreach ($w in 'Available', 'Unavailable', 'Available') { $words.Enqueue($w) }
+        Wait-DesktopReady -Clients $clients -HostPoolId 'x' -Before 'old' -SeenNotReady $false
+        Get-Slept | Should -Be (2 * $Rules.poll_seconds)
+    }
+    It 'nothing could be read while the desktop was off: the first heartbeat after the start is only the mark, never the proof; twin: the next new one is' {
+        $clients = New-FakeClients
+        $beats = [System.Collections.Generic.Queue[string]]::new()
+        $clients.arm | Add-Member -Force ScriptMethod GetSessionHost { param($hostPoolId, $name) $null = $hostPoolId, $name; [ordered]@{ status = 'Available'; last_heartbeat = $(if ($beats.Count -gt 0) { $beats.Dequeue() } else { 'new' }); assigned_user = '' } }.GetNewClosure()
+        $beats.Enqueue('old'); $beats.Enqueue('old')
+        Wait-DesktopReady -Clients $clients -HostPoolId 'x' -Before $null -SeenNotReady $false
+        Get-Slept | Should -Be (2 * $Rules.poll_seconds)
     }
     It 'each wait is refused by its own name after its own time: it never runs; it runs and is never ready' {
         Edit-FakeState { param($s) $s.power_stuck = $true }
@@ -213,6 +240,14 @@ Describe 'the run lock: a stop or a start never overlaps a plan, an apply, an un
         (Invoke-Power stop).why | Should -Be ''
         $Seen | Should -Be 'state-run-in-progress' -Because "plan and apply take this same lock"
         { (Lock-StateAccount -Account ([string] $V.state_storage_account) -StateDir ([string] $V.state_dir)).Dispose() } | Should -Not -Throw
+    }
+    It 'another run takes the lock right after a build: the refusal says that the desktop is built' {
+        $lock = Lock-StateAccount -Account ([string] $V.state_storage_account) -StateDir ([string] $V.state_dir)
+        try {
+            $e = { Invoke-WorkstationAfterApply -Clients (New-FakeClients) -V $V -Readback (New-Readback -Verb apply -RunId ('0' * 12) -Clients 'fake') -Account ([string] $V.state_storage_account) -StateDir ([string] $V.state_dir) } | Should -Throw -PassThru
+            $e.Exception.Reason | Should -Be 'workstation-stopped'
+        } finally { $lock.Dispose() }
+        (Get-StampData 'ui').refusals.known['workstation-stopped'].message | Should -Match '^The desktop is built'
     }
     It 'connect to a desktop that runs needs no lock' {
         $lock = Lock-StateAccount -Account ([string] $V.state_storage_account) -StateDir ([string] $V.state_dir)

@@ -229,7 +229,7 @@ function Invoke-StampVerb {
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record
             } | Out-Null
             # The last step, after the state account is closed: the desktop's device into its group, the policies on it.
-            Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-WorkstationAfterApply -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir }
+            Invoke-WorkstationAfterApply -Clients $Clients -V $V -Readback $Readback -Account $account -StateDir $stateDir
         }
         'workstation' {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
