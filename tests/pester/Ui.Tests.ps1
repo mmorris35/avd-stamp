@@ -274,7 +274,7 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         $view = { param($Changes, [bool] $Lost) Get-UiPlanView -Session @{ values_path = '/none'; plan = @{ run_id = 'x'; shown = $false; desktop_lost = $Lost; changes = @($Changes) } } }
         $vm = 'module.avd.azurerm_windows_virtual_machine.session_host'
         $v = & $view @(@{ address = $vm; action = 'replace' }, @{ address = 'module.avd.azurerm_subnet.x'; action = 'create' }) $true
-        $v.line | Should -Be 'This plan will make or change 1 things.'
+        $v.line | Should -Be 'This plan will make or change 1 thing.'
         (@($v.groups | ForEach-Object { [int] $_.count }) | Measure-Object -Sum).Sum | Should -Be 1 -Because 'the groups add up to the number'
         $v.warning | Should -Be 'This replaces your desktop. Everything on it is deleted.'
         $v.build_label | Should -Be 'Go on without this desktop'
@@ -285,6 +285,14 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         $u.warning | Should -Be ''
         $u.build_label | Should -Be 'Build it'
         @($u.removals | ForEach-Object { "$($_.word), $($_.tone)" }) | Should -Be @('Swapped for a new one, info')
+        # three sign-in rules go and one other comes: three deletes, no swap
+        $ca = 'module.ca.azuread_conditional_access_policy.this'
+        $r = & $view @(@{ address = "$ca[`"a`"]"; action = 'delete' }, @{ address = "$ca[`"b`"]"; action = 'delete' }, @{ address = "$ca[`"c`"]"; action = 'delete' }, @{ address = "$ca[`"d`"]"; action = 'create' }) $false
+        @($r.removals | ForEach-Object { "$($_.word), $($_.tone)" }) | Should -Be @('Deleted, warn', 'Deleted, warn', 'Deleted, warn')
+        # a rule that goes is named by what it does; every rule has such a name
+        $n = & $view @(@{ address = "$ca[`"mfa-all-users`"]"; action = 'delete' }) $false
+        $n.removals[0].label | Should -Be 'Sign-in rule: everyone needs MFA'
+        foreach ($t in (Get-StampData 'ca-templates').templates.Values) { [string] $t.plain_name | Should -Not -BeNullOrEmpty }
         # a delete that nothing makes again
         @((& $view @(@{ address = 'module.ca.azuread_conditional_access_policy.x'; action = 'delete' }) $false).removals)[0].tone | Should -Be 'warn'
     }
@@ -515,6 +523,8 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s.state | Should -Be 'planned'
         $s.note | Should -Be 'Nothing was confirmed, so nothing was done.'
         $s.problem | Should -BeNullOrEmpty
+        $s.build | Should -BeNullOrEmpty -Because 'nothing was built, so the Build screen offers the plan again'
+        $s.can_build | Should -BeTrue
     }
     It 'build: "Yes, build it" is a button for apply only; then the count from the plan''s list, the item it is on and its time, filling in to the end' {
         (Start-UiAction -Ui $ui -Action 'apply').Status | Should -Be 202
@@ -577,7 +587,9 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($s.plan.groups).Count | Should -Be 0
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.tf_replace = @() }
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].plan.line | Should -Be 'This plan changes nothing: everything is already built.'
+        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s.plan.line | Should -Be 'This plan changes nothing: everything is already built.'
+        $s.build | Should -BeNullOrEmpty
     }
     It 'connect (<action>): says what it would open and opens nothing' -ForEach @(@{ action = 'connect'; calls = 1 }, @{ action = 'connect-web'; calls = 2 }) {
         (Start-UiAction -Ui $ui -Action $action).Status | Should -Be 202

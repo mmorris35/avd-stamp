@@ -130,16 +130,21 @@ function Get-UiPlanView {
     }
     if ($null -eq $Session.plan) { return [ordered]@{ made = $false; settings = @($settings) } }
     $items = @(Get-UiNamedItems -Addresses @($Session.plan.changes | ForEach-Object { [string] $_.address }))
-    # A delete or a replace is a line of its own, never inside the number; a delete that the same plan makes again under
-    # another key is a swap.
+    # A delete or a replace is a line of its own, never inside the number. A delete is a swap only for a resource that data
+    # names (plan.swappable), and only when the same plan makes it again.
     $removals = @(); $kept = @()
     $bare = { param([string] $Address) $Address -replace '\[[^\]]*\]$', '' }
     $made = @($Session.plan.changes | Where-Object { [string] $_.action -eq 'create' } | ForEach-Object { & $bare ([string] $_.address) })
     for ($i = 0; $i -lt $items.Count; $i++) {
         $change = @($Session.plan.changes)[$i]
         if (-not $d.removal_actions.ContainsKey([string] $change.action)) { $kept += , $items[$i]; continue }
-        $row = $(if ([string] $change.action -eq 'delete' -and (& $bare ([string] $change.address)) -in $made) { $d.swapped } else { $d.removal_actions[[string] $change.action] })
-        $removals += , ([ordered]@{ label = [string] $items[$i].name; word = [string] $row.word; tone = [string] $row.tone })
+        $row = $(if ([string] $change.action -eq 'delete' -and (& $bare ([string] $change.address)) -cin @($d.swappable) -and (& $bare ([string] $change.address)) -cin $made) { $d.swapped } else { $d.removal_actions[[string] $change.action] })
+        $label = [string] $items[$i].name
+        if ((& $bare ([string] $change.address)) -ceq [string] $d.rule_address -and [string] $change.address -match '\["([^"]+)"\]$') {
+            $rules = (Get-StampData 'ca-templates').templates
+            if ($rules.ContainsKey($Matches[1])) { $label = ([string] $d.rule_line).Replace('{name}', [string] $rules[$Matches[1]].plain_name) }
+        }
+        $removals += , ([ordered]@{ label = $label; word = [string] $row.word; tone = [string] $row.tone })
     }
     $groups = @(foreach ($g in @($d.groups)) {
             $n = @($kept | Where-Object { $_.group -eq [string] $g.id }).Count
@@ -149,7 +154,7 @@ function Get-UiPlanView {
     $lost = [bool] $Session.plan.desktop_lost
     # D4: Build is offered only for a plan this page has shown. 'Shown' means that it was in an answer to the page.
     $Session.plan.shown = $true
-    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{total}', [string] $total) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
+    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); line = $(if ($total -eq 1) { [string] $d.count_line_one } elseif ($total -gt 0) { ([string] $d.count_line).Replace('{total}', [string] $total) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
 }
 
 function Get-UiBuildView {
@@ -473,6 +478,7 @@ function Complete-UiRun {
     switch ([string] $Run.view) {
         'plan' {
             $Session.plan = $null
+            if ($result -eq 'ok') { $Session.build = $null }   # the Build screen is about the new plan now
             $record = Join-Path $Session.state_dir 'plans' "plan-$runId.json"
             if ($result -eq 'ok' -and (Test-Path -LiteralPath $record -PathType Leaf)) {
                 $plan = Read-JsonFile $record
@@ -480,7 +486,9 @@ function Complete-UiRun {
             }
         }
         'build' {
-            $Session.build = @{ kind = $Run.build_kind; running = $false; result = $result; planned = @($Run.planned); replaced = @($Run.replaced); events = $events }
+            # A run that changed nothing (a no at the confirmation, a refusal before the first item) leaves no list behind.
+            $Session.build = $null
+            if (@($events | Where-Object { [string] $_.kind -eq 'resource' }).Count -gt 0) { $Session.build = @{ kind = $Run.build_kind; running = $false; result = $result; planned = @($Run.planned); replaced = @($Run.replaced); events = $events } }
             $Session.card = $null
             if ($result -eq 'ok') { $Session.plan = $null; $Session.check = $null; if ($Run.build_kind -eq 'remove') { $Session.verify = $null } }
         }
