@@ -42,7 +42,15 @@ function Invoke-Undo {
     $toRevert = @($policies | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     # With nothing to revert the stage is not run: it would first create whatever a failed apply never made, and fail again there.
     if ($toRevert.Count -gt 0) {
-        $reverted = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), (Get-CaEnforcedTerraformVariables -Enforced $false))
+        try { $reverted = $Clients.terraform.Apply([string] $Current.applied_run_id, @(Get-CaStateStage), (Get-CaEnforcedTerraformVariables -Enforced $false)) }
+        catch {
+            # The person learns what protects the tenant right now, read again, before the cause. A read that fails says so.
+            $on = 'an unknown number'; $total = $policies.Count; $sd = 'not known'
+            try { $live = @(Get-StampCaPolicies -Graph $graph); $total = $live.Count; $on = [string] @($live | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly }).Count } catch { Write-Debug 'the sign-in rules could not be read again' }
+            try { $sd = $(if (Get-SingletonCurrentValue -Graph $graph -Def (Get-StampData 'singletons').singletons.securityDefaults) { 'on' } else { 'off' }) } catch { Write-Debug 'Security Defaults could not be read' }
+            Write-StampLog ([string] $gates.undo.revert_failed_line).Replace('{on}', $on).Replace('{total}', [string] $total).Replace('{security_defaults}', $sd)
+            throw
+        }
         $Readback.counts.resources_changed = [int] $reverted.resources_changed
     }
     $after = @(Get-StampCaPolicies -Graph $graph)
