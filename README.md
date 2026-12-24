@@ -243,6 +243,16 @@ Single sign-on to the desktop needs Windows Cloud Login turned on for the tenant
 
 The first stamped desktop was opened on 2026-12-23. [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
 
+## Putting a program on the desktop
+
+`stamp app -Msi <path> -Sha256 <hash>` puts one program on the desktop through Intune, and the same command with a newer MSI updates it in place. `stamp app -Remove` takes it off again, and `stamp app` alone looks. It works for any MSI made for the whole machine; a per-user one is refused, because Intune installs under SYSTEM.
+
+- **What it does.** It compares the file with the sha256 you give, reads name, publisher and version from the MSI, shows them with the group it goes to, and asks once. Then it uploads the file to Intune as a Win32 app and assigns it as required to the stamp's device group, and to nothing else. An update changes content, version and detection rule in one step, so the old version stays in place until the new one is complete.
+- **When it is done.** Only when the desktop itself lists that version. The Intune agent looks for new programs about once an hour and after a restart; the stamp offers a restart as a question of its own. The wait can end before the program arrives: then `stamp app` looks again later.
+- **Who does it.** The stamp identity, with the Intune and Azure rights it already has. The file is encrypted in memory before the upload; no token of the stamp goes to the upload address.
+- **What it leaves alone.** An app without the stamp's mark in its notes, and an app that somebody assigned to anything else: refused by name, never changed.
+- `stamp undo` takes these programs out of Intune, so that none lands on the next desktop.
+
 ## Watching a run
 
 `stamp <verb> -Progress <file>` appends one JSON object per line to the file while the verb runs: `utc`, `kind`, `id`, `state` (`started`, `working`, `done`, `failed`) and `seconds`.

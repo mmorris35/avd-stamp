@@ -1,0 +1,115 @@
+{
+  "comment": "stamp app: puts ONE program, given as an MSI, on the stamp's desktop through Intune, updates it and takes it off again (lib/App.ps1). The program is a Win32 app (win32LobApp) assigned as required to the stamp's device group and to nothing else. Its name, publisher and version are read from the MSI; nothing about any program stands here. Trusted-path list: this file and data/confirmations.json (reviewed pull request only), the MSI and its sha256 (the operator), the values file (device_group_id, resource_group_name), Graph and ARM answers (the tenant).",
+  "schema_version": 1,
+  "mark": "Put here by avd-stamp",
+  "mark_comment": "The first words of the app's notes in Intune, followed by the sha256 of the MSI. An app is the stamp's only when its notes begin with this mark; which program it is, is decided by the MSI's UpgradeCode, never by a name.",
+  "notes": "{mark}. MSI sha256 {sha256}",
+  "msi": {
+    "comment": "What the MSI must be. ALLUSERS=1 (for the whole machine): Intune installs it under SYSTEM, and a per-user or a dual one lands in the wrong place. Windows Installer compares the first three numbers of a version only.",
+    "learn": "https://learn.microsoft.com/en-us/windows/win32/msi/allusers (ALLUSERS=1 per-machine, 2 dual, not set per-user); https://learn.microsoft.com/en-us/windows/win32/msi/productversion (Windows Installer uses only the first three fields)",
+    "max_mb": 500,
+    "properties": ["ProductName", "Manufacturer", "ProductVersion", "ProductCode", "UpgradeCode", "ALLUSERS", "MSIINSTALLPERUSER"],
+    "version_pattern": "^\\d{1,3}\\.\\d{1,3}\\.\\d{1,5}(\\.\\d{1,5})?$",
+    "text_max": 120
+  },
+  "package": {
+    "comment": "The content Intune takes: a zip that holds the MSI under a fixed name, encrypted as Microsoft's own sample does it (ProfileVersion1: HMAC-SHA256 over IV and cipher text, then the IV, then AES-256-CBC). Built in memory from the bytes whose sha256 was compared: nothing is written to a disk, and the keys go to Intune only.",
+    "learn": "https://github.com/microsoft/mggraph-intune-samples/blob/main/LOB_Application/Win32_Application_Add.ps1 and macOS_Application_PKG_Add.ps1 (EncryptFile), linked from https://learn.microsoft.com/en-us/graph/api/resources/intune-apps-fileencryptioninfo",
+    "setup_file": "package.msi",
+    "file_name": "IntunePackage.intunewin",
+    "profile": "ProfileVersion1",
+    "digest": "SHA256",
+    "block_mb": 4
+  },
+  "app": {
+    "comment": "The parts of the win32LobApp body that are the same for every program. {setup_file} and {product_code} are filled in by the stamp.",
+    "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-win32lobapp-create?view=graph-rest-1.0",
+    "odata_type": "#microsoft.graph.win32LobApp",
+    "description": "Put on this desktop by avd-stamp.",
+    "install": "msiexec /i \"{setup_file}\" /qn /norestart",
+    "uninstall": "msiexec /x \"{product_code}\" /qn /norestart",
+    "architectures": "x64",
+    "minimum_windows": "Windows11_22H2",
+    "run_as": "system",
+    "restart": "suppress",
+    "return_codes": [
+      { "returnCode": 0, "type": "success" },
+      { "returnCode": 1707, "type": "success" },
+      { "returnCode": 3010, "type": "softReboot" },
+      { "returnCode": 1641, "type": "hardReboot" },
+      { "returnCode": 1618, "type": "retry" }
+    ],
+    "published": "published",
+    "intent": "required",
+    "uninstall_intent": "uninstall"
+  },
+  "waits": {
+    "comment": "poll_seconds and the limit of each wait. file: Intune prepares the upload address and checks the uploaded file. installed: the Intune agent on the desktop looks for new programs about every hour and when the desktop restarts (Learn), so this wait is longer than an hour. look: the time between two looks at the desktop.",
+    "learn": "https://learn.microsoft.com/en-us/intune/intune-service/apps/apps-win32-app-management (the agent checks for new Win32 app assignments every hour and when the service or the device restarts)",
+    "poll_seconds": 5,
+    "file_minutes": 10,
+    "publish_minutes": 10,
+    "look_seconds": 120,
+    "installed_minutes": 90
+  },
+  "file_states": { "address": "azureStorageUriRequestSuccess", "address_wait": "azureStorageUriRequestPending", "commit": "commitFileSuccess", "commit_wait": "commitFilePending" },
+  "look": {
+    "comment": "The one read-only script the stamp runs on the desktop: the version Windows itself lists for the product code. Its one argument is the product code, checked to be a GUID. The answer is one line that begins with prefix.",
+    "learn": "https://learn.microsoft.com/en-us/windows/win32/msi/uninstall-registry-key (HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{ProductCode}, DisplayVersion)",
+    "prefix": "stamp-app:",
+    "none": "none",
+    "script": [
+      "$v = 'none'",
+      "foreach ($r in 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall') { $k = \"$r\\{product_code}\"; if (Test-Path -LiteralPath $k) { $v = [string] (Get-ItemProperty -LiteralPath $k).DisplayVersion } }",
+      "\"stamp-app:$v\""
+    ]
+  },
+  "steps": {
+    "uploading": { "id": "app uploading", "line": "app: sending the program to Intune" },
+    "assigning": { "id": "app assigning", "line": "app: giving it to the stamp's desktop" },
+    "restarting": { "id": "app restarting", "line": "app: restarting the desktop" },
+    "installing": { "id": "app installing", "line": "app: waiting until the desktop has it; this can take more than an hour, and closing this window changes nothing in Intune" },
+    "removing": { "id": "app removing", "line": "app: waiting until the program is off the desktop; this can take more than an hour" }
+  },
+  "lines": {
+    "msi": "app: {name} {version} by {publisher}, {mb} MB, sha256 {sha256}",
+    "new": "app: not in Intune yet; it will be added",
+    "update": "app: version {old} is in Intune; it will become {version}",
+    "unfinished": "app: an earlier try did not finish; it is completed now",
+    "same": "app: this version is in Intune already, and it is the same file",
+    "group": "app: it goes to the stamp's device group and nowhere else; devices in that group: {count}",
+    "assigned": "app: assigned to the stamp's device group",
+    "not_yet": "app: not on the desktop yet ({value}), after {minutes} of {cap} minutes",
+    "installed": "app: {name} {version} is on the desktop (read on the desktop itself)",
+    "no_restart": "app: no restart; the desktop looks for new programs about once an hour",
+    "none": "app: the stamp has put no program on the desktop",
+    "removed": "app: {name} is off the desktop and gone from Intune",
+    "undo": "undo: {count} program(s) the stamp put into Intune deleted there, so that none lands on the next desktop"
+  },
+  "refusals": {
+    "arguments": "refused: stamp app needs -Msi <path> and -Sha256 <hash>, or -Remove, or nothing (to look)",
+    "file": "refused: there is no such MSI file, or it is larger than {max} MB",
+    "sha": "refused: the file's sha256 is {got}, not the one that was given; nothing was changed",
+    "sha_shape": "refused: -Sha256 is not 64 hexadecimal characters",
+    "windows": "refused: an MSI can only be read on Windows",
+    "unreadable": "refused: the file could not be read as an MSI",
+    "field": "refused: the MSI's {field} is missing or has a form that can't be used",
+    "per_machine": "refused: this MSI is not made for the whole machine (ALLUSERS must be 1 and MSIINSTALLPERUSER must not be set); Intune installs it under SYSTEM",
+    "ambiguous": "refused: {count} programs in Intune carry the stamp's mark for this MSI, so none is touched",
+    "which": "refused: {count} programs in Intune carry the stamp's mark; name the one to remove with -Msi and -Sha256",
+    "older": "refused: version {old} is in Intune, and {version} is not newer",
+    "same_version": "refused: Intune holds version {version} already, but from another file; a changed program needs a new version number",
+    "product_code": "refused: the new version has the same product code as the old one, so Windows would not update it in place",
+    "foreign_assignment": "refused: the program is assigned to something else than the stamp's device group; the stamp doesn't change that. Look at it in Intune",
+    "group_empty": "refused: the stamp's desktop is not in its device group yet; run stamp workstation first",
+    "off": "refused: the desktop is not running (Power: {value}); a program is put on a running desktop. Start it first",
+    "upload_host": "refused: Intune gave an upload address that is not an https address of Azure Storage",
+    "file_state": "refused: Intune answered '{state}' while the file was {what}",
+    "file_late": "refused: Intune did not finish within {minutes} minutes while the file was {what}; run the same command again",
+    "publish_late": "refused: Intune took the file but did not publish the program within {minutes} minutes; run the same command again",
+    "assign_readback": "refused: the assignment does not read back as asked",
+    "look": "refused: the look at the desktop gave no answer that can be read",
+    "installed_late": "refused: the program is assigned, but it is not on the desktop after {minutes} minutes; it may still come. Run stamp app again to look",
+    "removed_late": "refused: the program is still on the desktop after {minutes} minutes; it may still go. Run stamp app -Remove again"
+  }
+}

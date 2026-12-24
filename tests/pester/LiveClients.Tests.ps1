@@ -146,7 +146,7 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
     }
     It 'a live set built without values shows its surface and refuses by name on the first call that needs a value, before any request' {
         $set = New-LiveSet -Values @{}
-        @((Get-MethodSurface $set.clients.arm).Keys | Sort-Object) | Should -Be @('DeallocateVirtualMachine', 'GetDesktopObjectId', 'GetHostPoolRdpProperties', 'GetSessionHost', 'GetVirtualMachine', 'GetWorkspaceObjectId', 'ListStampResources', 'ListUserSessionStates', 'StartVirtualMachine')
+        @((Get-MethodSurface $set.clients.arm).Keys | Sort-Object) | Should -Be @('DeallocateVirtualMachine', 'GetDesktopObjectId', 'GetHostPoolRdpProperties', 'GetSessionHost', 'GetVirtualMachine', 'GetWorkspaceObjectId', 'ListStampResources', 'ListUserSessionStates', 'ReadInstalledVersion', 'RestartVirtualMachine', 'StartVirtualMachine')
         Get-RefusalReason { $set.clients.arm.ListStampResources('rg-stamp-example', 'stamp') } | Should -Be 'values-missing-key'
         Get-RefusalReason { $set.clients.graph.ListSubscribedSkus() } | Should -Be 'values-missing-key'
         $set.transport.Calls.Count | Should -Be 0

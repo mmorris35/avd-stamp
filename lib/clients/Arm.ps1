@@ -57,12 +57,20 @@ function New-ArmClientRequest {
             $path = ([string] $call.path).Replace('{subscription_id}', $sub.ToLowerInvariant()).Replace('{rg}', $rg).Replace('{tag}', $tag).Replace(' ', '%20')
             return New-LiveRequest -Method 'GET' -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM ListStampResources $rg"
         }
-        { $_ -in @('GetVirtualMachine', 'DeallocateVirtualMachine', 'StartVirtualMachine', 'ListUserSessions', 'GetSessionHost', 'GetDesktop', 'GetWorkspace', 'GetHostPool') } {
+        { $_ -in @('GetVirtualMachine', 'DeallocateVirtualMachine', 'StartVirtualMachine', 'RestartVirtualMachine', 'ListUserSessions', 'GetSessionHost', 'GetDesktop', 'GetWorkspace', 'GetHostPool') } {
             # One call on one resource, with the method data names and no body, by the ARM id the stamp-tagged listing returned (and, for a child, the data or VM name).
             $id = Test-ArmResourceId -Id ([string] $Arguments.id) -Type ([string] $call.resource_type)
             $path = ([string] $call.path).Replace('{id}', $id)
             if ($path.Contains('{name}')) { $path = $path.Replace('{name}', (Test-ArmName ([string] $Arguments.name) 'resource name')) }
             return New-LiveRequest -Method ([string] $call.method) -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM $Name"
+        }
+        'RunCommand' {
+            # The one script that can go out is data/app.json look.script, with a product code that is a GUID.
+            $id = Test-ArmResourceId -Id ([string] $Arguments.id) -Type ([string] $call.resource_type)
+            if (-not (Test-Guid ([string] $Arguments.productCode))) { throw (New-Refusal 'app-look' ([string] (Get-StampData 'app').refusals.look)) }
+            $code = ([guid] [string] $Arguments.productCode).ToString('B').ToUpperInvariant()
+            $body = [ordered]@{ commandId = [string] $call.command_id; script = @((Get-StampData 'app').look.script | ForEach-Object { ([string] $_).Replace('{product_code}', $code) }) }
+            return New-LiveRequest -Method 'POST' -Url (New-ArmUrl (([string] $call.path).Replace('{id}', $id)) $call.api_version) -Body ($body | ConvertTo-Json -Compress) -Resource 'arm' -What 'ARM RunCommand'
         }
         default { throw (New-Refusal 'arm-call-unknown' "refused: '$Name' is listed in data but New-ArmClientRequest does not build it") }
     }
@@ -89,6 +97,26 @@ function New-LiveArmClient {
     # state afterwards.
     $arm | Add-Member ScriptMethod DeallocateVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'DeallocateVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
     $arm | Add-Member ScriptMethod StartVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'StartVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
+    $arm | Add-Member ScriptMethod RestartVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'RestartVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
+    # stamp app: the version Windows on the desktop lists for a product code, 'none', or a refusal. Azure answers 202 with an
+    # address on its own host that answers 202 until the script has run.
+    $arm | Add-Member ScriptMethod ReadInstalledVersion { param($vmId, $productCode)
+        $look = (Get-StampData 'app')
+        $call = (Get-LiveClientRules).arm.calls.RunCommand
+        $request = New-ArmClientRequest -Name 'RunCommand' -Values $this.Values -Arguments @{ id = $vmId; productCode = $productCode }
+        $r = Send-LiveRequest -Client $this.Transport -Request $request
+        $waited = 0
+        while ([int] $r.status -eq 202) {
+            $where = Get-LiveResponseHeader -Response $r -Name 'Location'
+            if ($where) { $next = [string] $where }
+            if (-not (Get-Variable -Name next -ErrorAction SilentlyContinue) -or -not (Test-LiveSameAuthority -Url $request.url -Link $next) -or $waited -ge 60 * [int] $call.poll_minutes) { throw (New-Refusal 'app-look' ([string] $look.refusals.look)) }
+            & $this.Transport.Sleeper ([int] $call.poll_seconds); $waited += [int] $call.poll_seconds
+            $r = Send-LiveRequest -Client $this.Transport -Request (New-LiveRequest -Method 'GET' -Url $next -Resource 'arm' -What 'ARM RunCommand (result)')
+        }
+        $text = @(@(Get-LiveField (ConvertFrom-LiveJson -Response $r -What 'ARM RunCommand') 'value') | ForEach-Object { [string] (Get-LiveField $_ 'message') }) -join "`n"
+        $line = @($text -split "`r?`n" | Where-Object { $_.StartsWith([string] $look.look.prefix, [System.StringComparison]::Ordinal) })
+        if ($line.Count -ne 1) { throw (New-Refusal 'app-look' ([string] $look.refusals.look)) }
+        $line[0].Substring(([string] $look.look.prefix).Length).Trim() }
     # The state word of every session on the host pool's desktop, and nothing else of it.
     $arm | Add-Member ScriptMethod ListUserSessionStates { param($hostPoolId)
         @(Invoke-LivePagedList -Client $this.Transport -Request (New-ArmClientRequest -Name 'ListUserSessions' -Values $this.Values -Arguments @{ id = $hostPoolId }) | ForEach-Object { [string] (Get-LiveField (Get-LiveField $_ 'properties') 'sessionState') }) }

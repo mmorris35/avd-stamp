@@ -113,6 +113,76 @@
     },
     "directory_object_template": "https://graph.microsoft.com/v1.0/directoryObjects/{id}"
   },
+  "apps": {
+    "comment": "The Intune apps client (lib/clients/Apps.ps1) for stamp app: the stamp identity, with DeviceManagementApps.ReadWrite.All, which it holds already. {id} is the app's GUID; {version} and {file} are what Intune returned. blob: the two Azure Storage calls to the upload address Intune gives. That address carries its own short-lived right to write one file, so no token of ours is sent there, it is never logged, and only an https address under one of the host suffixes is used.",
+    "api_version": "v1.0",
+    "calls": {
+      "List": {
+        "method": "GET",
+        "path": "/deviceAppManagement/mobileApps?$filter=isof('microsoft.graph.win32LobApp')",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileapp-list?view=graph-rest-1.0"
+      },
+      "Get": {
+        "method": "GET",
+        "path": "/deviceAppManagement/mobileApps/{id}",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-win32lobapp-get?view=graph-rest-1.0"
+      },
+      "Create": {
+        "method": "POST",
+        "path": "/deviceAppManagement/mobileApps",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-win32lobapp-create?view=graph-rest-1.0 (201)"
+      },
+      "Update": {
+        "method": "PATCH",
+        "path": "/deviceAppManagement/mobileApps/{id}",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-win32lobapp-update?view=graph-rest-1.0"
+      },
+      "Delete": {
+        "method": "DELETE",
+        "path": "/deviceAppManagement/mobileApps/{id}",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-win32lobapp-delete?view=graph-rest-1.0 (204)"
+      },
+      "ListAssignments": {
+        "method": "GET",
+        "path": "/deviceAppManagement/mobileApps/{id}/assignments",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileappassignment-list?view=graph-rest-1.0"
+      },
+      "Assign": {
+        "method": "POST",
+        "path": "/deviceAppManagement/mobileApps/{id}/assign",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileapp-assign?view=graph-rest-1.0 (204; the set given replaces the set there is)"
+      },
+      "CreateVersion": {
+        "method": "POST",
+        "path": "/deviceAppManagement/mobileApps/{id}/microsoft.graph.win32LobApp/contentVersions",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileappcontent-create?view=graph-rest-1.0"
+      },
+      "CreateFile": {
+        "method": "POST",
+        "path": "/deviceAppManagement/mobileApps/{id}/microsoft.graph.win32LobApp/contentVersions/{version}/files",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileappcontentfile-create?view=graph-rest-1.0"
+      },
+      "GetFile": {
+        "method": "GET",
+        "path": "/deviceAppManagement/mobileApps/{id}/microsoft.graph.win32LobApp/contentVersions/{version}/files/{file}",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileappcontentfile-get?view=graph-rest-1.0 (uploadState, azureStorageUri)"
+      },
+      "CommitFile": {
+        "method": "POST",
+        "path": "/deviceAppManagement/mobileApps/{id}/microsoft.graph.win32LobApp/contentVersions/{version}/files/{file}/commit",
+        "learn": "https://learn.microsoft.com/en-us/graph/api/intune-apps-mobileappcontentfile-commit?view=graph-rest-1.0"
+      }
+    },
+    "blob": {
+      "host_suffixes": [
+        ".blob.core.windows.net",
+        ".blob.storage.azure.net"
+      ],
+      "block": "&comp=block&blockid={block}",
+      "list": "&comp=blocklist",
+      "learn": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-block and https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list (201)"
+    }
+  },
   "arm": {
     "base_url": "https://management.azure.com",
     "calls": {
@@ -133,6 +203,25 @@
         "api_version": "2024-07-01",
         "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/start?view=rest-compute-2024-07-01 (200 or 202; no body)",
         "why": "stamp start, and stamp connect when the desktop is off"
+      },
+      "RestartVirtualMachine": {
+        "method": "POST",
+        "path": "{id}/restart",
+        "resource_type": "Microsoft.Compute/virtualMachines",
+        "api_version": "2024-07-01",
+        "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/restart?view=rest-compute-2024-07-01 (200 or 202; no body)",
+        "why": "stamp app, only after the person said yes to it"
+      },
+      "RunCommand": {
+        "method": "POST",
+        "path": "{id}/runCommand",
+        "resource_type": "Microsoft.Compute/virtualMachines",
+        "api_version": "2024-07-01",
+        "command_id": "RunPowerShellScript",
+        "poll_seconds": 5,
+        "poll_minutes": 5,
+        "learn": "https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/run-command?view=rest-compute-2024-07-01 (200 with the result, or 202 with a Location that answers 202 until the result is there)",
+        "why": "stamp app: the version of the program on the desktop. The script is the read-only one in data/app.json look, and no other can be given"
       },
       "ListUserSessions": {
         "method": "GET",
