@@ -14,7 +14,7 @@
     "learn": "https://learn.microsoft.com/en-us/cli/azure/account?view=azure-cli-latest#az-account-show"
   },
   "licences": {
-    "comment": "Design 9: a missing licence plan is a named refusal. Read from GET /subscribedSkus (application permission Organization.Read.All, already in data/identity-permissions.json). A plan counts only when a SKU with capabilityStatus 'Enabled' and prepaidUnits.enabled > 0 carries it with provisioningStatus 'Success'. Service plan names (String IDs) from the licensing CSV linked from the Learn page, read 2026-12-21.",
+    "comment": "Design 9: a missing licence plan is a named refusal. Read from GET /subscribedSkus (application permission Organization.Read.All, already in data/identity-permissions.json). A plan counts only when a SKU with capabilityStatus 'Enabled' and prepaidUnits.enabled > 0 carries it with provisioningStatus 'Success'. Service plan names (String IDs) and ids from the licensing CSV linked from the Learn page, read 2026-12-21 and 2026-12-24. The ids are compared; the names are for the sentences.",
     "learn": "https://learn.microsoft.com/en-us/graph/api/subscribedsku-list?view=graph-rest-1.0",
     "plan_names_learn": "https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference",
     "capability_status": "Enabled",
@@ -23,11 +23,12 @@
       "AAD_PREMIUM": { "name": "Microsoft Entra ID P1", "service_plan_id": "41781fb2-bc02-4b7c-bd55-b576c07bb09d", "why": "Conditional Access (security-defaults Learn table: 'Required licenses: At least Microsoft Entra ID P1')" },
       "INTUNE_A": { "name": "Microsoft Intune Plan 1", "service_plan_id": "c1ec4a95-1f05-45b3-a911-aa3fa01094f5", "why": "Intune compliance and settings-catalog policies (modules/intune)" },
       "WIN10_PRO_ENT_SUB": { "name": "Windows 10/11 Enterprise", "service_plan_id": "21b439ba-a0ca-424f-a6cc-52f954a5b111", "instead": {
-        "comment": "Any one of these does as well: Learn lists Microsoft 365 F3 and Business Premium beside E3 and E5 as licences for a Windows Enterprise session host on Azure Virtual Desktop, and they carry these plans.",
+        "comment": "Any one of these does as well: Learn lists Microsoft 365 F3, A3, A5 and Business Premium, Windows Enterprise E3 and E5 and Windows VDA beside Microsoft 365 E3 and E5 as licences for a Windows Enterprise session host on Azure Virtual Desktop, and they carry these plans.",
         "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/licensing",
         "plans": {
           "WINBIZ": { "name": "Windows 10/11 Business, in Microsoft 365 Business Premium", "service_plan_id": "8e229017-d77b-43d5-9305-903395523b99" },
-          "WIN10_ENT_LOC_F1": { "name": "Windows 10 Enterprise E3 (Local Only), in Microsoft 365 F3", "service_plan_id": "e041597c-9c7f-4ed9-99b0-2663301576f7" }
+          "WIN10_ENT_LOC_F1": { "name": "Windows 10 Enterprise E3 (Local Only), in Microsoft 365 F3", "service_plan_id": "e041597c-9c7f-4ed9-99b0-2663301576f7" },
+          "Virtualization Rights for Windows 10 (E3/E5+VDA)": { "name": "in Windows Enterprise E3 and E5, Microsoft 365 A3 and A5, and Windows VDA per user", "service_plan_id": "e7c91390-7625-45be-94e0-e16907e03118" }
         }
       }, "why": "the AVD session host image is Windows 11 Enterprise (data/avd.json images)" }
     },
