@@ -30,6 +30,7 @@
   },
   "vm_sizes": {
     "source": "Trusted Launch capable general-purpose sizes (https://learn.microsoft.com/azure/virtual-machines/trusted-launch#virtual-machines-sizes); the rehearsal price is cited in rehearsal/avd-only/README.md",
+    "encryption_at_host_support": "NOT CHECKED per size. Learn (https://learn.microsoft.com/azure/virtual-machines/disks-enable-host-based-encryption-portal) says only 'Some older VM sizes aren't supported' and that the list is read from the Resource SKUs API (capability EncryptionAtHostSupported), which needs a subscription. No size is dropped on a guess. The operator's check is step 2b of docs/first-connect.md and step 1 of docs/secure-desktop.md; a size that answers False is removed from this list by pull request.",
     "allowed": [
       "Standard_D2as_v5",
       "Standard_D4as_v5",
@@ -47,13 +48,158 @@
     ]
   },
   "rdp_properties": {
-    "source": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties (page updated 2026-11-17): enablerdsaadauth:i:1 = Entra single sign-on; drivestoredirect:s: empty = no drives; redirectclipboard:i:0 and redirectprinters:i:0 = off",
+    "source": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties (page updated 2026-11-17; read 2026-12-23): enablerdsaadauth:i:1 = Entra single sign-on. Every property under the page's heading 'Device redirection' is named below, in the page's order.",
+    "comment": "The host pool's property string is values, then every device_redirection entry with send true, as name:type:value, joined with ';' (modules/avd). Nothing is left to a default: Learn leaves smart cards, COM ports, WebAuthn and MTP/PTP devices ON when they are not named. state: off, on-by-choice (a person's own security key works inside the desktop, and sound plays on the PC in front of them) or not-documented (Learn gives no value for none: not sent, never guessed, and the status row says so; unsent_effect is what Learn's default then means). Read-back compares the live string with this list, property by property, in any order; one missing, different or not named here is MISSING.",
     "values": [
-      "enablerdsaadauth:i:1",
-      "drivestoredirect:s:",
-      "redirectclipboard:i:0",
-      "redirectprinters:i:0"
-    ]
+      "enablerdsaadauth:i:1"
+    ],
+    "device_redirection": [
+      {
+        "name": "audiocapturemode",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "microphone",
+        "learn_quote": "`0`: Disable audio capture from a local device.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "audiomode",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "on-by-choice",
+        "what": "sound",
+        "learn_quote": "`0`: Play sounds on the local device.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "camerastoredirect",
+        "type": "s",
+        "send": false,
+        "value": "",
+        "state": "not-documented",
+        "what": "webcams",
+        "learn_quote": "Supported values: `*`: Redirect all cameras. A list of cameras by device instance path. `-`: Exclude a specific camera by prepending the symbolic link string. Default value: None.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
+        "unsent_effect": "not-known",
+        "why_not_sent": "Learn names no value for 'no cameras' on this page or on redirection-configure-camera-webcam-video-capture (read 2026-12-23): that page has the portal choice \"Don't redirect any cameras\" and does not say what it writes. No value is guessed, so the property is not sent and the status row says webcams are not known."
+      },
+      {
+        "name": "devicestoredirect",
+        "type": "s",
+        "send": false,
+        "value": "",
+        "state": "not-documented",
+        "what": "MTP/PTP devices",
+        "learn_quote": "Supported values: `*`: Redirect all supported devices, including ones that are connected later. A list of MTP or PTP peripherals by device instance path. `DynamicDevices`: Redirect all supported devices that are connected later. Default value: `*`",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection",
+        "unsent_effect": "open",
+        "why_not_sent": "Learn names no value for 'no devices' on this page or on redirection-configure-plug-play-mtp-ptp (read 2026-12-23): that page has the portal choice \"Don't redirect any devices\" and does not say what it writes. No value is guessed, so the property is not sent; the default is `*`, so the status row says MTP/PTP devices are open."
+      },
+      {
+        "name": "drivestoredirect",
+        "type": "s",
+        "send": true,
+        "value": "",
+        "state": "off",
+        "what": "drives",
+        "learn_quote": "*Empty*: Don't redirect any drives.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectclipboard",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "clipboard",
+        "learn_quote": "`0`: Clipboard on local device isn't available in remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectcomports",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "COM ports",
+        "learn_quote": "`0`: Serial or COM ports on the local device aren't available in a remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectlocation",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "location",
+        "learn_quote": "`0`: A remote session uses the location of the remote computer or virtual machine.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectprinters",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "printers",
+        "learn_quote": "`0`: The printers on the local device aren't redirected to a remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectsmartcards",
+        "type": "i",
+        "send": true,
+        "value": "0",
+        "state": "off",
+        "what": "smart cards",
+        "learn_quote": "`0`: Smart cards on the local device aren't redirected to a remote session.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "redirectwebauthn",
+        "type": "i",
+        "send": true,
+        "value": "1",
+        "state": "on-by-choice",
+        "what": "security keys",
+        "learn_quote": "`1`: WebAuthn requests from a remote session are sent to the local device for authentication.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/rdp-properties#device-redirection"
+      },
+      {
+        "name": "usbdevicestoredirect",
+        "type": "s",
+        "send": true,
+        "value": "",
+        "state": "off",
+        "what": "USB devices",
+        "learn_quote": "*No value specified*: Don't redirect any supported USB peripherals using opaque low-level redirection.",
+        "learn": "https://learn.microsoft.com/azure/virtual-desktop/redirection-configure-usb#usbdevicestoredirect-ds-property (page updated 2026-12-22)"
+      }
+    ],
+    "not_a_redirection": {
+      "comment": "Properties under the same heading that carry nothing across by themselves. No value is sent for them.",
+      "properties": [
+        {
+          "name": "encode redirected video capture",
+          "why": "only tunes video: whether redirected video is encoded. No camera is redirected."
+        },
+        {
+          "name": "redirected video capture encoding quality",
+          "why": "only tunes video: the quality of encoded video."
+        },
+        {
+          "name": "keyboardhook",
+          "why": "where Windows key combinations apply (the PC or the desktop). The keyboard is meant to cross."
+        },
+        {
+          "name": "SmartRawPrinters",
+          "why": "which redirected printers print RAW. Printers are not redirected, and Learn names no value for none (default: None)."
+        }
+      ]
+    }
   },
   "agent": {
     "source": "https://learn.microsoft.com/azure/virtual-desktop/add-session-hosts-host-pool#register-session-hosts-to-a-host-pool (command-line tab; page updated 2026-09-30): the two fwlinks and msiexec /i <agent> /quiet REGISTRATIONTOKEN=<token>, then msiexec /i <bootloader> /quiet",
@@ -104,7 +250,7 @@
     }
   },
   "encryption_at_host": {
-    "comment": "Encryption at host, from the first desktop on (modules/avd encryption_at_host_enabled). It needs the subscription feature below to read registered_state. Bootstrap, under the operator's sign-in, reads the feature, registers it when it is missing and waits to the poll cap; a feature still not registered at the cap is said and never stops bootstrap. After it reads registered, bootstrap registers the resource provider again, once, and waits for it. stamp plan decides the value: true when the VM already has it (never false again), else true only when the feature reads registered_state; any other state, or a feature that cannot be read, gives false and prints plan_line_off. The value is kept in the plan record and stamp apply passes that one. It is a registration, not a purchase.",
+    "comment": "Encryption at host, from the first desktop on (modules/avd encryption_at_host_enabled). It needs the subscription feature below to read registered_state. Bootstrap, under the operator's sign-in, reads the feature, registers it when it is missing and waits to the poll cap; a feature still not registered at the cap is said and never stops bootstrap. After it reads registered, bootstrap registers the resource provider again, once, and waits for it. stamp plan decides the value: true when the VM already has it (never false again), else true only when the feature reads registered_state; any other state, or a feature that cannot be read, REFUSES the plan (encryption-at-host-not-registered) and says to run bootstrap. A desktop that was built without it and can now have it gets plan_line_turning_on, kept in the plan record and printed again by stamp apply before the typed confirmation. The value is kept in the plan record and stamp apply passes that one. It is a registration, not a purchase.",
     "source": "https://learn.microsoft.com/azure/virtual-machines/linux/disks-enable-host-based-encryption-cli ('You must enable the feature for your subscription before you use the EncryptionAtHost property'; 'Check that the registration state is Registered (takes a few minutes)'; 'Existing VMs must be deallocated and reallocated in order to be encrypted'; 'Some older VM sizes aren't supported': the Resource SKUs capability EncryptionAtHostSupported)",
     "reregister_source": "https://learn.microsoft.com/azure/azure-resource-manager/management/preview-features ('When you run the register command, it returns a message that suggests running az provider register --namespace <provider-name> after the feature is registered to propagate the changes')",
     "feature_get_learn": "https://learn.microsoft.com/rest/api/resources/features/get?view=rest-resources-2021-07-01 (GET /subscriptions/{id}/providers/Microsoft.Features/providers/{namespace}/features/{name}; properties.state)",
@@ -120,10 +266,14 @@
     "terraform_variable": "encryption_at_host_enabled",
     "plan_record_key": "encryption_at_host",
     "vm_field": "properties.securityProfile.encryptionAtHost",
-    "bootstrap_line_not_registered": "encryption at host: the subscription feature is not registered yet (state {state}) after {reads} read(s). Nothing is wrong: run bootstrap again later. Until then stamp plan builds the desktop without it",
-    "bootstrap_line_failed": "encryption at host: the subscription feature could not be read or registered ({reason}). Nothing else is affected: run bootstrap again later. Until then stamp plan builds the desktop without it",
+    "bootstrap_line_not_registered": "encryption at host: the subscription feature is not registered yet (state {state}) after {reads} read(s). Nothing is wrong: run bootstrap again later. Until it reads registered, stamp plan refuses (encryption-at-host-not-registered)",
+    "bootstrap_line_failed": "encryption at host: the subscription feature could not be read or registered ({reason}). Nothing else is affected: run bootstrap again later. Until it reads registered, stamp plan refuses (encryption-at-host-not-registered)",
     "plan_line_on": "Disk: encryption at host is on for this desktop",
-    "plan_line_off": "Disk: encrypted at rest by Azure. Encryption at host is not on yet: run bootstrap again. Turning it on later may restart or replace this desktop."
+    "plan_refusal_not_registered": "refused: encryption at host cannot be turned on for this desktop: the subscription feature Microsoft.Compute/EncryptionAtHost reads {state}, not Registered. Run stamp bootstrap (it registers the feature and waits for it), then stamp plan again. Nothing is planned",
+    "plan_refusal_unread": "refused: encryption at host cannot be turned on for this desktop: the subscription feature Microsoft.Compute/EncryptionAtHost could not be read ({reason}). Sign in (stamp signin), run stamp bootstrap, then stamp plan again. Nothing is planned",
+    "turn_on_source": "https://github.com/hashicorp/terraform-provider-azurerm/blob/v5.16.0/internal/services/compute/resources/windows_virtual_machine/r_update.go lines 482 to 488: 'if d.HasChange(\"encryption_at_host_enabled\") { shouldUpdate = true; shouldDeallocate = true // API returns the following error if not deallocate: 'securityProfile.encryptionAtHost' can be updated only when VM is in deallocated state'; lines 623 to 629: '// if we've shut it down and it was turned off, let's boot it back up: if shouldTurnBackOn && (shouldShutDown || shouldDeallocate) { ... client.StartThenPoll'. The schema (r_schema.go line 231) has no ForceNew on encryption_at_host_enabled: the virtual machine is updated in place, never replaced. Learn says the same: 'Existing VMs must be deallocated and reallocated in order to be encrypted.'",
+    "plan_record_note_key": "disk_note",
+    "plan_line_turning_on": "Disk: this desktop was built without encryption at host. Applying this plan turns it on: the desktop is stopped (deallocated), changed, and started again if it was running. Anyone signed in is cut off. It stays the same desktop: nothing saved on it is lost."
   },
   "desktop": {
     "source": "https://learn.microsoft.com/rest/api/desktopvirtualization/desktops/get (the Desktop application group's default desktop, objectId used by ms-avd:connect?resourceid=, design v1k section 12)",

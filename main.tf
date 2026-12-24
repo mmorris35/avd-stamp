@@ -66,6 +66,8 @@ module "intune" {
 
   assignment_group_id = var.device_group_id
   compliance_values   = var.intune_compliance_values
+  # Which compliance settings the profile leaves out is data (data/intune.json compliance.left_out).
+  profile = var.profile
 }
 
 # The wrapper reads Security Defaults, records it in the state storage account and passes the recorded value as both

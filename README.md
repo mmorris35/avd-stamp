@@ -24,7 +24,7 @@ You run the stamp on your own Windows PC, which does not have to belong to the t
 
 <img src="docs/images/3-entra-devices.png" width="700" alt="Microsoft Entra admin center: the All devices list">
 
-**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock. They are not assigned yet: they reach the desktop when you enforce. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
+**4. Intune: the device settings.** The stamp makes Intune policies for settings such as the screen lock, and `stamp apply` puts them on the desktop as its last step. The picture shows how such a policy looks; the stamp does not set screen capture protection yet.
 
 <img src="docs/images/4-intune-settings.png" width="560" alt="Microsoft Intune admin center: a settings catalog profile with screen capture protection">
 
@@ -301,3 +301,13 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 2. Spikes first: prove each Terraform provider can authenticate through the TPM-bound identity (write and delete one object per module family), and prove the key can't be exported or used without the operator present.
 3. Then modules, one at a time: the wrapper, state bootstrap, identity and AVD; Conditional Access and authentication strength; Intune; GSA, audit and the app slot; the UI.
 4. First live test on a cleaned test tenant (apply, enforce, undo, re-apply) before any other tenant.
+
+## The secure desktop: `stamp workstation`
+
+`stamp apply` ends by putting the desktop's device into the stamp's device group and assigning the stamp's Intune
+policies to that group. `pwsh ./stamp.ps1 workstation` runs that step alone and is safe to run again. If apply stops in
+it, the desktop still works, the log says `the desktop is there, its policies are not on it yet: run stamp workstation`,
+and the exit code is 2. Every device redirection is named in `data/avd.json` and read back from the live host pool;
+encryption at host is read back from the live virtual machine, and the plan refuses with
+`encryption-at-host-not-registered` when the subscription feature is not registered. The operator's live proof, in
+clicks: [docs/secure-desktop.md](docs/secure-desktop.md).

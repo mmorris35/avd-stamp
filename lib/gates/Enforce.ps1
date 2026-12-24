@@ -17,6 +17,7 @@
 #   ARM: the stamp-tagged resource listing (the VM name whose device is read back, J9)   the tenant, through the stamp identity
 #   the state storage account    the prior record (lib/Singletons.ps1)
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot '..' 'Workstation.ps1')   # Set-StampIntuneAssignments: the ONE assignment, shared with stamp workstation
 
 function Get-StampCaPolicies {
     # Callers wrap the result in @().
@@ -211,19 +212,15 @@ function Invoke-Enforce {
     Write-JsonFile -Path (Join-Path $StateDir 'current.json') -Value $Current
     Write-StampLog "enforce: $($after.Count) polic$(if ($after.Count -eq 1) { 'y' } else { 'ies' }) read back $enabled through Terraform (TF_VAR_$((Get-GateRules).enforce.ca_enforced_variable)=true, recorded in current.json: every later apply holds enabled)"
 
-    # Step 2: assign the Intune objects to the device group (the one body from data), then read the assignments back.
+    # Step 2: assign the Intune objects to the device group (the ONE function stamp workstation calls too, lib/Workstation.ps1),
+    # then read the assignments back.
     $deviceGroup = Get-RequiredValue -V $V -Key 'device_group_id'
-    $intune = Get-StampData 'intune'
-    $body = @{ assignments = @(@{ target = @{ '@odata.type' = [string] $intune.assignment.target_type; groupId = $deviceGroup } }) }
-    $compliance = @($graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-compliance' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) })
-    $catalog = @($graph.ListConfigurationPolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-catalog' -Name (Get-ReadbackField -Object $_ -Name 'name')) })
-    foreach ($p in $compliance) { $null = $graph.AssignCompliancePolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $body) }
-    foreach ($p in $catalog) { $null = $graph.AssignConfigurationPolicy([string] (Get-ReadbackField -Object $p -Name 'id'), $body) }
-    $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
-    Invoke-IntuneReadback -Graph $graph -Readback $Readback -ComplianceOverrides $overrides -AssignedGroupId $deviceGroup
-    if ([int] $Readback.counts.intune_policies_not_ok -gt 0) { throw (New-Refusal 'intune-assign-readback' "refused: $($Readback.counts.intune_policies_not_ok) Intune polic$(if ($Readback.counts.intune_policies_not_ok -eq 1) { 'y does' } else { 'ies do' }) not read back assigned to the device group; Security Defaults stays as it is") }
-    $Readback.counts.intune_policies_assigned = $compliance.Count + $catalog.Count
-    Write-StampLog "enforce: $($compliance.Count + $catalog.Count) Intune object(s) assigned to device group $deviceGroup and read back"
+    $assigned = Set-StampIntuneAssignments -Graph $graph -GroupId $deviceGroup
+    $wrong = [System.Collections.Generic.List[string]]::new()
+    Invoke-IntuneReadback -Graph $graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $deviceGroup -ProfileName ([string] $V.profile) -WrongSettings $wrong
+    Assert-IntuneReadback -Readback $Readback -WrongSettings $wrong -Tail '. Security Defaults stays as it is'
+    $Readback.counts.intune_policies_assigned = [int] $assigned.total
+    Write-StampLog "enforce: $($assigned.total) Intune object(s) assigned to device group $deviceGroup and read back"
 
     # Step 3: Security Defaults off, ONLY if the CA MFA policy reads back enabled, through the singletons module with allow_change.
     $mfa = Get-StampCaMfaPolicyState -Policies $after

@@ -37,6 +37,7 @@ Describe 'module shape (check 1)' {
         $Tf | Should -Match '(?m)^\s*personal_desktop_assignment_type\s*=\s*"Direct"'
         $Tf | Should -Match '(?m)^\s*start_vm_on_connect\s*=\s*true'
         $Tf | Should -Match 'local\.avd\.rdp_properties\.values'
+        $Tf | Should -Match 'local\.avd\.rdp_properties\.device_redirection'
         $Tf | Should -Not -Match 'enablerdsaadauth|redirectclipboard|drivestoredirect|redirectprinters'   # the strings live in data only
     }
     It 'the registration token travels only as a protected run-command parameter' {
@@ -76,7 +77,11 @@ Describe 'finite values are data (check 2, rule 8)' {
         foreach ($k in 'regions', 'vm_sizes', 'images', 'rdp_properties', 'agent', 'entra_join', 'desktop') { $Data[$k].source | Should -Match 'learn\.microsoft\.com|github\.com/Azure' }
         @($Data.regions.allowed) | Should -Contain 'eastus'
         @($Data.regions.allowed) | Should -Not -Contain 'brazilsouth'
-        @($Data.rdp_properties.values) | Should -Be @('enablerdsaadauth:i:1', 'drivestoredirect:s:', 'redirectclipboard:i:0', 'redirectprinters:i:0')
+        # Workstation B1: the three redirections that were in values are now entries of device_redirection, with every other
+        # property of Learn's list; the string the module sends still holds all four, with the same values.
+        @($Data.rdp_properties.values) | Should -Be @('enablerdsaadauth:i:1')
+        $sent = @($Data.rdp_properties.values) + @($Data.rdp_properties.device_redirection | Where-Object { $_.send } | ForEach-Object { "$($_.name):$($_.type):$($_.value)" })
+        foreach ($p in 'enablerdsaadauth:i:1', 'drivestoredirect:s:', 'redirectclipboard:i:0', 'redirectprinters:i:0') { $sent | Should -Contain $p }
     }
     It 'the rehearsal rules are data: prefix, tag key, session host pass rule, wait cap, network watcher names' {
         $r = $Data.rehearsal

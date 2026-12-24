@@ -51,11 +51,14 @@ function Invoke-FullReadback {
     $allowPush = $V.ContainsKey('allow_device_based_push') -and [bool] $V['allow_device_based_push']
     $expectedState = if ($enforced) { [string] (Get-GateRules).enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
     Invoke-CaReadback -Graph $Clients.graph -Readback $Readback -AllowDeviceBasedPush $allowPush -ExpectedState $expectedState
-    $overrides = if ($V.ContainsKey('intune_compliance_values') -and $null -ne $V['intune_compliance_values']) { [hashtable] $V['intune_compliance_values'] } else { @{} }
-    $assigned = if ($enforced) { Get-RequiredValue -V $V -Key 'device_group_id' } else { '' }
-    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides $overrides -AssignedGroupId $assigned
+    # The Intune policies are expected assigned once the record says the workstation step ran (or enforce did); a record
+    # without the key means unassigned.
+    $assigned = if ($enforced -or (Test-WorkstationAssigned -Current $Current)) { Get-RequiredValue -V $V -Key 'device_group_id' } else { '' }
+    Invoke-IntuneReadback -Graph $Clients.graph -Readback $Readback -ComplianceOverrides (Get-ComplianceOverrides -V $V) -AssignedGroupId $assigned -ProfileName ([string] $V.profile)
     Invoke-BreakGlassReadback -Graph $Clients.graph -Readback $Readback | Out-Null
     if ($V.ContainsKey('resource_group_name')) { Invoke-AvdReadback -Arm $Clients.arm -V $V -Readback $Readback | Out-Null }
+    # The redirections, the disk and the device in its group (lib/Workstation.ps1), each read from the live object.
+    Invoke-WorkstationReadback -Clients $Clients -V $V -Readback $Readback -Current $Current
 }
 
 function Test-MfaGrant {

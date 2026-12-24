@@ -57,7 +57,7 @@ function New-ArmClientRequest {
             $path = ([string] $call.path).Replace('{subscription_id}', $sub.ToLowerInvariant()).Replace('{rg}', $rg).Replace('{tag}', $tag).Replace(' ', '%20')
             return New-LiveRequest -Method 'GET' -Url (New-ArmUrl $path $call.api_version) -Resource 'arm' -What "ARM ListStampResources $rg"
         }
-        { $_ -in @('GetVirtualMachine', 'GetSessionHost', 'GetDesktop', 'GetWorkspace') } {
+        { $_ -in @('GetVirtualMachine', 'GetSessionHost', 'GetDesktop', 'GetWorkspace', 'GetHostPool') } {
             # A read of one resource by the ARM id the stamp-tagged listing returned (and, for a child, the data or VM name).
             $id = Test-ArmResourceId -Id ([string] $Arguments.id) -Type ([string] $call.resource_type)
             $path = ([string] $call.path).Replace('{id}', $id)
@@ -93,5 +93,11 @@ function New-LiveArmClient {
         $w = Invoke-ArmGetOrNull -Arm $this -Name 'GetWorkspace' -Arguments @{ id = $workspaceId }
         if ($null -eq $w) { return $null }
         [string] (Get-LiveField (Get-LiveField $w 'properties') 'objectId') }
+    # Read-back and status (lib/Workstation.ps1): the host pool's property string as the service holds it. $null when ARM
+    # answers 404; an answer without the property is the empty string.
+    $arm | Add-Member ScriptMethod GetHostPoolRdpProperties { param($hostPoolId)
+        $h = Invoke-ArmGetOrNull -Arm $this -Name 'GetHostPool' -Arguments @{ id = $hostPoolId }
+        if ($null -eq $h) { return $null }
+        [string] (Get-LiveField (Get-LiveField $h 'properties') ([string] (Get-StampData 'workstation').host_pool_read.field)) }
     return $arm
 }
