@@ -158,6 +158,102 @@ Describe 'D (unit): data/ui.json is the page''s only source of words, actions an
     }
 }
 
+Describe 'The page opens in a window of its own (data/ui.json window)' {
+    BeforeAll {
+        # A stand-in for Edge: pwsh itself, running a script that writes down what it was given and then waits.
+        $script:System = $(if ($IsWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' })
+        $script:StandIn = Join-Path $TestDrive 'standin.ps1'
+        Set-Content -LiteralPath $StandIn -Value 'param($Address, $Folder, [int] $Seconds) Set-Content -LiteralPath (Join-Path (Split-Path $PSCommandPath) "seen-$PID.txt") -Value @($Address, $Folder); Start-Sleep -Seconds $Seconds'
+        $script:RealWindow = (Get-UiData).window
+        function Set-StandIn { param([int] $Seconds, [double] $Handover = 0)
+            $script:UiData.window = @{ programs = @{ $System = @((Join-Path $TestDrive 'not-here.exe'), (Get-Process -Id $PID).Path) }; arguments = @('-NoProfile', '-NonInteractive', '-File', $StandIn, '{address}', '{profile}', "$Seconds"); handover_seconds = $Handover; close_wait_ms = 500 }
+        }
+        function Get-Seen { param($Process) $f = Join-Path $TestDrive "seen-$($Process.Id).txt"; $until = [datetime]::UtcNow.AddSeconds(30); while (-not (Test-Path $f) -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }; Start-Sleep -Milliseconds 100; @(Get-Content -LiteralPath $f) }
+    }
+    BeforeEach { $script:Own = @{ window = $null; window_clock = $null; profile_dir = (Join-Path $TestDrive 'ui' 'window-1') } }
+    AfterEach { Close-UiWindow -Session $Own }
+    AfterAll { $script:UiData.window = $RealWindow }
+    It 'on Windows it is Edge as an app: one window, no other account, no cookie on the disk, a folder of its own; no other system names a program' {
+        $w = $RealWindow
+        @($w.programs.Keys) | Should -Be @('windows')
+        @($w.programs.windows | Where-Object { $_ -notmatch '\\msedge\.exe$' }).Count | Should -Be 0
+        foreach ($a in '--app={address}', '--user-data-dir={profile}', '--inprivate') { $w.arguments | Should -Contain $a }
+    }
+    It 'starts the first program that exists, with the address and the folder in its arguments; closing it ends that process' {
+        Set-StandIn -Seconds 60
+        Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one' | Should -Be 'window'
+        $p = [System.Diagnostics.Process]::GetProcessById($Own.window.Id)
+        Get-Seen $p | Should -Be @('http://127.0.0.1:1/?t=one', $Own.profile_dir)
+        Test-UiWindowClosed -Session $Own | Should -BeFalse -Because 'the window is open'
+        Close-UiWindow -Session $Own
+        $p.WaitForExit(10000) | Should -BeTrue
+        $Own.window | Should -BeNullOrEmpty
+    }
+    It 'opened again, the old window goes first: there is never a second one' {
+        Set-StandIn -Seconds 60
+        $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
+        $old = [System.Diagnostics.Process]::GetProcessById($Own.window.Id)
+        $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=two'
+        $old.WaitForExit(10000) | Should -BeTrue
+        $Own.window.HasExited | Should -BeFalse
+    }
+    It 'a window the person closed is said once; twin: a program that ends at once only handed the page over, and that is not said' {
+        Set-StandIn -Seconds 0 -Handover 0
+        $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
+        $Own.window.WaitForExit(30000) | Should -BeTrue
+        Test-UiWindowClosed -Session $Own | Should -BeTrue
+        Test-UiWindowClosed -Session $Own | Should -BeFalse
+        Set-StandIn -Seconds 0 -Handover 600
+        $null = Open-UiPage -Session $Own -Address 'http://127.0.0.1:1/?t=one'
+        $Own.window.WaitForExit(30000) | Should -BeTrue
+        Test-UiWindowClosed -Session $Own | Should -BeFalse
+    }
+    It 'without a program that exists there is no own window: the default browser is used' {
+        $script:UiData.window = @{ programs = @{ $System = @((Join-Path $TestDrive 'not-here.exe')) }; arguments = @() }
+        Get-UiWindowProgram | Should -BeNullOrEmpty
+        $script:UiData.window = @{ programs = @{ other = @((Get-Process -Id $PID).Path) }; arguments = @() }
+        Get-UiWindowProgram | Should -BeNullOrEmpty
+    }
+    It 'the window''s folder is deleted at the end, and only that one' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $Own.profile_dir 'Default') -Force
+        $other = Join-Path (Split-Path $Own.profile_dir) 'window-2'; $null = New-Item -ItemType Directory -Path $other -Force
+        Remove-UiProfile -Session $Own
+        Test-Path -LiteralPath $Own.profile_dir | Should -BeFalse
+        Test-Path -LiteralPath $other | Should -BeTrue
+    }
+    It 'live on Windows: the real Edge shows the page in a window titled Stamp; closing it is said; Enter opens it again' -Skip:(-not $IsWindows) {
+        $script:UiData.window = $RealWindow
+        $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true; $si.WorkingDirectory = $RepoRoot
+        foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $RepoRoot 'ui.ps1'), '-Offline') { $si.ArgumentList.Add($a) }
+        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+        $p = [System.Diagnostics.Process]::Start($si)
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $read = @{ task = $p.StandardOutput.ReadLineAsync() }
+        $wait = { param([scriptblock] $Until, [string] $What)
+            $end = [datetime]::UtcNow.AddSeconds(90)
+            while ([datetime]::UtcNow -lt $end) {
+                if ($read.task.Wait(200) -and $null -ne $read.task.Result) { $lines.Add($read.task.Result); $read.task = $p.StandardOutput.ReadLineAsync() }
+                $got = & $Until
+                if ($got) { return $got }
+            }
+            throw "waited for $What. Lines: $($lines -join ' | '). Edge windows: $(@(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle) -join ' | ')"
+        }
+        $edge = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'PRACTICE MODE: Stamp' } | Select-Object -First 1 }
+        try {
+            $w = & $wait $edge 'the window'
+            $lines | Should -Contain ([string] $Data.messages.window_opened)
+            ($lines -join ' ') | Should -Not -Match '\?t=' -Because 'the one-time address is not printed when the page has its own window'
+            Start-Sleep -Seconds 6
+            $w.Kill($true)
+            $null = & $wait { $lines -contains [string] $Data.messages.window_closed } 'the line that says it is closed'
+            $p.StandardInput.WriteLine('')
+            $again = & $wait $edge 'the window again'
+            $again.Id | Should -Not -Be $w.Id
+        } finally { try { $p.Kill($true) } catch { Write-Debug 'already ended' } }
+    }
+}
+
 Describe 'D5 (unit): a refusal is shown by its name, from data, never by the stamp''s own sentence' {
     BeforeAll {
         $script:Names = @(Get-ChildItem -Path (Join-Path $RepoRoot 'lib'), (Join-Path $RepoRoot 'signers') -Recurse -Filter '*.ps1' | ForEach-Object FullName) + @($StampScript, (Join-Path $RepoRoot 'ui.ps1')) |
@@ -484,7 +580,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s = Get-UiNow -Ui $ui
         $s.practice | Should -BeTrue
         $s.banner | Should -Be 'Practice mode: made-up data. Nothing here touches a tenant'
-        $s.title | Should -Be 'PRACTICE MODE: Your desktop'
+        $s.title | Should -Be 'PRACTICE MODE: Stamp'
         $s.state | Should -Be 'sign_in_first'
         $s.sentence | Should -Be 'Start by signing in.'
         $s.button.action | Should -Be 'signin'

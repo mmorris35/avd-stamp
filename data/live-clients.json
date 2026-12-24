@@ -73,7 +73,7 @@
       "FindGroupByDisplayName": { "method": "GET", "path": "/groups?$filter=displayName eq '{name}'", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0" },
       "FindDevicesByDisplayName": {
       "method": "GET",
-      "path": "/devices?$filter=displayName eq '{name}'&$select=id,deviceId,displayName,trustType,operatingSystem,isCompliant,approximateLastSignInDateTime",
+      "path": "/devices?$filter=displayName eq '{name}'&$select=id,deviceId,displayName,trustType,operatingSystem,isCompliant",
       "api_version": "v1.0",
       "learn": "https://learn.microsoft.com/en-us/graph/api/device-list?view=graph-rest-1.0",
       "permission": "Device.Read.All (application; data/identity-permissions.json)",

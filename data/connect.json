@@ -17,7 +17,6 @@
       { "id": "desktop_ready", "label": "Desktop ready", "read_from": "the session host's status and last heartbeat (ARM); the row shows the service's own word" },
       { "id": "assigned", "label": "Assigned", "read_from": "the session host's assigned user against the values file's desktop_user_upn" },
       { "id": "device_rules", "label": "Device rules (about the desktop, not the PC in front of you)", "read_from": "whether the stamp's compliance policy is assigned (Graph), then the desktop's Entra device isCompliant" },
-      { "id": "last_seen", "label": "Last seen", "read_from": "the desktop's Entra device approximateLastSignInDateTime" },
       { "id": "remote_sign_in", "label": "Remote sign-in", "read_from": "Windows Cloud Login's isRemoteDesktopProtocolEnabled, under the operator's sign-in" },
       { "id": "redirections", "label": "What crosses between the PC and the desktop", "read_from": "the host pool's property string (ARM), compared with data/avd.json rdp_properties, property by property" },
       { "id": "disk", "label": "Disk", "read_from": "the virtual machine's securityProfile.encryptionAtHost (ARM)" },
@@ -37,6 +36,11 @@
     "policies": {
       "on": { "value": "on", "text": "On this desktop ({assigned} of {total})" },
       "not_on": { "value": "not-on", "text": "Not on this desktop yet: run stamp workstation" }
+    },
+    "power": {
+      "comment": "The words shown for the power state ARM gives; a state that is not here is shown as it is. A machine that was shut down from inside Windows is stopped but still billed; only a deallocated one is not (learn).",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing",
+      "texts": { "running": "Running", "starting": "Starting", "stopping": "Stopping", "stopped": "Stopped, but still billed", "deallocating": "Turning off", "deallocated": "Off" }
     },
     "assigned": {
       "yours": { "value": "yours", "text": "Yours" },
@@ -69,7 +73,7 @@
     }
   },
   "connect_ready": {
-    "comment": "The ONE readiness rule, used by stamp status and stamp connect. It uses three rows only: Assigned must be the assigned_required word; and either Power is one of power_on and Desktop ready is one of ready_statuses, or Power is one of power_off (the session host then reads Shutdown or Unavailable, and Start VM on Connect starts it). One of the three unread: not ready. Device rules, Last seen and Remote sign-in inform and never block. ready_statuses holds NeedsAssistance because Learn says of it: 'In this state, users can connect to VMs, but their user experience may degrade.' outside_pc: once the stamp's sign-in rules are enforced (the stamp's current record says enforced) and until the rule that lets a PC outside the tenant in exists in the stamp (rule_exists), not ready, with the reason below.",
+    "comment": "The ONE readiness rule, used by stamp status and stamp connect. It uses three rows only: Assigned must be the assigned_required word; and either Power is one of power_on and Desktop ready is one of ready_statuses, or Power is one of power_off (the session host then reads Shutdown or Unavailable, and Start VM on Connect starts it). One of the three unread: not ready. Device rules and Remote sign-in inform and never block. ready_statuses holds NeedsAssistance because Learn says of it: 'In this state, users can connect to VMs, but their user experience may degrade.' outside_pc: once the stamp's sign-in rules are enforced (the stamp's current record says enforced) and until the rule that lets a PC outside the tenant in exists in the stamp (rule_exists), not ready, with the reason below.",
     "status_learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/troubleshoot-statuses-checks (session host statuses: Available; Needs Assistance; Shutdown; Unavailable ...)",
     "rows_used": ["assigned", "power", "desktop_ready"],
     "assigned_required": "yours",
