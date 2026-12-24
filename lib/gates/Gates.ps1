@@ -49,17 +49,18 @@ function Assert-SignedInAccount {
 }
 
 function Get-EnabledServicePlans {
-    # Service plan names carried by an enabled SKU with units, provisioned (data/gates.json licences). Returns @{ skus; plans }.
+    # The ids of the service plans an enabled SKU with units carries, provisioned (data/gates.json licences). Ids, because
+    # Microsoft's own list spells one plan's name in several ways. Returns @{ skus; plans }.
     param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Rules)
     $skus = @($Graph.ListSubscribedSkus() | Where-Object { $null -ne $_ })
-    $plans = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $plans = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($sku in $skus) {
         if ([string] (Get-ReadbackField -Object $sku -Name 'capabilityStatus') -cne [string] $Rules.capability_status) { continue }
         $prepaid = Get-ReadbackField -Object $sku -Name 'prepaidUnits'
         if ($null -eq $prepaid -or [int] (Get-ReadbackField -Object $prepaid -Name 'enabled') -le 0) { continue }
         foreach ($sp in @(Get-ReadbackField -Object $sku -Name 'servicePlans')) {
             if ($null -ne $sp -and [string] (Get-ReadbackField -Object $sp -Name 'provisioningStatus') -ceq [string] $Rules.provisioning_status) {
-                $null = $plans.Add([string] (Get-ReadbackField -Object $sp -Name 'servicePlanName'))
+                $null = $plans.Add([string] (Get-ReadbackField -Object $sp -Name 'servicePlanId'))
             }
         }
     }
@@ -73,12 +74,17 @@ function Assert-LicencesPresent {
     $have = Get-EnabledServicePlans -Graph $Graph -Rules $rules
     if ($have.skus -eq 0) { throw (New-Refusal 'licence-none' 'refused: subscribedSkus returned no SKU; the tenant holds no licence the stamp can check (data/gates.json licences)') }
     $required = @($rules.required_service_plans.Keys | Sort-Object)
-    $missing = @(foreach ($k in $required) { if (-not $have.plans.Contains($k)) { "$k ($($rules.required_service_plans[$k].name))" } })
+    $missing = @(foreach ($k in $required) {
+            $row = $rules.required_service_plans[$k]
+            $does = [ordered]@{ $k = [string] $row.service_plan_id }
+            if ($row.ContainsKey('instead')) { foreach ($o in @($row.instead.plans.Keys | Sort-Object)) { $does[$o] = [string] $row.instead.plans[$o].service_plan_id } }   # another plan that Microsoft accepts for the same thing
+            if (@($does.Values | Where-Object { $have.plans.Contains($_) }).Count -eq 0) { "$($does.Keys -join ' or ') ($($row.name))" }
+        })
     if ($missing.Count -gt 0) {
         throw (New-Refusal 'licence-missing' "refused: no enabled SKU with units carries service plan(s) $($missing -join ', ') (data/gates.json licences.required_service_plans; $($have.skus) SKU(s) read)")
     }
     $anyOf = @($rules.any_of_service_plans.plans.Keys | Sort-Object)
-    $present = @($anyOf | Where-Object { $have.plans.Contains($_) })
+    $present = @($anyOf | Where-Object { $have.plans.Contains([string] $rules.any_of_service_plans.plans[$_].service_plan_id) })
     if ($present.Count -eq 0) {
         throw (New-Refusal 'licence-p2-missing' "refused: none of $($anyOf -join ', ') is present; the break-glass permanent-role read uses the PIM APIs, which need Microsoft Entra ID P2 or Microsoft Entra ID Governance (NB13; data/gates.json licences.any_of_service_plans)")
     }

@@ -97,6 +97,29 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
         (Get-LatestReadback $w).refusal | Should -Be 'emergency-group-short'
         $r.output | Should -Match 'has 1 member\(s\), minimum 2'
     }
+    It 'Windows for the desktop: <plan> is enough' -ForEach @(
+        @{ plan = 'WIN10_PRO_ENT_SUB'; id = '21b439ba-a0ca-424f-a6cc-52f954a5b111' }
+        @{ plan = 'WINBIZ'; id = '8e229017-d77b-43d5-9305-903395523b99' }
+        @{ plan = 'WIN10_ENT_LOC_F1'; id = 'e041597c-9c7f-4ed9-99b0-2663301576f7' }
+        @{ plan = 'Virtualization Rights for Windows 10'; id = 'e7c91390-7625-45be-94e0-e16907e03118' }   # one of the three spellings in Microsoft's list; data has another
+    ) {
+        Edit-FakeState { param($s) foreach ($p in $s.subscribed_skus[0].servicePlans) { if ($p.servicePlanName -eq 'WIN10_PRO_ENT_SUB') { $p.servicePlanName = $plan; $p.servicePlanId = $id } } }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 0 -Because $r.output
+    }
+    It 'twin: the right name with another id does not count' {
+        Edit-FakeState { param($s) foreach ($p in $s.subscribed_skus[0].servicePlans) { if ($p.servicePlanName -eq 'WIN10_PRO_ENT_SUB') { $p.servicePlanId = '00000000-0000-0000-0000-000000000001' } } }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'licence-missing'
+    }
+    It 'twin: none of the four refuses, and names all four' {
+        Edit-FakeState { param($s) $s.subscribed_skus[0].servicePlans = @($s.subscribed_skus[0].servicePlans | Where-Object { $_.servicePlanName -ne 'WIN10_PRO_ENT_SUB' }) }
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'licence-missing'
+        ($r.output -replace '\s+', ' ') | Should -Match 'WIN10_PRO_ENT_SUB or Virtualization Rights for Windows 10 \(E3/E5\+VDA\) or WIN10_ENT_LOC_F1 or WINBIZ'
+    }
     It 'twin: the operator outside the stamp-admin group refuses by name' {
         Edit-FakeState { param($s) foreach ($g in $s.groups) { if ($g.id -eq '22222222-2222-2222-2222-222222222222') { $g.members = @() } } }
         $r = Invoke-Stamp -Verb plan -Values $w.values
@@ -145,6 +168,9 @@ Describe 'gate data (unit)' {
         $lic = $Gates.licences
         $lic.learn | Should -Match 'learn.microsoft.com'
         foreach ($k in $lic.required_service_plans.Keys) { $lic.required_service_plans[$k].service_plan_id | Should -Match '^[0-9a-f-]{36}$' }
+        $other = $lic.required_service_plans.WIN10_PRO_ENT_SUB.instead
+        $other.learn | Should -Match 'virtual-desktop/licensing'
+        foreach ($k in $other.plans.Keys) { $other.plans[$k].service_plan_id | Should -Match '^[0-9a-f-]{36}$' }
         foreach ($k in $lic.any_of_service_plans.plans.Keys) { $lic.any_of_service_plans.plans[$k].service_plan_id | Should -Match '^[0-9a-f-]{36}$' }
         $lic.any_of_service_plans.learn | Should -Match 'licensing-fundamentals'
         @($lic.any_of_service_plans.plans.Keys) | Should -Contain 'AAD_PREMIUM_P2'
