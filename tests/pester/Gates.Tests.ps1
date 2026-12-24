@@ -181,3 +181,15 @@ Describe 'gate data (unit)' {
         @($names | Where-Object { $_.kind -eq 'authentication-strength' }).Count | Should -Be 1
     }
 }
+
+Describe 'Read-SignedInAccount: only the CLI''s own "nobody" is out' {
+    It '<why>: <state>' -ForEach @(
+        @{ why = 'the CLI says nobody is signed in'; reason = 'operator-not-signed-in'; state = 'out' }
+        @{ why = 'the CLI is missing'; reason = 'az-cli-missing'; state = 'unread' }
+        @{ why = 'the CLI wrote something else'; reason = 'az-cli-output'; state = 'unread' }
+    ) {
+        $client = [pscustomobject]@{ why = $reason }
+        $client | Add-Member ScriptMethod AccountShow { throw (New-Refusal $this.why 'refused: made up') }
+        (Read-SignedInAccount -Client $client).state | Should -Be $state
+    }
+}

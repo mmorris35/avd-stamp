@@ -28,7 +28,7 @@ function New-OfflineStampWorld {
         # J10: the stamp identity the fake tenant holds (stamp plan resolves client_id to it) and the signer the profile allows.
         client_id = (Get-FakeStampClientId); signer = 'software'; signer_thumbprint = [string] (Get-FakeSignerPair).Info.Thumbprint
         # What a connection needs (stamp bootstrap writes these three): the desktop's user and the Azure Virtual Desktop service principal.
-        desktop_user_object_id = '77777777-7777-7777-7777-777777777777'; desktop_user_upn = 'operator@example.onmicrosoft.com'; avd_service_principal_object_id = '99999999-0000-4000-8000-000000000009'
+        desktop_user_object_id = '77777777-7777-7777-7777-777777777777'; desktop_user_upn = 'you@practice.example'; avd_service_principal_object_id = '99999999-0000-4000-8000-000000000009'
     } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
     return [ordered]@{ root = $Root; values = $values; state_dir = $stateDir; fake_dir = $env:STAMP_FAKE_STATE_DIR }
 }

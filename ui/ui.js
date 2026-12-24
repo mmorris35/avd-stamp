@@ -6,6 +6,8 @@
   var screen = null;       // the screen in front
   var lastState = null;    // to follow the state's own screen when the state changes
   var lastTimed = 0;       // when the desktop screen last asked for a timed read
+  var placed = null;       // the question that has been brought into view
+  var home = null;         // where the question's box stands when no button of this screen asked
   var sig = {};            // what each part of the page last drew, so a part is rebuilt only when it changed
   var glyph = { check: '\u2713', cross: '\u2715', warn: '!', ask: '?', dot: '\u2192', ring: '', spin: '' };
 
@@ -30,6 +32,13 @@
     b.type = 'button';
     if (disabled) { b.setAttribute('aria-disabled', 'true'); }
     b.addEventListener('click', function () { if (b.getAttribute('aria-disabled') !== 'true') { onClick(); } });
+    return b;
+  }
+  function forAction(b, action) {
+    // The button that started what is running now looks pressed, and the question of that action comes up beside it.
+    if (!action) { return b; }
+    b.setAttribute('data-action', action);
+    if (S.running && S.running.action === action) { b.classList.add('pressed'); }
     return b;
   }
   function changed(part, value) {
@@ -70,14 +79,17 @@
     var banner = $('banner');
     banner.textContent = S.banner;
     banner.hidden = !S.banner;
+    var account = $('account');
+    account.textContent = S.account.line;
+    account.className = 'account' + (S.account.tone ? ' t-' + S.account.tone : '');
     $('sub').textContent = S.running ? S.running.title + ' \u00b7 ' + S.running.time : S.note;
-    if (!changed('top', [S.state, S.sentence, S.tone, S.button])) { return; }
+    if (!changed('top', [S.state, S.sentence, S.tone, S.button, S.running && S.running.action])) { return; }
     var tone = $('tone');
     tone.replaceWith(Object.assign(badge(S.tone), { id: 'tone' }));
     $('sentence').textContent = S.sentence;
     var wrap = $('mainwrap');
     wrap.replaceChildren();
-    if (S.button) { var b = button(S.button.label, 'primary big', function () { act(S.button); }); b.id = 'main'; wrap.appendChild(b); }
+    if (S.button) { var b = button(S.button.label, 'primary big', function () { act(S.button); }); b.id = 'main'; wrap.appendChild(forAction(b, S.button.action)); }
   }
 
   function drawProblem() {
@@ -117,8 +129,21 @@
     }
     row.appendChild(button(t.not_now, '', function () { post('/api/typed', { line: '' }); }));
     c.appendChild(row);
+  }
+  function placeConfirm() {
+    // The question stands at the button that was pressed, or under the top when that button is not on this screen, and it is
+    // brought into view once, with the focus on its answer.
+    var c = $('confirm');
+    if (!S.confirm) { if (c.parentNode !== home.parentNode) { home.after(c); } return; }
+    var b = $('screen').querySelector('.pressed');
+    var row = b ? b.closest('.row') || b.closest('.list') : null;
+    var there = row || home;
+    if (there.nextElementSibling !== c) { there.after(c); placed = null; }
+    if (placed === S.confirm.name) { return; }
+    placed = S.confirm.name;
     var first = c.querySelector('input, button');
-    if (first) { first.focus(); }
+    if (first) { first.focus({ preventScroll: true }); }
+    c.scrollIntoView({ block: 'center' });
   }
 
   function drawNav() {
@@ -141,7 +166,7 @@
       li.appendChild(el('span', 'label', r.label));
       li.appendChild(r.tone ? badge(r.tone, r.word) : el('span', '', r.word));
       var detail = el('span', 'detail', r.button ? '' : r.detail || '');
-      if (r.button) { detail.appendChild(button(r.button.label, '', function () { act(r.button); }, !!S.running)); }
+      if (r.button) { detail.appendChild(button(r.button.label, '', function () { act(r.button); }, !!S.running)); forAction(detail.lastChild, r.button.action); }
       li.appendChild(detail);
       ul.appendChild(li);
     });
@@ -172,22 +197,22 @@
       p.appendChild(el('span', '', S.signin.text));
       m.appendChild(p);
       var row = el('div', 'row');
-      row.appendChild(button(t.signin.button, S.signin.state === 'in' ? '' : 'primary', function () { run('signin'); }, !!S.running));
+      row.appendChild(button(t.signin.button, S.signin.state === 'in' ? '' : 'primary', function () { run('signin'); }, !!S.running)); forAction(row.lastChild, 'signin');
       m.appendChild(row);
     },
     plan: function (m, t) {
       m.appendChild(el('p', '', t.plan.about));
       if (S.plan.made) {
         planTop(m);
-        m.appendChild(list(S.plan.groups.map(function (g) { return { label: g.label, tone: null, word: String(g.count), detail: '' }; })));
+        m.appendChild(list(S.plan.named.length ? S.plan.named : S.plan.groups.map(function (g) { return { label: g.label, tone: null, word: String(g.count), detail: '' }; })));
         if (S.plan.removals.length) {
           m.appendChild(el('h3', '', t.plan.removals_title));
           m.appendChild(list(S.plan.removals));
         }
       } else { m.appendChild(el('p', 'soft', t.plan.none_yet)); }
       var row = el('div', 'row');
-      if (S.plan.made && S.plan.total > 0) { row.appendChild(button(S.plan.build_label, S.plan.desktop_lost ? '' : 'primary', function () { run('apply'); }, !S.can_build)); }
-      row.appendChild(button(S.plan.made ? t.plan.again : t.plan.button, S.plan.made ? '' : 'primary', function () { run('plan'); }, !!S.running));
+      if (S.plan.made && S.plan.total > 0) { row.appendChild(button(S.plan.build_label, S.plan.desktop_lost ? '' : 'primary', function () { run('apply'); }, !S.can_build)); forAction(row.lastChild, 'apply'); }
+      row.appendChild(button(S.plan.made ? t.plan.again : t.plan.button, S.plan.made ? '' : 'primary', function () { run('plan'); }, !!S.running)); forAction(row.lastChild, 'plan');
       m.appendChild(row);
       m.appendChild(el('h3', '', t.plan.settings_title));
       m.appendChild(list(S.plan.settings.map(function (s) { return { label: s.label, tone: null, word: s.value, detail: '' }; })));
@@ -200,6 +225,7 @@
         planTop(m);
         var row = el('div', 'row');
         row.appendChild(button(S.plan.build_label, S.plan.desktop_lost ? '' : 'primary', function () { run('apply'); }, !S.can_build));
+        forAction(row.lastChild, 'apply');
         m.appendChild(row);
         return;
       }
@@ -215,23 +241,24 @@
         m.appendChild(list(S.check.rows.map(function (r) { return { label: r.label, tone: r.tone, word: r.word, detail: r.line }; })));
       } else { m.appendChild(el('p', 'soft', t.check.none_yet)); }
       var row = el('div', 'row');
-      row.appendChild(button(t.check.button, S.check ? '' : 'primary', function () { run('readback'); }, !!S.running || !S.built));
+      row.appendChild(button(t.check.button, S.check ? '' : 'primary', function () { run('readback'); }, !!S.running || !S.built)); forAction(row.lastChild, 'readback');
       m.appendChild(row);
     },
     desktop: function (m, t) {
       var d = t.desktop;
       m.appendChild(el('p', '', d.about));
       if (!S.built) { m.appendChild(el('p', 'soft', d.nothing_line)); return; }
-      if (S.notice) { m.appendChild(el('p', 'flash', S.notice)); }
+      if (S.notice) { m.appendChild(el('p', 'notice', S.notice)); }
       var card = S.desktop;
       var ready = !!(card && card.ready);
       var row = el('div', 'row');
       var connect = button(card ? card.power.connect : d.connect, 'primary', function () { run('connect'); }, !ready || !!S.running);
       connect.id = 'connect';
-      row.appendChild(connect);
-      row.appendChild(button(d.connect_web, 'quiet', function () { run('connect-web'); }, !ready || !!S.running));
-      if (card && card.power.stop) { row.appendChild(button(d.stop, '', function () { run('stop'); }, !!S.running)); }
-      row.appendChild(button(d.refresh, '', function () { run('status'); }, !!S.running));
+      row.appendChild(forAction(connect, 'connect'));
+      row.appendChild(button(d.connect_web, 'quiet', function () { run('connect-web'); }, !ready || !!S.running)); forAction(row.lastChild, 'connect-web');
+      if (card && card.power.stop) { row.appendChild(button(d.stop, '', function () { run('stop'); }, !!S.running)); forAction(row.lastChild, 'stop'); }
+      row.appendChild(button(d.refresh, '', function () { run('status'); }, !!S.running)); forAction(row.lastChild, 'status');
+      var checked = el('span', 'soft', S.checked); checked.id = 'checked'; row.appendChild(checked);
       m.appendChild(row);
       if (!card) { m.appendChild(el('p', 'soft', d.none_yet)); return; }
       if (card.power.stop) { m.appendChild(el('p', 'soft', d.stop_about)); }
@@ -241,8 +268,7 @@
       }
       m.appendChild(list(card.rows.map(function (r) {
         var none = r.tone === 'unknown';
-        var when = r.read_utc ? d.read_at.replace('{time}', new Date(r.read_utc).toLocaleTimeString()) : '';
-        return { label: r.label, tone: r.tone, word: none ? d.no_evidence_word : r.text, detail: none ? r.reason : when, button: r.button };
+        return { label: r.label, tone: r.tone, word: none ? d.no_evidence_word : r.text, detail: none ? r.reason : r.when, button: r.button };
       })));
       m.appendChild(el('p', 'soft', d.device_rules_note));
     },
@@ -252,7 +278,7 @@
       if (!S.built && !(S.build && S.build.kind === 'remove')) { m.appendChild(el('p', 'soft', t.remove.nothing_line)); }
       if (S.built) {
         var row = el('div', 'row');
-        row.appendChild(button(t.remove.button, '', function () { run('undo'); }, !!S.running));
+        row.appendChild(button(t.remove.button, '', function () { run('undo'); }, !!S.running)); forAction(row.lastChild, 'undo');
         m.appendChild(row);
       }
       if (S.build && S.build.kind === 'remove') { buildView(m, S.build); }
@@ -267,10 +293,11 @@
   };
 
   function drawScreen() {
-    var view = { screen: screen, signin: S.signin, plan: S.plan, build: S.build, check: S.check, desktop: S.desktop, remove: S.remove, built: S.built, can: S.can_build, running: !!S.running, notice: S.notice };
-    if (!changed('screen', view)) { return; }
+    var view = { screen: screen, signin: S.signin, plan: S.plan, build: S.build, check: S.check, desktop: S.desktop, remove: S.remove, built: S.built, can: S.can_build, running: S.running ? S.running.action : null, notice: S.notice };
+    if (!changed('screen', view)) { if ($('checked')) { $('checked').textContent = S.checked; } return; }
     var m = $('screen');
     var hadFocus = m.contains(document.activeElement) ? document.activeElement.textContent : null;
+    if (m.contains($('confirm'))) { home.after($('confirm')); placed = null; }
     m.replaceChildren();
     var title = S.screens.filter(function (s) { return s.id === screen; })[0];
     m.appendChild(el('h2', '', title ? title.title : ''));
@@ -284,11 +311,36 @@
   function drawLog() {
     $('logsummary').textContent = S.texts.log.show;
     $('logcaution').textContent = S.texts.log.caution;
+    if (!$('logcopy').textContent) { $('logcopy').textContent = S.texts.log.copy; }
     if (!$('log').open) { return; }
     api('/api/log').then(function (r) {
-      var lines = r.json && r.json.lines ? r.json.lines : [];
-      $('logtext').textContent = lines.length ? lines.join('\n') : S.texts.log.empty;
+      if (!(r.json && r.json.lines)) { return; }
+      showLog(r.json.lines.length ? r.json.lines.join('\n') : S.texts.log.empty);
     });
+  }
+  function showLog(text) {
+    // Nothing new: nothing is touched. New lines are added below the ones that stand, so a marked text stays marked. The box
+    // follows the end only while the person is at the end.
+    var box = $('logtext');
+    var old = box.textContent;
+    if (text === old) { return; }
+    var atEnd = !old || box.scrollHeight - box.scrollTop - box.clientHeight < 12;
+    var top = box.scrollTop;
+    if (old && text.indexOf(old) === 0) { box.appendChild(document.createTextNode(text.slice(old.length))); } else { box.textContent = text; }
+    box.scrollTop = atEnd ? box.scrollHeight : top;
+  }
+  function copyLog() {
+    var box = $('logtext');
+    var say = function () {
+      $('logcopy').textContent = S.texts.log.copied;
+      setTimeout(function () { $('logcopy').textContent = S.texts.log.copy; }, 2000);
+    };
+    var byHand = function () {
+      var range = document.createRange(); range.selectNodeContents(box);
+      var marked = window.getSelection(); marked.removeAllRanges(); marked.addRange(range);
+      if (document.execCommand('copy')) { say(); }
+    };
+    if (navigator.clipboard) { navigator.clipboard.writeText(box.textContent).then(say, byHand); } else { byHand(); }
   }
 
   function draw() {
@@ -297,17 +349,23 @@
     // stays on the screen they chose, and the main button says where to go next.
     if (S.state !== lastState) { if (S.screen && (lastState === null || S.running)) { screen = S.screen; } lastState = S.state; }
     if (!screen) { screen = S.screen || S.screens[0].id; }
-    drawTop(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); drawLog();
+    drawTop(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); placeConfirm(); drawLog();
   }
 
   function timedRead() {
-    // The desktop's status is read when its screen opens and then every refresh_seconds while that screen is in front.
-    if (!S || screen !== 'desktop' || !S.built || S.running || document.visibilityState !== 'visible') { return; }
-    var every = 1000 * S.texts.desktop.refresh_seconds;
-    if (S.desktop && Date.now() - lastTimed < every) { return; }
-    if (Date.now() - lastTimed < 5000) { return; }
+    // The desktop's status is read when its screen opens and then every read_seconds (the server says how many) while that
+    // screen is in front. The first read of all, on any screen, also says who is signed in.
+    if (!S || S.running || document.visibilityState !== 'visible') { return; }
+    if (!S.read_first && (screen !== 'desktop' || !S.built)) { return; }
+    if (Date.now() - lastTimed < (S.desktop ? 1000 * S.read_seconds : 5000)) { return; }
     lastTimed = Date.now();
     api('/api/run', { action: 'status-timed' });
+  }
+  function cameToFront() {
+    // Back at the window: the desktop has perhaps just been closed or shut down, so its status is read at once.
+    if (!S || S.running || !S.built || document.visibilityState !== 'visible' || Date.now() - lastTimed < 5000) { return; }
+    lastTimed = Date.now();
+    api('/api/run', { action: 'status-front' });
   }
 
   function refresh() {
@@ -317,6 +375,10 @@
     }).catch(function () { /* the server is gone; the page stays as it was */ });
   }
 
+  home = document.createElement('span'); home.hidden = true; $('confirm').before(home);
+  window.addEventListener('focus', cameToFront);
+  document.addEventListener('visibilitychange', cameToFront);
+  $('logcopy').addEventListener('click', copyLog);
   $('log').addEventListener('toggle', function () { if (S) { drawLog(); } });
   refresh();
   setInterval(refresh, 1000);

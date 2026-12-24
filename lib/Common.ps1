@@ -49,12 +49,33 @@ function Get-FileSha256 {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Format-PersonTime {
+    # The ONE way a stored time becomes the time a person sees: this PC's zone and this PC's kind of clock (12 or 24 hours),
+    # with the day when it is not today or when -Day asks for it. Records and files keep UTC.
+    param([Parameter(Mandatory)][datetime] $Time, [switch] $Day, [System.TimeZoneInfo] $Zone = [System.TimeZoneInfo]::Local, [datetime] $Now = [datetime]::UtcNow, [cultureinfo] $Culture = [cultureinfo]::CurrentCulture)
+    $local = [System.TimeZoneInfo]::ConvertTimeFromUtc($Time.ToUniversalTime(), $Zone)
+    $today = [System.TimeZoneInfo]::ConvertTimeFromUtc($Now.ToUniversalTime(), $Zone).Date
+    $clock = $(if ($Culture.DateTimeFormat.ShortTimePattern -cmatch 't') { 'h:mm:ss tt' } else { 'HH:mm:ss' })
+    $form = $(if ($local.Year -ne $today.Year) { "ddd MMM d yyyy, $clock" } elseif ($Day -or $local.Date -ne $today) { "ddd MMM d, $clock" } else { $clock })
+    return $local.ToString($form, [cultureinfo]::InvariantCulture)   # plain spaces and English words, whatever the PC's language
+}
+
+function Convert-LineTimes {
+    # A line for a person: every UTC time in it (2026-12-24T20:12:03Z) becomes that person's time. What only looks like a time
+    # stays as it is: a log line never ends a run.
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Line)
+    return [regex]::Replace($Line, '\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z', { param($m)
+            $time = [datetime]::MinValue
+            if ([datetime]::TryParse($m.Value, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref] $time)) { Format-PersonTime -Time $time } else { $m.Value } })
+}
+
 function Write-StampLog {
-    # Run log lines go to the information stream, so they never mix with function output.
+    # Run log lines go to the information stream, so they never mix with function output. The person sees local times; the
+    # line kept for the run bundle has them in UTC.
     param([Parameter(Mandatory)][string] $Message)
-    $line = "[stamp $((Get-Date).ToUniversalTime().ToString('HH:mm:ss'))Z] $Message"
-    Write-Information -MessageData $line -InformationAction Continue
-    if ($null -ne $script:StampLogSink) { $null = $script:StampLogSink.Add($line) }   # an empty list is falsy: compare with null
+    $now = [datetime]::UtcNow
+    Write-Information -MessageData "[stamp $(Format-PersonTime -Time $now -Now $now)] $(Convert-LineTimes -Line $Message)" -InformationAction Continue
+    if ($null -ne $script:StampLogSink) { $null = $script:StampLogSink.Add("[stamp $($now.ToString('HH:mm:ss'))Z] $Message") }   # an empty list is falsy: compare with null
 }
 
 function Start-StampLogCapture { $script:StampLogSink = [System.Collections.Generic.List[string]]::new() }

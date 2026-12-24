@@ -285,6 +285,7 @@ function Invoke-StampVerb {
         }
         'status' {
             # B2: reads only. No state account, no firewall change, no write: the card and connect_ready go into the read-back.
+            if (Test-StampProgress) { $who = Read-SignedInAccount -Client $Clients.bootstrap; if ($who.state -cne 'unread') { Write-SignedInAccount -Account $who.account -V $V } }
             Write-StatusCard -Card (Get-StatusCard -Clients $Clients -V $V -Current $current) -Readback $Readback
         }
         'connect' {

@@ -92,7 +92,8 @@ function New-LiveArmClient {
         $h = Invoke-ArmGetOrNull -Arm $this -Name 'GetSessionHost' -Arguments @{ id = $hostPoolId; name = $name }
         if ($null -eq $h) { return $null }
         $p = Get-LiveField $h 'properties'
-        [ordered]@{ status = [string] (Get-LiveField $p 'status'); last_heartbeat = [string] (Get-LiveField $p 'lastHeartBeat'); assigned_user = [string] (Get-LiveField $p 'assignedUser') } }
+        $beat = Get-LiveField $p 'lastHeartBeat'   # the JSON reader makes a time of it
+        [ordered]@{ status = [string] (Get-LiveField $p 'status'); last_heartbeat = $(if ($beat -is [datetime]) { $beat.ToUniversalTime().ToString('o') } else { [string] $beat }); assigned_user = [string] (Get-LiveField $p 'assignedUser') } }
     # stamp stop and stamp start (lib/Power.ps1). Azure answers 200 or 202 and goes on by itself: the caller reads the power
     # state afterwards.
     $arm | Add-Member ScriptMethod DeallocateVirtualMachine { param($vmId) $null = Send-LiveRequest -Client $this.Transport -Request (New-ArmClientRequest -Name 'DeallocateVirtualMachine' -Values $this.Values -Arguments @{ id = $vmId }) }
