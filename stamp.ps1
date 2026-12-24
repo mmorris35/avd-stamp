@@ -281,6 +281,7 @@ function Invoke-StampVerb {
             $Clients.bootstrap.SignIn((Get-RequiredValue -V $V -Key 'tenant_id'), (Get-RequiredValue -V $V -Key 'subscription_id'))
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
             Write-StampLog 'signin: signed in to the values file''s tenant and subscription'
+            Write-StampLog "signin: $((Get-LiveClientRules).operator.az_folder.lines[$(if ((Get-StampAzureFolder).own) { 'own' } else { 'given' })])"
         }
         'status' {
             # B2: reads only. No state account, no firewall change, no write: the card and connect_ready go into the read-back.

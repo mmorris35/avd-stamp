@@ -629,6 +629,7 @@ Describe 'B1: stamp signin' {
         Get-Calls | Should -Contain "az login --tenant $T"
         Get-Calls | Should -Contain "az account set --subscription $S"
         $r.output | Should -Match 'signed-in account: tenant id and subscription id both equal the values file'
+        $r.output | Should -Match 'signin: (this sign-in is the stamp''s own|AZURE_CONFIG_DIR is set)'
         Edit-FakeState { param($s) $s.account.id = '99999999-9999-9999-9999-999999999999' }
         (Invoke-Stamp -Verb signin -Values $w.values).exit | Should -Be 2
         (Get-LatestReadback $w).refusal | Should -Be 'wrong-tenant'

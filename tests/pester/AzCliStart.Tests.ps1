@@ -49,6 +49,8 @@ Describe 'Resolve-AzCliStart' {
 }
 
 Describe 'New-AzProcessStartInfo: every az process carries the data environment' {
+    BeforeEach { $script:SavedFolder = $env:AZURE_CONFIG_DIR }
+    AfterEach { $env:AZURE_CONFIG_DIR = $SavedFolder }
     It 'the browser sign-in setting is on every call, beside what az.cmd sets, with the arguments as a list' {
         foreach ($call in @('login', '--tenant', 'x y'), @('account', 'show'), @('account', 'get-access-token', '--resource-type', 'ms-graph')) {
             $start = [pscustomobject]@{ file = 'python-for-test'; prefix = @('-IBm', 'azure.cli'); env = @{ AZ_INSTALLER = 'MSI' } }
@@ -63,6 +65,28 @@ Describe 'New-AzProcessStartInfo: every az process carries the data environment'
         $before = [Environment]::GetEnvironmentVariable('AZURE_CORE_ENABLE_BROKER_ON_WINDOWS')
         $null = New-AzProcessStartInfo -Start ([pscustomobject]@{ file = 'az'; prefix = @(); env = @{} }) -Arguments @('version')
         [Environment]::GetEnvironmentVariable('AZURE_CORE_ENABLE_BROKER_ON_WINDOWS') | Should -Be $before
+    }
+    It 'every az call goes to the stamp''s own folder, never to the one the operator''s other work uses' {
+        $env:AZURE_CONFIG_DIR = $null
+        $own = Join-Path ([Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')) 'avd-stamp' 'azure'
+        foreach ($call in @('login', '--tenant', 'x'), @('account', 'set'), @('account', 'show'), @('account', 'get-access-token')) {
+            $psi = New-AzProcessStartInfo -Start ([pscustomobject]@{ file = 'az'; prefix = @(); env = @{} }) -Arguments $call
+            $psi.Environment['AZURE_CONFIG_DIR'] | Should -Be $own -Because ($call -join ' ')
+        }
+        $own | Should -Not -Match '[\\/]\.azure'
+        (Get-StampAzureFolder).own | Should -BeTrue
+        [Environment]::GetEnvironmentVariable('AZURE_CONFIG_DIR') | Should -BeNullOrEmpty -Because 'the stamp''s own process is not changed'
+    }
+    It 'a folder the caller named stands, and is not called the stamp''s own' {
+        $env:AZURE_CONFIG_DIR = Join-Path ([System.IO.Path]::GetTempPath()) 'chosen'
+        (New-AzProcessStartInfo -Start ([pscustomobject]@{ file = 'az'; prefix = @(); env = @{} }) -Arguments @('account', 'show')).Environment['AZURE_CONFIG_DIR'] | Should -Be $env:AZURE_CONFIG_DIR
+        (Get-StampAzureFolder).own | Should -BeFalse
+    }
+    It 'not signed in: the text sends the person to stamp signin first and says that az login does not reach it' {
+        $err = $null
+        try { Invoke-AzAccountShow -AzInvoker { [pscustomobject]@{ exit = 1; stdout = ''; stderr = "ERROR: Please run 'az login' to setup account." } } } catch { $err = $_.Exception }
+        $err.Reason | Should -Be 'operator-not-signed-in'
+        $err.Message | Should -Match '^refused: the stamp is not signed in\. Run stamp signin .*a plain az login does not reach it'
     }
     It 'the setting names its Learn page' {
         [string] (Get-LiveClientRules).operator.az_environment.learn | Should -Match '^https://learn\.microsoft\.com/'

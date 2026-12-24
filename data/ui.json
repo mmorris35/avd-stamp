@@ -115,7 +115,7 @@
       "operator-not-signed-in": "out", "account-unreadable": "out", "signin-failed": "out", "az-cli-missing": "out",
       "wrong-tenant": "wrong", "tenant-mismatch": "wrong", "signin-subscription": "wrong"
     },
-    "about": "Signing in opens your normal browser, not this window. Pick the account that belongs to this desktop. The page never sees your name or password.",
+    "about": "Signing in opens your normal browser, not this window. Pick the account that belongs to this desktop. The page never sees your name or password. Stamp keeps this sign-in for itself: other work you do with Azure on this PC keeps its own.",
     "button": "Sign in"
   },
   "plan": {
