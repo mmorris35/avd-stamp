@@ -485,6 +485,7 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         $planned = @($set.clients.terraform.Plan($set.values, @{}).changes | Where-Object { $_.action -in 'delete', 'replace' })
         $planned.Count | Should -Be 2
         $set.clients.terraform.Apply('p1', @(Get-TerraformApplyStages), @{}, $planned).resources_changed | Should -Be 8
+    }
     It 'moves (<name>): a targeted stage that Terraform refuses for moved addresses is settled first, then planned again' -ForEach @(
         @{ name = 'apply, stage ca'; stages = { @(Get-TerraformApplyStages)[0] }; method = 'Apply' }
         @{ name = 'undo, stage identity'; stages = { $d = @((Get-StampData 'gates').undo.destroy_stages)[0]; [ordered]@{ name = [string] $d.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($d.targets | ForEach-Object { "-target=$_" }) } }; method = 'Destroy' }

@@ -43,8 +43,11 @@ $config.Output.Verbosity = 'Detailed'
 $config.TestResult.Enabled = $true
 $config.TestResult.OutputPath = (Join-Path $repo 'tools' 'pester-results.xml')
 $result = Invoke-Pester -Configuration $config
+. (Join-Path $PSScriptRoot 'TestRun.ps1')
 $failed = [int] $result.FailedCount
+$faults = @(Get-TestRunFaults -Result $result -Files @(Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Filter '*.Tests.ps1').Count)
 Write-Host ("pester: {0} passed, {1} failed, {2} skipped" -f $result.PassedCount, $failed, $result.SkippedCount)
+foreach ($f in $faults) { Write-Host "pester: FAULT: $f" }
 
 $analyzerFindings = 0
 if (-not $SkipAnalyzer) {
@@ -58,5 +61,5 @@ if (-not $SkipAnalyzer) {
     if ($analyzerFindings -gt 0) { $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap | Out-String -Width 200 | Write-Host }
     Write-Host "psscriptanalyzer: $analyzerFindings finding(s) in $($targets.Count) file(s)"
 }
-if ($failed -gt 0 -or $analyzerFindings -gt 0) { exit 1 }
+if ($faults.Count -gt 0 -or $analyzerFindings -gt 0) { exit 1 }
 exit 0
