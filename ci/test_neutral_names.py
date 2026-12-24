@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Twins for ci/neutral_names.py. They use a made-up list and a made-up key (never the real ones), so
 no listed name appears in this file."""
+import contextlib
 import hashlib
+import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -68,6 +71,58 @@ class Twins(unittest.TestCase):
     def test_entry_for_kinds(self):
         self.assertTrue(nn.entry_for("Zork", KEY).endswith(" word"))
         self.assertTrue(nn.entry_for("Acme-Widget", KEY).endswith(" multi 10"))
+
+
+class CopyrightLine(unittest.TestCase):
+    """The one exception, on a made-up tree: the whole run, as CI calls it."""
+    LINE = "Copyright (c) 2000 Zork"
+
+    def run_tree(self, files):
+        before = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                os.mkdir("ci")
+                with open(nn.LIST, "w", encoding="utf-8") as handle:
+                    handle.write(nn.list_text(["zork"], KEY))
+                for name, text in files.items():
+                    with open(name, "w", encoding="utf-8") as handle:
+                        handle.write(text)
+                for command in (["init", "-q", "."], ["add", "-A"]):
+                    subprocess.run(["git", *command], check=True, capture_output=True)
+                digest = hashlib.sha256(self.LINE.encode("utf-8")).hexdigest()
+                with mock.patch.dict(os.environ, {nn.KEY_VARIABLE: KEY.hex()}), mock.patch.object(nn, "ALLOWED", {"LICENSE.md": digest}), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    code = nn.main(["--tree"])
+                return code, out.getvalue()
+            finally:
+                os.chdir(before)
+
+    def test_the_copyright_line_in_the_licence_passes(self):
+        self.assertEqual(self.run_tree({"LICENSE.md": self.LINE + "\n\nterms\n"})[0], 0)
+
+    def test_the_name_on_another_line_of_the_licence_is_refused(self):
+        # Mutant: skip the whole file instead of the one line fails here.
+        for other in ("Zork wrote it", self.LINE + " and others", " " + self.LINE):
+            code, out = self.run_tree({"LICENSE.md": self.LINE + "\n" + other + "\n"})
+            self.assertEqual(code, 1, other)
+            self.assertIn("LICENSE.md:2", out)
+
+    def test_the_line_in_another_file_is_refused(self):
+        # Mutant: compare the line only, not the file, fails here.
+        code, out = self.run_tree({"LICENSE.md": self.LINE + "\n", "README.md": self.LINE + "\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("README.md:1", out)
+
+    def test_the_real_licence_is_one_line_above_the_unchanged_text(self):
+        # The text is PolyForm Free Trial 1.0.0 as its makers publish it (their repository, tag 1.0.0), byte for byte: a changed
+        # text may not carry the name.
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "LICENSE.md"), "rb") as handle:
+            first, empty, text = handle.read().split(b"\n", 2)
+        self.assertEqual(hashlib.sha256(first).hexdigest(), nn.ALLOWED["LICENSE.md"])
+        self.assertEqual(empty, b"")
+        self.assertEqual(hashlib.sha256(text).hexdigest(), "f7f8e69e861304f3ef16d862ad22be905182dc91beb9bedfda3ba475d404c883")
 
 
 class Key(unittest.TestCase):

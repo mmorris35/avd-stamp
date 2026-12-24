@@ -25,6 +25,7 @@ Usage:
                                                 file outside the repository); prints the count only
 Exit 1 with one line per hit (file, line, entry kind); exit 0 when clean.
 """
+import hashlib
 import hmac
 import os
 import re
@@ -37,6 +38,9 @@ KEY_VARIABLE = "NEUTRAL_NAMES_KEY"
 KEY_FILE = "~/.config/avd-stamp/neutral-names.key"
 CHECK_TEXT = "neutral-names: the list belongs to this key"
 SELF = {LIST}
+# The one place a listed name may stand: the copyright line of the licence. By the file and the sha256 of the WHOLE line, so
+# the name on another line, or this line in another file, is refused like anywhere else.
+ALLOWED = {"LICENSE.md": "f8f6ee4ba64fe37e4d2f2ea772263f010e97ac81b268226fe76d51b872df4c16"}
 
 
 def clean(text):
@@ -114,6 +118,10 @@ def load(key, path=LIST):
     return words, multi
 
 
+def allowed(path, line):
+    return path in ALLOWED and hashlib.sha256(line.encode("utf-8")).hexdigest() == ALLOWED[path]
+
+
 def hits_in(text, words, multi, key):
     found = []
     t = norm(text)
@@ -170,6 +178,8 @@ def main(argv):
                 print(f"SKIPPED {path}: not UTF-8 text (only its file name was checked)")
                 continue
             for n, line in enumerate(content.splitlines(), 1):
+                if allowed(path, line):
+                    continue
                 bad += [f"{path}:{n}: {k}" for k in hits_in(line, words, multi, key)]
         if len(argv) == 3 and argv[1] == "--commits":
             log = subprocess.run(["git", "log", "--format=%H%n%an%n%ae%n%B%x00", argv[2]],

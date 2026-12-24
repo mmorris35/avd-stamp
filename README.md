@@ -392,6 +392,17 @@ Checked against Microsoft Learn on 2026-12-19. Lines marked *not yet cited* will
 - **Private by design:** the operator's mapping, values, exceptions and state never enter this repository. CI refuses state files, non-example tfvars, practice identifiers and private names.
 - **Nothing outside state is touched.** A conflicting existing object is a named refusal, and import is never automatic.
 
+## Licence
+
+Stamp is under the [PolyForm Free Trial License 1.0.0](LICENSE.md): anybody may try it, and change it for that, for less than 32 days in a row, free of charge. These lines say what that means here, and what the owner allows on top; the licence itself is unchanged.
+
+- **Longer than that, or for a customer:** only with the owner's written permission. Building in a customer's tenant always needs it, also within the 32 days.
+- **Taking it down again is always allowed:** you may run `stamp undo` and `stamp verify-clean` at any time, also after the trial.
+- **How to ask:** open an issue in this repository. Issues are public, so put no company or tenant details in one. An issue is only a request: permission is always a message from the owner directly, never a comment by somebody else.
+- **Not covered:** the pictures in `docs/images` are Microsoft's, under [CC BY 4.0](docs/images/SOURCES.md). Terraform, its providers and the Azure CLI come from their makers under their own licences.
+
+Use a test tenant. Stamp changes the sign-in rules of a whole tenant, and nothing here claims that a tenant is compliant.
+
 ## Repository checks
 
 - `ci/neutral_names.py` refuses private names in files, commit messages and pull-request text. The list holds keyed hashes and the key is not in the repository, so the names can't be read or guessed from it. Without the key the check refuses. A pull request from a fork gets no key, so that check fails there: a maintainer reads the change and pushes it to a branch here.
