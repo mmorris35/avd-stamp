@@ -64,6 +64,37 @@ function Get-StampLogLines {
     return @()
 }
 
+function Start-StampProgress {
+    # C1 (stamp.ps1 -Progress <file>): from here every Write-StampProgress call appends one JSON line to this file.
+    param([Parameter(Mandatory)][string] $Path)
+    $script:StampProgressPath = [System.IO.Path]::GetFullPath($Path)
+    $script:StampProgressWarned = $false
+}
+
+function Stop-StampProgress { $script:StampProgressPath = $null }
+
+function Test-StampProgress { return [bool] (Get-Variable -Name StampProgressPath -Scope Script -ValueOnly -ErrorAction SilentlyContinue) }
+
+function Write-StampProgress {
+    # One progress event, one JSON object on one line: utc, kind, id, state, seconds, then the optional fields in -More
+    # (data/terraform.json progress names every kind, state and optional field). Without -Progress this does nothing.
+    # C4: a file that cannot be written is one warning in the log and never stops a run; the next event is tried again.
+    param([Parameter(Mandatory)][string] $Kind, [Parameter(Mandatory)][string] $Id, [Parameter(Mandatory)][string] $State, [double] $Seconds = 0, [System.Collections.IDictionary] $More)
+    if (-not (Test-StampProgress)) { return }
+    $row = [ordered]@{ utc = (Get-Date).ToUniversalTime().ToString('o'); kind = $Kind; id = $Id; state = $State; seconds = [math]::Round($Seconds, 1) }
+    if ($null -ne $More) { foreach ($k in @($More.Keys)) { $row[[string] $k] = $More[$k] } }
+    try {
+        $dir = Split-Path -Parent $script:StampProgressPath
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        [System.IO.File]::AppendAllText($script:StampProgressPath, (($row | ConvertTo-Json -Compress -Depth 4) + "`n"), [System.Text.UTF8Encoding]::new($false))
+    } catch {
+        if (-not $script:StampProgressWarned) {
+            $script:StampProgressWarned = $true
+            Write-StampLog "WARNING: the progress file could not be written ($($_.Exception.GetType().Name)); the run goes on without it"
+        }
+    }
+}
+
 function Test-Guid {
     param([AllowNull()][AllowEmptyString()][string] $Value)
     $g = [guid]::Empty

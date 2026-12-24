@@ -546,3 +546,31 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         Get-FailedStageName -Exception ([System.Exception]::new('plain')) | Should -Be '(not named)'
     }
 }
+
+Describe 'C1 (progress, through the live client and a scripted terraform): each CLI run is a stage event, started then done or failed' {
+    AfterEach { Stop-StampProgress }
+    It 'Plan: version, init, plan and show each start and end, in order, with seconds; no token or endpoint address in the file' {
+        $file = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-progress-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) 'progress.jsonl'
+        Start-StampProgress -Path $file
+        $tf = New-ScriptedTerraform
+        $set = New-TfSet -Terraform $tf
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        $events = @(Get-Content -LiteralPath $file | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+        @($events | ForEach-Object { "$($_.kind) $($_.id) $($_.state)" }) | Should -Be @(
+            'stage terraform version started', 'stage terraform version done', 'stage terraform init started', 'stage terraform init done',
+            'stage terraform plan (plan) started', 'stage terraform plan (plan) done', 'stage terraform show (plan) started', 'stage terraform show (plan) done')
+        foreach ($e in $events) { $e.seconds | Should -BeGreaterOrEqual 0 }
+        $plan = @($tf.Calls | Where-Object { $_.verb -eq 'plan' })[0]
+        $raw = Get-Content -LiteralPath $file -Raw
+        $raw | Should -Not -Match ([regex]::Escape($plan.environment['TF_VAR_oidc_request_token']))
+        $raw | Should -Not -Match '127\.0\.0\.1'
+    }
+    It 'a run that exits non-zero is a failed stage, and the refusal is the one it was before' {
+        $file = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-progress-" + [guid]::NewGuid().ToString('N').Substring(0, 8)) 'progress.jsonl'
+        Start-StampProgress -Path $file
+        $set = New-TfSet -Terraform (New-ScriptedTerraform -Exit @{ plan = 1 } -ErrorText 'Error: boom')
+        Get-RefusalReason { $set.clients.terraform.Plan($set.values, @{}) } | Should -Be 'terraform-failed'
+        $last = @(Get-Content -LiteralPath $file | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })[-1]
+        "$($last.kind) $($last.id) $($last.state)" | Should -Be 'stage terraform plan (plan) failed'
+    }
+}

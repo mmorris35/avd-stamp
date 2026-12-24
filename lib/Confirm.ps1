@@ -48,6 +48,8 @@ function Confirm-TypedPhrase {
     }
     $expected = [string] $data.phrases[$Name]
     Show-PhraseRequest -Name $Name -Data $data
+    # C3: the phrase's NAME (never its words) goes to the progress file before the line is read, so a page knows what to ask.
+    Write-StampProgress -Kind ([string] (Get-StampData 'terraform').progress.confirm_kind) -Id $Name -State started
     $typed = (Read-TypedLine -Prompt ([string] $data.prompts.entry) -Reader $Reader).Trim()
     if ([string]::IsNullOrWhiteSpace($typed)) {
         throw (New-Refusal 'confirm-phrase-empty' "refused: no phrase was typed for $Name")

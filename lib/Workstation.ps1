@@ -273,6 +273,9 @@ function Invoke-WorkstationAfterApply {
     # still works: the data line says so and what to run, and the run ends as a named refusal (exit code 2).
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)][string] $StateDir)
     $current = Read-JsonFile (Join-Path $StateDir 'current.json')
+    # stamp.ps1 -Progress: every resource is done by now and this step can wait for minutes, so it says that it has started.
+    $progress = (Get-StampData 'terraform').progress
+    Write-StampProgress -Kind ([string] $progress.stage_kind) -Id ([string] $progress.workstation_stage) -State started
     try { Invoke-StampWorkstation -Clients $Clients -V $V -Readback $Readback -Current $current -StateDir $StateDir }
     catch {
         Write-StampLog ([string] (Get-WorkstationRules).lines.after_apply_stopped)

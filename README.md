@@ -239,6 +239,20 @@ Single sign-on to the desktop needs Windows Cloud Login turned on for the tenant
 
 The first stamped desktop was opened on 2026-12-23. [docs/first-connect.md](docs/first-connect.md) is the operator's live proof, line by line.
 
+## Watching a run
+
+`stamp <verb> -Progress <file>` appends one JSON object per line to the file while the verb runs: `utc`, `kind`, `id`, `state` (`started`, `working`, `done`, `failed`) and `seconds`.
+
+| kind | id | when |
+|---|---|---|
+| `stage` | the verb, with `run` (the run id) | the verb starts |
+| `stage` | `terraform <step>` | each Terraform step starts, then ends or fails |
+| `resource` | the resource address, with `action` (`create`, `update`, `delete`) | Terraform starts a resource, is still working on it, finishes it |
+| `confirm` | the NAME of the phrase about to be asked for, never its words | just before the stamp reads a typed line |
+| `end` | the verb, with `reason` (the refusal's name) when it was refused | the verb ends |
+
+Terraform's output is read line by line as it comes; the patterns that turn a line into a resource event are in `data/terraform.json`. Only the address, the action and the seconds are taken from a line, so no id and no attribute value reaches the file. A line that matches nothing makes no event. A progress file that cannot be written is one warning in the log and never stops a run. Without the switch nothing changes.
+
 ## Who can connect
 
 ```mermaid
