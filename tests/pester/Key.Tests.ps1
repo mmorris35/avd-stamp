@@ -6,6 +6,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:KeyRules = Get-StampData 'key'
     $script:Phrase = [string] (Get-StampData 'confirmations').phrases.key_remove
+    $script:RenewPhrase = [string] (Get-StampData 'confirmations').phrases.key_renew
+    function Get-PatchCount { return @((Read-FakeState).calls | Where-Object { $_ -like 'PATCH applications*' }).Count }
     $script:SavedConsole = $env:STAMP_FAKE_CONSOLE
     $env:STAMP_FAKE_CONSOLE = '1'   # the terminal-only lines (names of computers) go to standard output in the fake world
     function Invoke-Key { param($World, [string[]] $Extra = @(), [string[]] $Typed = @()) return (Invoke-Stamp -Verb key -Values $World.values -ExtraArgs $Extra -Typed $Typed) }
@@ -320,7 +322,7 @@ Describe 'names, and a PC without a TPM' {
         Get-StoreCount | Should -Be 1
         @((Read-FakeState).calls | Where-Object { $_ -like 'PATCH applications*' }).Count | Should -Be 0
         (Invoke-Key -World $w -Extra @('-Name', 'DESK-ALPHA')).exit | Should -Be 0
-        (Invoke-Key -World $w -Extra @('-Name', 'DESK-ALPHA')).exit | Should -Be 0 -Because 'a renewal on the same computer keeps its name'
+        (Invoke-Key -World $w -Extra @('-Name', 'DESK-ALPHA', '-Renew') -Typed @($RenewPhrase)).exit | Should -Be 0 -Because 'a renewal on the same computer keeps its name'
         @(Get-AppRows | Where-Object { [string] $_.displayName -ceq 'stamp computer DESK-ALPHA' }).Count | Should -Be 2
     }
     It 'no TPM: refused by the signer''s own name, no software key is made, nothing is sent' {
@@ -521,6 +523,341 @@ Describe 'the values file writer changes two keys and nothing else (unit, twins)
         $r = Save-ValuesFileIds -Path $w.values -Ids ([ordered]@{ signer = 'tpm' })
         @($r.differs) | Should -Be @('signer')
         (Get-WorldValues $w).signer | Should -Be 'software'
+    }
+}
+
+Describe 'a forgotten hyphen makes no key: a stray word or a switch of another line is refused before anything is read' {
+    BeforeAll {
+        $script:w = New-TestWorld
+        $other = New-FakeOtherComputerCertificate
+        Edit-FakeState { param($s) $s.apps[0].keyCredentials = @($s.apps[0].keyCredentials) + @((ConvertTo-FakeKeyCredential -Certificate $other -DisplayName 'stamp computer LAB-TWO')) }
+        $script:hash = (Get-FileHash -LiteralPath $w.values).Hash
+    }
+    It 'stamp <line>: refused as <reason>; nothing sent, no key made, the values file as it was, no read-back written' -ForEach @(
+        @{ line = 'key list'; verb = 'key'; extra = @('list'); reason = 'stray-word' }
+        @{ line = 'key somepc'; verb = 'key'; extra = @('somepc'); reason = 'stray-word' }
+        @{ line = 'key -List somepc'; verb = 'key'; extra = @('-List', 'somepc'); reason = 'stray-word' }
+        @{ line = 'stop now'; verb = 'stop'; extra = @('now'); reason = 'stray-word' }
+        @{ line = 'plan now'; verb = 'plan'; extra = @('now'); reason = 'stray-word' }
+        @{ line = 'key -List -Remove x'; verb = 'key'; extra = @('-List', '-Remove', 'x'); reason = 'key-switches' }
+        @{ line = 'key -Renew -Remove x'; verb = 'key'; extra = @('-Renew', '-Remove', 'x'); reason = 'key-switches' }
+        @{ line = 'key -List -Name DESK-ALPHA'; verb = 'key'; extra = @('-List', '-Name', 'DESK-ALPHA'); reason = 'key-switches' }
+        @{ line = 'status -List'; verb = 'status'; extra = @('-List'); reason = 'switch-of-another-verb' }
+        @{ line = 'plan -Name DESK-ALPHA'; verb = 'plan'; extra = @('-Name', 'DESK-ALPHA'); reason = 'switch-of-another-verb' }
+        @{ line = 'stop -Renew'; verb = 'stop'; extra = @('-Renew'); reason = 'switch-of-another-verb' }
+    ) {
+        $calls = @((Read-FakeState).calls).Count
+        $r = Invoke-Stamp -Verb $verb -Values $w.values -ExtraArgs $extra -Typed @($Phrase, $RenewPhrase)
+        $r.exit | Should -Be 2 -Because $r.output
+        $r.output | Should -Match "refused: $reason`:"
+        $r.output | Should -Match 'Nothing was read, made or sent'
+        $r.output | Should -Not -Match 'somepc' -Because 'the word may be the name of a computer: it is not repeated'
+        $s = Read-FakeState
+        @($s.calls).Count | Should -Be $calls -Because 'no client was made, so nothing was asked or sent'
+        [int] $s.bootstrap_writes | Should -Be 0
+        Get-StoreCount | Should -Be 1 -Because 'no key made'
+        (Get-FileHash -LiteralPath $w.values).Hash | Should -Be $hash
+        Test-Path -LiteralPath (Join-Path $w.state 'readback') | Should -BeFalse -Because 'refused before the values file is read'
+        Test-Path -LiteralPath (Join-Path $w.state ([string] $KeyRules.record_file)) | Should -BeFalse
+    }
+    It 'twin: stamp key -Remove LAB-TWO still finds its row and takes it off' {
+        (Invoke-Key -World $w -Extra @('-Name', 'DESK-ALPHA')).exit | Should -Be 0   # this computer needs a key of its own that is here and on the app
+        $r = Invoke-Key -World $w -Extra @('-Remove', 'LAB-TWO') -Typed @($Phrase)
+        $r.exit | Should -Be 0 -Because $r.output
+        @(Get-AppRows | Where-Object { [string] $_.displayName -ceq 'stamp computer LAB-TWO' }).Count | Should -Be 0
+    }
+    It 'twin: the same words with their switches are taken (stamp key -List; stamp stop without a word reaches its own question)' {
+        (Invoke-Key -World $w -Extra @('-List')).exit | Should -Be 0
+        $r = Invoke-Stamp -Verb stop -Values $w.values
+        $r.output | Should -Not -Match 'stray-word'
+    }
+}
+
+Describe 'a second computer, from end to end: the first computer''s values file and its key.json, no key here' {
+    BeforeAll {
+        # The first computer: a software key, then stamp key (its TPM key, named FIRST-PC), then a plan with the new key.
+        $script:w = New-TestWorld
+        $script:firstOld = [string] $w.valuesObject.signer_thumbprint
+        (Invoke-Key -World $w -Extra @('-Name', 'FIRST-PC')).exit | Should -Be 0
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        $script:firstNew = [string] (Get-WorldValues $w).signer_thumbprint
+        # Now this world is the SECOND computer: the values file and the state folder (key.json, the plan) came along as
+        # copies; none of the first computer's keys is in this PC's store.
+        foreach ($c in @(Get-FakeSignerCertificates)) { $null = Remove-FakeSignerCertificate -Thumbprint ([string] $c.Thumbprint) }
+        Get-StoreCount | Should -Be 0
+        $script:copiedRecord = Read-KeyRecord -StateDir $w.state
+    }
+    It 'the copied files are the first computer''s: the values file names its key, key.json says done with its old key' {
+        [string] $copiedRecord.step | Should -Be 'done'
+        [string] $copiedRecord.old_thumbprint | Should -Be $firstOld
+        [string] $copiedRecord.new_thumbprint | Should -Be $firstNew
+    }
+    It 'before stamp key: -List marks no row as this computer''s, and the card offers no old key' {
+        $list = Invoke-Key -World $w -Extra @('-List')
+        $list.exit | Should -Be 0 -Because $list.output
+        $list.output | Should -Not -Match '<- this computer'
+        $list.output | Should -Match 'this computer is NOT among them: run stamp key'
+        (Invoke-Stamp -Verb status -Values $w.values).output | Should -Not -Match 'old key can go'
+    }
+    It 'before stamp key: -Remove of the first computer''s row is refused, by name and by thumbprint; nothing is sent' {
+        foreach ($t in 'FIRST-PC', $firstNew, $firstOld) {
+            $r = Invoke-Key -World $w -Extra @('-Remove', $t) -Typed @($Phrase)
+            $r.exit | Should -Be 2 -Because $r.output
+            (Get-LatestReadback $w).refusal | Should -Be 'key-remove-no-current'
+            $r.output | Should -Not -Match ([regex]::Escape([string] $KeyRules.lines.own_old))
+        }
+        Get-PatchCount | Should -Be 1 -Because 'only the first computer''s own PATCH'
+        @(Get-AppRows).Count | Should -Be 2
+    }
+    It 'the first computer''s name is taken: stamp key -Name FIRST-PC is refused with no key made and nothing sent' {
+        $r = Invoke-Key -World $w -Extra @('-Name', 'FIRST-PC')
+        $r.exit | Should -Be 2 -Because $r.output
+        (Get-LatestReadback $w).refusal | Should -Be 'key-name-in-use'
+        Get-StoreCount | Should -Be 0
+        Get-PatchCount | Should -Be 1
+    }
+    It 'stamp key ends well and never calls the first computer''s key this computer''s old key' {
+        $r = Invoke-Key -World $w -Extra @('-Name', 'SECOND-PC')
+        $r.exit | Should -Be 0 -Because $r.output
+        $script:secondNew = [string] (Get-WorldValues $w).signer_thumbprint
+        $r.output | Should -Not -Match 'old key can go'
+        $r.output | Should -Not -Match 'stamp key -Remove'
+        $r.output | Should -Not -Match $firstNew.Substring(0, 8) -Because 'no line offers the first computer''s row'
+        $r.output | Should -Match ([regex]::Escape([string] $KeyRules.lines.next_no_old))
+        [string] (Read-KeyRecord -StateDir $w.state).old_thumbprint | Should -Be ''
+        @(Get-AppRows).Count | Should -Be 3
+        @(Get-AppRows | Where-Object { [string] $_.displayName -ceq 'stamp computer FIRST-PC' }).Count | Should -Be 1 -Because 'never two rows with the first computer''s name'
+        Test-FakeSignIn -Thumbprint $secondNew | Should -BeTrue
+    }
+    It 'after a plan with this computer''s key: the card offers no old key, and -List marks this computer''s row only' {
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
+        $st = Invoke-Stamp -Verb status -Values $w.values
+        $st.output | Should -Match "status: Stamp's own sign-in: In this PC's security chip"
+        $st.output | Should -Not -Match 'old key can go'
+        $list = Invoke-Key -World $w -Extra @('-List')
+        @($list.lines | Where-Object { $_ -match '<- this computer' }).Count | Should -Be 1
+        $list.output | Should -Match 'SECOND-PC \([0-9A-F]{8}\.\.\.\)\s+until \d{4}-\d\d-\d\d\s+<- this computer'
+        $list.output | Should -Not -Match 'FIRST-PC[^\n]*<- this computer'
+    }
+    It 'a key.json that names the first computer''s key as the old one proves nothing: the card stays silent, and -Remove uses the other computer''s words' {
+        # As if the record of this run had the first computer's old_thumbprint (what the unfixed verb wrote down).
+        $record = Read-KeyRecord -StateDir $w.state
+        $record['old_thumbprint'] = $firstNew
+        Write-KeyRecord -StateDir $w.state -Record $record
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb status -Values $w.values).output | Should -Not -Match 'old key can go'
+        $r = Invoke-Key -World $w -Extra @('-Remove', 'FIRST-PC') -Typed @($Phrase)
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match ([regex]::Escape([string] $KeyRules.lines.other_computer))
+        $r.output | Should -Not -Match ([regex]::Escape([string] $KeyRules.lines.own_old))
+        $r.output | Should -Not -Match 'deleted from this PC'
+        Get-StoreCount | Should -Be 1 -Because 'nothing of this PC is deleted for another computer''s row'
+        [bool] (Read-KeyRecord -StateDir $w.state).old_removed | Should -BeFalse
+        @(Get-AppRows | Where-Object { [string] $_.customKeyIdentifier -eq $firstNew }).Count | Should -Be 0
+        Test-FakeSignIn -Thumbprint $secondNew | Should -BeTrue
+    }
+    It 'twin: on the first computer itself (its keys are here) the same lines DO offer its own old key' {
+        $w1 = New-TestWorld
+        $old1 = [string] $w1.valuesObject.signer_thumbprint
+        $r = Invoke-Key -World $w1 -Extra @('-Name', 'FIRST-PC')
+        $r.output | Should -Match ([regex]::Escape("the old key can go: stamp key -Remove $old1"))
+        (Invoke-Stamp -Verb plan -Values $w1.values).exit | Should -Be 0
+        $rm = Invoke-Key -World $w1 -Extra @('-Remove', $old1) -Typed @($Phrase)
+        $rm.exit | Should -Be 0 -Because $rm.output
+        $rm.output | Should -Match ([regex]::Escape([string] $KeyRules.lines.own_old))
+    }
+}
+
+Describe 'this computer''s key is in the TPM and far from its end: stamp key says so and stops' {
+    BeforeAll {
+        $script:w = New-TestWorld
+        (Invoke-Key -World $w -Extra @('-Name', 'DESK-ALPHA')).exit | Should -Be 0
+        $script:new = [string] (Get-WorldValues $w).signer_thumbprint
+        $script:warnDays = [int] (Get-StampData 'connect').card.stamp_sign_in.warn_days
+    }
+    It 'a second and a third run make no key and no row: refused as key-not-due, with the date and the switch' {
+        foreach ($n in 1..2) {
+            $r = Invoke-Key -World $w
+            $r.exit | Should -Be 2 -Because $r.output
+            (Get-LatestReadback $w).refusal | Should -Be 'key-not-due'
+            $r.output | Should -Match 'good until \d{4}-\d\d-\d\d'
+            $r.output | Should -Match 'stamp key -Renew'
+        }
+        Get-StoreCount | Should -Be 2
+        @(Get-AppRows).Count | Should -Be 2
+        Get-PatchCount | Should -Be 1
+        @((Read-FakeState).calls | Where-Object { $_ -ceq 'signer new tpm' }).Count | Should -Be 1
+        [string] (Get-WorldValues $w).signer_thumbprint | Should -Be $new
+    }
+    It '-Renew asks for its own phrase: a wrong or an empty one makes nothing' {
+        foreach ($typed in @('yes'), @($Phrase), @()) {
+            $r = Invoke-Key -World $w -Extra @('-Renew') -Typed $typed
+            $r.exit | Should -Be 2 -Because $r.output
+            (Get-LatestReadback $w).refusal | Should -BeIn @('confirm-phrase-mismatch', 'confirm-phrase-empty')
+        }
+        Get-StoreCount | Should -Be 2
+        Get-PatchCount | Should -Be 1
+    }
+    It '-Renew with the phrase makes the new key, by the same four steps; the old TPM key is the old key' {
+        $r = Invoke-Key -World $w -Extra @('-Renew') -Typed @($RenewPhrase)
+        $r.exit | Should -Be 0 -Because $r.output
+        Get-StoreCount | Should -Be 3
+        @(Get-AppRows).Count | Should -Be 3
+        $r.output | Should -Match ([regex]::Escape("the old key can go: stamp key -Remove $new"))
+    }
+    It 'twin: within the card''s warning days the same line renews without a switch' {
+        $w2 = New-TestWorld
+        $null = Remove-FakeSignerCertificate -Thumbprint ([string] $w2.valuesObject.signer_thumbprint)
+        $soon = New-FakeSignerPair -SignerName 'tpm' -Days ($warnDays - 1)
+        Edit-FakeState { param($s) $s.apps[0].keyCredentials = @((ConvertTo-FakeKeyCredential -Certificate $soon.Info.Certificate -DisplayName 'stamp computer DESK-ALPHA')) }
+        Set-TestValues -World $w2 -Changes @{ signer = 'tpm'; signer_thumbprint = [string] $soon.Info.Thumbprint }
+        $r = Invoke-Key -World $w2
+        $r.exit | Should -Be 0 -Because $r.output
+        Get-StoreCount | Should -Be 2
+    }
+    It 'twin: one day outside the warning days it stops' {
+        $w3 = New-TestWorld
+        $null = Remove-FakeSignerCertificate -Thumbprint ([string] $w3.valuesObject.signer_thumbprint)
+        $later = New-FakeSignerPair -SignerName 'tpm' -Days ($warnDays + 2)
+        Edit-FakeState { param($s) $s.apps[0].keyCredentials = @((ConvertTo-FakeKeyCredential -Certificate $later.Info.Certificate -DisplayName 'stamp computer DESK-ALPHA')) }
+        Set-TestValues -World $w3 -Changes @{ signer = 'tpm'; signer_thumbprint = [string] $later.Info.Thumbprint }
+        (Invoke-Key -World $w3).exit | Should -Be 2
+        (Get-LatestReadback $w3).refusal | Should -Be 'key-not-due'
+        Get-StoreCount | Should -Be 1
+    }
+    It 'a TPM key whose row is not on the stamp identity can''t sign in: stamp key goes on without a switch' {
+        $w4 = New-TestWorld
+        (Invoke-Key -World $w4).exit | Should -Be 0
+        $mine = [string] (Get-WorldValues $w4).signer_thumbprint
+        Edit-FakeState { param($s) $s.apps[0].keyCredentials = @($s.apps[0].keyCredentials | Where-Object { [string] $_.customKeyIdentifier -ne $mine }) }
+        $r = Invoke-Key -World $w4
+        $r.exit | Should -Be 0 -Because $r.output
+        Test-FakeSignIn -Thumbprint ([string] (Get-WorldValues $w4).signer_thumbprint) | Should -BeTrue
+    }
+}
+
+Describe 'Graph answers the read after the PATCH with the older list for a while' {
+    It 'two stale reads: read again after the data seconds, then it ends well with ONE PATCH' {
+        $w = New-TestWorld
+        Edit-FakeState { param($s) $s.key_stale_reads = 2 }
+        $r = Invoke-Key -World $w
+        $r.exit | Should -Be 0 -Because $r.output
+        $calls = @((Read-FakeState).calls)
+        @($calls | Where-Object { $_ -ceq 'GET application (stale)' }).Count | Should -Be 2
+        @($calls | Where-Object { $_ -ceq "sleep $([int] $KeyRules.graph.readback.wait_seconds)" }).Count | Should -Be 2
+        Get-PatchCount | Should -Be 1
+        @(Get-AppRows).Count | Should -Be 2
+    }
+    It '-Remove with two stale reads: the row is off, and the old key leaves this PC in the same run' {
+        $w = New-TestWorld
+        $old = [string] $w.valuesObject.signer_thumbprint
+        (Invoke-Key -World $w).exit | Should -Be 0
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.key_stale_reads = 2 }
+        $r = Invoke-Key -World $w -Extra @('-Remove', $old) -Typed @($Phrase)
+        $r.exit | Should -Be 0 -Because $r.output
+        @((Read-FakeState).calls | Where-Object { $_ -ceq 'GET application (stale)' }).Count | Should -Be 2
+        $r.output | Should -Match 'the old key and its certificate are deleted from this PC'
+        Get-StoreCount | Should -Be 1
+    }
+    It 'twin: stale for longer than the data reads is refused as before, after exactly attempts - 1 waits' {
+        $w = New-TestWorld
+        $attempts = [int] $KeyRules.graph.readback.attempts
+        Edit-FakeState { param($s) $s.key_stale_reads = 50 }
+        $r = Invoke-Key -World $w
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'key-row-lost'
+        @((Read-FakeState).calls | Where-Object { $_ -ceq "sleep $([int] $KeyRules.graph.readback.wait_seconds)" }).Count | Should -Be ($attempts - 1)
+        @((Read-FakeState).calls | Where-Object { $_ -ceq 'GET application (stale)' }).Count | Should -Be $attempts
+    }
+}
+
+Describe 'the copy beside the values file: access rules only, rights before content, and only when the two keys change' {
+    BeforeEach {
+        $script:dir = Join-Path ([System.IO.Path]::GetTempPath()) ('stamp-values-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $script:path = Join-Path $dir 'values.json'
+        $script:text = ([ordered]@{ tenant_id = 'x'; signer = 'software'; signer_thumbprint = ('A' * 40); state_dir = 's' } | ConvertTo-Json) + "`n"
+        [System.IO.File]::WriteAllText($path, $text)
+        $script:thumb = ('B' * 40)
+    }
+    AfterEach { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    It 'the .bak and the .new get their access rules while they are still empty' {
+        $seen = Join-Path $dir 'seen.txt'
+        Mock Copy-FileAccessRights { Add-Content -LiteralPath $seen -Value ("{0} {1}" -f [System.IO.Path]::GetExtension($To), (Get-Item -LiteralPath $To).Length) }
+        $r = Set-ValuesFileSigner -Path $path -Signer 'tpm' -Thumbprint $thumb
+        $r.changed | Should -BeTrue
+        @(Get-Content -LiteralPath $seen) | Should -Be @('.bak 0', '.new 0') -Because 'create, set the rights, then write'
+        (Get-Content -LiteralPath "$path.bak" -Raw) | Should -Be $text
+        (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).signer_thumbprint | Should -Be $thumb
+    }
+    It 'a .bak that is there already is replaced, not written under its old rights' {
+        [System.IO.File]::WriteAllText("$path.bak", 'an older copy')
+        if (-not $IsWindows) { [System.IO.File]::SetUnixFileMode("$path.bak", [System.IO.UnixFileMode] 420); [System.IO.File]::SetUnixFileMode($path, [System.IO.UnixFileMode] 384) }
+        $null = Set-ValuesFileSigner -Path $path -Signer 'tpm' -Thumbprint $thumb
+        (Get-Content -LiteralPath "$path.bak" -Raw) | Should -Be $text
+        if (-not $IsWindows) { [int] [System.IO.File]::GetUnixFileMode("$path.bak") | Should -Be 384; [int] [System.IO.File]::GetUnixFileMode($path) | Should -Be 384 }
+    }
+    It 'run again with the same two values: nothing is written, and the .bak is still the file as it was' {
+        $null = Set-ValuesFileSigner -Path $path -Signer 'tpm' -Thumbprint $thumb
+        $hash = (Get-FileHash -LiteralPath $path).Hash
+        $stamp = (Get-Item -LiteralPath $path).LastWriteTimeUtc
+        $again = Set-ValuesFileSigner -Path $path -Signer 'tpm' -Thumbprint $thumb
+        $again.changed | Should -BeFalse
+        (Get-Content -LiteralPath "$path.bak" -Raw) | Should -Be $text -Because 'a copy made now would be a copy of the NEW file'
+        (Get-FileHash -LiteralPath $path).Hash | Should -Be $hash
+        (Get-Item -LiteralPath $path).LastWriteTimeUtc | Should -Be $stamp
+        Test-Path -LiteralPath "$path.new" | Should -BeFalse
+    }
+    It 'end to end: stopped between the values file and the record''s "done", then run again: the .bak is still the first file' {
+        $w = New-TestWorld
+        $first = Get-Content -LiteralPath $w.values -Raw
+        (Invoke-Key -World $w).exit | Should -Be 0
+        $record = Read-KeyRecord -StateDir $w.state
+        $record['step'] = 'switching'; $null = $record.Remove('switched_at'); $null = $record.Remove('old_removed')
+        Write-KeyRecord -StateDir $w.state -Record $record
+        $r = Invoke-Key -World $w
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Match 'the key an earlier run made is used again'
+        $r.output | Should -Match 'it was not written again'
+        (Get-Content -LiteralPath "$($w.values).bak" -Raw) | Should -Be $first
+        [string] (Read-KeyRecord -StateDir $w.state).step | Should -Be 'done'
+        Get-StoreCount | Should -Be 2
+        Get-PatchCount | Should -Be 1
+    }
+    It 'a file whose owner this user may not set: the rights are copied all the same (the owner is never written)' -Skip:($IsWindows) {
+        # /etc/passwd belongs to root. Only its mode bits are read and set on our own file; nothing asks for its owner.
+        if ((& id -u) -eq '0') { Set-ItResult -Skipped -Because 'this user is root and may set any owner'; return }
+        $to = Join-Path $dir 'copy.bak'
+        [System.IO.File]::WriteAllText($to, 'x')
+        { Copy-FileAccessRights -From '/etc/passwd' -To $to } | Should -Not -Throw
+        [System.IO.File]::GetUnixFileMode($to) | Should -Be ([System.IO.File]::GetUnixFileMode('/etc/passwd'))
+    }
+    It 'on Windows: an original that belongs to Administrators; the copy gets its access rules, and its owner is not touched' -Skip:(-not $IsWindows) {
+        $admins = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        # The original: owner Administrators, inheritance off, one rule for this user (so its access list is not the folder's).
+        $acl = Get-Acl -LiteralPath $path
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.SetAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'Allow'))
+        $acl.SetOwner($admins)
+        try { Set-Acl -LiteralPath $path -AclObject $acl } catch { Set-ItResult -Skipped -Because "this runner may not make a file that belongs to Administrators: $($_.Exception.Message)"; return }
+        $to = Join-Path $dir 'copy.bak'
+        [System.IO.File]::WriteAllText($to, '')
+        $mine = Get-Acl -LiteralPath $to
+        $mine.SetOwner($me); Set-Acl -LiteralPath $to -AclObject $mine
+        Copy-FileAccessRights -From $path -To $to
+        $after = Get-Acl -LiteralPath $to
+        $after.GetOwner([System.Security.Principal.SecurityIdentifier]) | Should -Be $me -Because 'only the access section is written'
+        $after.GetSecurityDescriptorSddlForm('Access') | Should -Be (Get-Acl -LiteralPath $path).GetSecurityDescriptorSddlForm('Access')
+        $after.AreAccessRulesProtected | Should -BeTrue
+        # twin: the whole descriptor (what the function did before) writes the owner too, which a user who may not set owners can't do.
+        $whole = Join-Path $dir 'whole.bak'
+        [System.IO.File]::WriteAllText($whole, '')
+        $w2 = Get-Acl -LiteralPath $whole; $w2.SetOwner($me); Set-Acl -LiteralPath $whole -AclObject $w2
+        Set-Acl -LiteralPath $whole -AclObject (Get-Acl -LiteralPath $path)
+        (Get-Acl -LiteralPath $whole).GetOwner([System.Security.Principal.SecurityIdentifier]) | Should -Be $admins
     }
 }
 

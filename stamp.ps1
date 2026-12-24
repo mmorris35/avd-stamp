@@ -3,11 +3,13 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
   verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect | start | stop | workstation | app | key
   key gives THIS computer a new key in its TPM for the stamp's own sign-in: it moves a software key into the TPM, renews a
   key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
-  names this computer (default: its own name). key -List shows every computer on the identity: name, until when, which one
+  names this computer (default: its own name). When this computer's key is in the TPM already and far from its end, key
+  says so and stops; key -Renew makes a new one all the same, after a typed phrase. A word without its switch ('key list')
+  is refused, on every verb. key -List shows every computer on the identity: name, until when, which one
   is this one. key -Remove <name or thumbprint> takes one off, after a typed word; never the one in use here, never the last
   valid one. The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the
   same time; only Terraform's own lock holds between PCs.
@@ -46,6 +48,8 @@ param(
     [Parameter(Position = 1)][string] $Target,
     [switch] $List,
     [string] $Name,
+    # stamp key -Renew: a new key although this computer's TPM key is far from its end; asks for its own typed phrase.
+    [switch] $Renew,
     [string] $Progress,
     [string] $ExpectPlan,
     [switch] $Timed
@@ -88,6 +92,24 @@ if ([string]::IsNullOrWhiteSpace($Verb)) {
 if ($Verbs -cnotcontains $Verb) {
     Write-Error -Message "unknown verb: $Verb (one of: $(($Verbs | Sort-Object) -join ', '))" -ErrorAction Continue
     exit 64
+}
+
+# A word or a switch that belongs to another line is refused by name BEFORE the values file is read and the clients are
+# made: nothing is read, made or sent. Without this, 'stamp key list' (a forgotten hyphen) ran as 'stamp key' and made a
+# new key, and every verb swallowed a stray word. The word itself is not repeated: it may be the name of a computer.
+$argumentRefusal = $null
+if (-not [string]::IsNullOrEmpty($Target) -and -not ($Verb -ceq 'key' -and $Remove)) {
+    $argumentRefusal = "refused: stray-word: a word after 'stamp $Verb' is not understood$(if ($Verb -ceq 'key') { '. The forms are: stamp key, stamp key -List, stamp key -Name <name>, stamp key -Renew, stamp key -Remove <name or thumbprint>' } else { '; only stamp key -Remove takes one' }). Nothing was read, made or sent"
+}
+elseif ($Verb -cne 'key' -and ($List -or $Renew -or $PSBoundParameters.ContainsKey('Name'))) {
+    $argumentRefusal = "refused: switch-of-another-verb: -List, -Name and -Renew belong to stamp key, not to stamp $Verb. Nothing was read, made or sent"
+}
+elseif (@($List, $Remove, $Renew | Where-Object { $_ }).Count -gt 1 -or (($List -or $Remove) -and $PSBoundParameters.ContainsKey('Name'))) {
+    $argumentRefusal = 'refused: key-switches: stamp key takes ONE of -List, -Remove <name or thumbprint>, -Renew; -Name goes with stamp key alone or with -Renew. Nothing was read, made or sent'
+}
+if ($argumentRefusal) {
+    Write-Error -Message $argumentRefusal -ErrorAction Continue
+    exit 2
 }
 
 function Get-CurrentStampRecord {
@@ -311,7 +333,7 @@ function Invoke-StampVerb {
             # overlaps a plan, an apply or a stop on this PC (a plan that is running holds the old key).
             if ([bool] $KeyArgs['list']) { Invoke-StampKeyList -Clients $Clients -V $V -Readback $Readback | Out-Null }
             elseif ([bool] $KeyArgs['remove']) { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Remove-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Target ([string] $KeyArgs['target']) } | Out-Null }
-            else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $KeyArgs['name']) } | Out-Null }
+            else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $KeyArgs['name']) -Renew:([bool] $KeyArgs['renew']) } | Out-Null }
         }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.
@@ -349,7 +371,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name }
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name; renew = [bool] $Renew }
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     if ($timedRead) {

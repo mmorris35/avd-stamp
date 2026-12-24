@@ -18,6 +18,8 @@
     "key_learn": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential?view=graph-rest-1.0 (key: returned only on $select for a single object; customKeyIdentifier; displayName; endDateTime)",
     "update_learn": "https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0 (204 No Content)",
     "select": "id,appId,displayName,keyCredentials",
+    "readback": { "attempts": 6, "wait_seconds": 10 },
+    "readback_comment": "The GET after the PATCH can answer with the list as it was before (the directory answers a change a little late; the same numbers as data/workstation.json group_member.readback). While a row that should be there is missing, or the row taken off is still there, the GET is asked again, up to attempts reads, wait_seconds apart, before anything is refused. How late Graph really answers here is not measured yet.",
     "row_type": "AsymmetricX509Cert",
     "row_usage": "Verify"
   },
@@ -27,6 +29,12 @@
     "retry_learn": "https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes (AADSTS700027: the certificate with this identifier is not registered on the application, or the assertion's signature can't be checked)",
     "wait_seconds": 15,
     "minutes": 10
+  },
+  "renew": {
+    "comment": "stamp key on a computer whose own key is in the TPM already, is on the stamp identity, and ends later than the days from which the status card says that it ends (data/connect.json card.stamp_sign_in.warn_days, the one number): the verb says so and stops, because every further run would make another key and another row. stamp key -Renew makes a new one all the same, after its own typed phrase (data/confirmations.json <phrase>). {date}: the certificate's last day (UTC); {days}: those days.",
+    "phrase": "key_renew",
+    "not_due": "refused: this computer's key is in its security chip already and is good until {date}. Nothing is to do, and nothing was made or sent. The stamp says when it is time: from {days} days before that date. To make a new key already now: stamp key -Renew",
+    "early": "This computer's key is in its security chip and is good until {date}. -Renew makes another key and another row on the stamp identity; the old one stays until it is taken off with stamp key -Remove."
   },
   "remove": {
     "phrase": "key_remove",

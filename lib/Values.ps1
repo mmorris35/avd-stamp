@@ -58,11 +58,34 @@ function Save-ValuesFileIds {
 }
 
 function Copy-FileAccessRights {
-    # The copy beside the values file holds the same tenant ids, so it gets the same access rights as the original: the
-    # Windows access list (owner and rules), or the Unix mode bits. Copy-Item alone gives a new file the folder's rights.
+    <#
+      .SYNOPSIS
+      The copy beside the values file holds the same tenant ids, so it gets the same ACCESS RULES as the original: on Windows
+      the discretionary access list with its protection from inheritance, on Unix the mode bits. Never the owner, the group
+      or the audit rules: a file's owner can be one this user may not set (a values file made in an elevated window belongs to
+      Administrators), and Set-Acl with a whole Get-Acl then fails for good. A new FileSecurity that is given the access
+      section only is written with the access section only (.NET FileSystemSecurity persists the sections that changed).
+      Copy-Item alone gives a new file the folder's rights.
+    #>
     param([Parameter(Mandatory)][string] $From, [Parameter(Mandatory)][string] $To)
-    if ($IsWindows) { Set-Acl -LiteralPath $To -AclObject (Get-Acl -LiteralPath $From) }
+    if ($IsWindows) {
+        $access = [System.Security.AccessControl.AccessControlSections]::Access
+        $sddl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.FileInfo]::new($From), $access).GetSecurityDescriptorSddlForm($access)
+        $rules = [System.Security.AccessControl.FileSecurity]::new()
+        $rules.SetSecurityDescriptorSddlForm($sddl, $access)
+        [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($To), $rules)
+    }
     else { [System.IO.File]::SetUnixFileMode($To, [System.IO.File]::GetUnixFileMode($From)) }
+}
+
+function New-FileWithAccessOf {
+    # Create, set the access rules, THEN write: the content never lies in a file that still has the folder's rights. A file
+    # of that name that is there already is removed first, so that its content does not wait under its old rights either.
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $AccessFrom, [Parameter(Mandatory)][AllowEmptyCollection()][byte[]] $Bytes)
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { Remove-Item -LiteralPath $Path -Force }
+    [System.IO.File]::WriteAllBytes($Path, [byte[]]::new(0))
+    Copy-FileAccessRights -From $AccessFrom -To $Path
+    [System.IO.File]::WriteAllBytes($Path, $Bytes)
 }
 
 function Set-ValuesFileSigner {
@@ -70,26 +93,28 @@ function Set-ValuesFileSigner {
       .SYNOPSIS
       stamp key, step 4: writes EXACTLY the two keys 'signer' and 'signer_thumbprint' into the operator's values file, and
       may overwrite them (Save-ValuesFileIds never overwrites, on purpose; this is the one function that may, and only these
-      two). The file as it was is kept beside it as <name>.bak with the SAME access rights as the original (it holds the
+      two). The file as it was is kept beside it as <name>.bak with the SAME access rules as the original (it holds the
       same tenant ids). The new file is read back and compared: every other key is what it was, the two are the new values.
-      Anything that fails throws, and the caller leaves the old key in use. Returns @{ copy } (the path of the copy).
+      When the file names both values already (a run that stopped after this step and is run again), NOTHING is written: a
+      copy made then would be a copy of the new file, and the file as it was would be gone.
+      Anything that fails throws, and the caller leaves the old key in use. Returns @{ copy (the path of the copy); changed }.
     #>
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Signer, [Parameter(Mandatory)][string] $Thumbprint)
     if ($Signer -cnotmatch '^[a-z]+$') { throw "refused: values-signer-shape: '$Signer' is not a signer name" }
     if ($Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw "refused: values-thumbprint-shape: not a certificate thumbprint" }
-    $raw = Get-Content -LiteralPath $Path -Raw -Encoding utf8
+    $original = [System.IO.File]::ReadAllBytes($Path)
+    $raw = [System.Text.UTF8Encoding]::new($false).GetString($original)
     $doc = $raw | ConvertFrom-Json -Depth 32   # an object, so the key order stays
     $before = $raw | ConvertFrom-Json -AsHashtable -Depth 32
+    $copy = "$Path.bak"
+    if ([string] $before['signer'] -ceq $Signer -and [string] $before['signer_thumbprint'] -ceq $Thumbprint.ToUpperInvariant()) { return [ordered]@{ copy = $copy; changed = $false } }
     foreach ($pair in @(@('signer', $Signer), @('signer_thumbprint', $Thumbprint.ToUpperInvariant()))) {
         # A key that is there keeps its place in the file; one that is missing goes to the end.
         if ($doc.PSObject.Properties[$pair[0]]) { $doc.($pair[0]) = $pair[1] } else { $doc | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] }
     }
-    $copy = "$Path.bak"
-    Copy-Item -LiteralPath $Path -Destination $copy -Force
-    Copy-FileAccessRights -From $Path -To $copy
+    New-FileWithAccessOf -Path $copy -AccessFrom $Path -Bytes $original
     $new = "$Path.new"
-    [System.IO.File]::WriteAllText($new, (($doc | ConvertTo-Json -Depth 32) + "`n"), [System.Text.UTF8Encoding]::new($false))
-    Copy-FileAccessRights -From $Path -To $new
+    New-FileWithAccessOf -Path $new -AccessFrom $Path -Bytes ([System.Text.UTF8Encoding]::new($false).GetBytes((($doc | ConvertTo-Json -Depth 32) + "`n")))
     # Read back BEFORE it takes the original's place: two keys changed, nothing else.
     $after = Get-Content -LiteralPath $new -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 32
     $problem = $null
@@ -100,7 +125,7 @@ function Set-ValuesFileSigner {
     }
     if ($problem) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue; throw "refused: values-readback: $problem; the values file was left as it is" }
     Move-Item -LiteralPath $new -Destination $Path -Force
-    return [ordered]@{ copy = $copy }
+    return [ordered]@{ copy = $copy; changed = $true }
 }
 
 function Update-ValuesFile {

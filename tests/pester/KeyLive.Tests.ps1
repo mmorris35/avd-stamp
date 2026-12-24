@@ -38,7 +38,7 @@ BeforeAll {
         $old = [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $script:C }) }
         $fresh = [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $script:C }) }
         if (-not $Rows) { $Rows = @((ConvertTo-GraphRow -Certificate $old.Info.Certificate -Name "stamp signer $($old.Info.Thumbprint)")) }
-        $world = [pscustomobject]@{ Rows = @($Rows); Old = $old; New = $fresh; Sleeps = [System.Collections.Generic.List[int]]::new(); Removed = [System.Collections.Generic.List[string]]::new(); Calls = [System.Collections.Generic.List[object]]::new(); TokenHits = 0; Patch = $Patch; Single = $Single; Token = $Token }
+        $world = [pscustomobject]@{ Rows = @($Rows); Old = $old; New = $fresh; Sleeps = [System.Collections.Generic.List[int]]::new(); Removed = [System.Collections.Generic.List[string]]::new(); Calls = [System.Collections.Generic.List[object]]::new(); TokenHits = 0; Patch = $Patch; Single = $Single; Token = $Token; Stale = 0; StaleRows = @(); Patched = $false; AfterPatch = $null }
         $world | Add-Member ScriptMethod Handle {
             param($Request)
             $world = $this
@@ -59,11 +59,15 @@ BeforeAll {
             }
             if ($key -ceq "GET $script:G1/applications/$script:ObjectId`?`$select=$([string] $script:Rules.graph.select)") {
                 if ($null -ne $world.Single) { return $world.Single }
+                # After a PATCH: AfterPatch answers instead (a 404 or a 403 on the read-back line); Stale reads answer the list as it was before.
+                if ($world.Patched -and $null -ne $world.AfterPatch) { return $world.AfterPatch }
+                if ($world.Patched -and $world.Stale -gt 0) { $world.Stale--; return (Get-Ok (($app + [ordered]@{ keyCredentials = @($world.StaleRows) }) | ConvertTo-Json -Depth 6 -Compress)) }
                 return (Get-Ok (($app + [ordered]@{ keyCredentials = @($world.Rows) }) | ConvertTo-Json -Depth 6 -Compress))
             }
             if ($key -ceq "PATCH $script:G1/applications/$script:ObjectId") {
                 if ($null -ne $world.Patch) { return $world.Patch }
                 $sent = @(([string] $Request.body | ConvertFrom-Json -AsHashtable -Depth 8)['keyCredentials'])
+                $world.StaleRows = @($world.Rows); $world.Patched = $true
                 $world.Rows = @($sent | ForEach-Object {
                     $r = [ordered]@{}; foreach ($k in $_.Keys) { $r[$k] = $_[$k] }
                     if (-not $r.Contains('customKeyIdentifier')) { $r['customKeyIdentifier'] = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $r['key'])).Thumbprint; $r['keyId'] = [guid]::NewGuid().ToString() }
@@ -259,6 +263,48 @@ Describe 'stamp key -Remove through the live clients' {
         $set.world.Token = Get-Status 403 (Get-TokenError 'AADSTS700016')
         Get-Reason { Remove-StampKey -Clients $set.clients -V $set.V -Readback $set.readback -StateDir $set.state -Target 'LAB-TWO' } | Should -Be 'token-request-failed'
         $set.world.Removed.Count | Should -Be 0
+    }
+}
+
+Describe 'the read after the PATCH, through the live clients: asked again while Graph answers the older list' {
+    It 'stamp key: two older answers (200), then the new list: two waits of the data seconds, ONE PATCH, and it ends well' {
+        $set = New-KeyLiveSet
+        $set.world.Stale = 2
+        $result = Invoke-StampKey -Clients $set.clients -V $set.V -Readback $set.readback -StateDir $set.state -Name 'DESK-ALPHA'
+        $result.rows | Should -Be 2
+        $wait = [int] $Rules.graph.readback.wait_seconds
+        @($set.world.Sleeps | Where-Object { $_ -eq $wait }).Count | Should -Be 2
+        @($set.world.Calls | Where-Object { $_.method -ceq 'PATCH' }).Count | Should -Be 1
+        $at = [array]::IndexOf(@($set.world.Calls | ForEach-Object { $_.method }), 'PATCH')
+        @($set.world.Calls | Select-Object -Skip ($at + 1) | Where-Object { $_.method -ceq 'GET' -and $_.url -like "$G1/applications/$ObjectId*" }).Count | Should -Be 3 -Because 'two older answers and the one that shows the change'
+    }
+    It 'stamp key: the older list for every read: refused as key-row-lost after the data reads, the values file unchanged' {
+        $set = New-KeyLiveSet
+        $set.world.Stale = 99
+        $hash = (Get-FileHash -LiteralPath $set.values).Hash
+        Get-Reason { Invoke-StampKey -Clients $set.clients -V $set.V -Readback $set.readback -StateDir $set.state -Name 'DESK-ALPHA' } | Should -Be 'key-row-lost'
+        $set.world.Sleeps.Count | Should -Be ([int] $Rules.graph.readback.attempts - 1)
+        (Get-FileHash -LiteralPath $set.values).Hash | Should -Be $hash
+        $set.world.TokenHits | Should -Be 0
+    }
+    It 'stamp key: the read after the PATCH answers <status>: refused as <reason>, no token asked for, the values file unchanged' -ForEach @(@{ status = 404; reason = 'not-found' }, @{ status = 403; reason = 'forbidden' }) {
+        $set = New-KeyLiveSet
+        $set.world.AfterPatch = Get-Status $status '{"error":{"code":"x","message":"scripted"}}'
+        $hash = (Get-FileHash -LiteralPath $set.values).Hash
+        Get-Reason { Invoke-StampKey -Clients $set.clients -V $set.V -Readback $set.readback -StateDir $set.state -Name 'DESK-ALPHA' } | Should -Be $reason
+        $set.world.TokenHits | Should -Be 0
+        (Get-FileHash -LiteralPath $set.values).Hash | Should -Be $hash
+    }
+    It 'stamp key -Remove: two older answers, then the row is off; one token with the key in use' {
+        $other = New-TestCertificate
+        $set = New-KeyLiveSet
+        $set.world.Rows = @($set.world.Rows) + @((ConvertTo-GraphRow -Certificate $other -Name 'stamp computer LAB-TWO'))
+        $set.world.Stale = 2
+        Mock Confirm-TypedPhrase { param($Name) $null = $Name; return $true }   # the typed word itself is tested end to end in Key.Tests.ps1
+        $r = Remove-StampKey -Clients $set.clients -V $set.V -Readback $set.readback -StateDir $set.state -Target 'LAB-TWO'
+        $r.rows | Should -Be 1
+        @($set.world.Sleeps | Where-Object { $_ -eq [int] $Rules.graph.readback.wait_seconds }).Count | Should -Be 2
+        $set.world.TokenHits | Should -Be 1
     }
 }
 

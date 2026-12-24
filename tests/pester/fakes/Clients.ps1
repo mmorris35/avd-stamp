@@ -135,6 +135,10 @@ function New-FakeState {
         key_proof_error     = ''
         key_single_get_without_key = $false
         key_other_pc_patch  = $false
+        # key_stale_reads: after the next PATCH of the application, this many GETs of that ONE application answer with the
+        # certificate rows as they were before the PATCH (Graph reads its own write a little late). key_stale_rows holds them.
+        key_stale_reads     = 0
+        key_stale_rows      = $null
         key_new_rows        = @()
         token_calls         = @()
         # J10b: the state location bootstrap makes outside the stamp's state. resource_groups: ARM rows {id, name, location}.
@@ -897,7 +901,14 @@ function Invoke-FakeBootstrapRequest {
             if ($hit.Count -ne 1) { throw (New-Refusal 'not-found' "refused: bootstrap GET $path answered 404 Request_ResourceNotFound") }
             $copy = [ordered]@{}; foreach ($k in @($hit[0].Keys)) { $copy[$k] = $hit[0][$k] }
             $first = $true
-            $copy['keyCredentials'] = @(foreach ($kc in @($hit[0].keyCredentials)) { $row = [ordered]@{}; foreach ($k in @($kc.Keys)) { $row[$k] = $kc[$k] }; if ($first -and $s.key_single_get_without_key) { $row['key'] = $null }; $first = $false; [pscustomobject] $row })
+            $held = @($hit[0].keyCredentials)
+            if ($s.ContainsKey('key_stale_rows') -and $null -ne $s.key_stale_rows -and [int] $s.key_stale_reads -gt 0) {
+                # The list as it was before the PATCH, for key_stale_reads reads.
+                $held = @($s.key_stale_rows); $s.key_stale_reads = [int] $s.key_stale_reads - 1
+                if ([int] $s.key_stale_reads -eq 0) { $s.key_stale_rows = $null }
+                $s.calls += @('GET application (stale)'); Save-FakeState $s
+            }
+            $copy['keyCredentials'] = @(foreach ($kc in @($held)) { $row = [ordered]@{}; foreach ($k in @($kc.Keys)) { $row[$k] = $kc[$k] }; if ($first -and $s.key_single_get_without_key) { $row['key'] = $null }; $first = $false; [pscustomobject] $row })
             return [pscustomobject] $copy
         }
         "^PATCH $G/applications/([^/]+)$" {
@@ -916,6 +927,7 @@ function Invoke-FakeBootstrapRequest {
                     $row })
             $added = @($rows | Where-Object { $had -notcontains [string] $_.customKeyIdentifier })
             $hit[0].keyCredentials = @($rows)
+            if ($s.ContainsKey('key_stale_reads') -and [int] $s.key_stale_reads -gt 0) { $s.key_stale_rows = @($before) }
             $s.key_new_rows = @($s.key_new_rows) + @($added | ForEach-Object { [string] $_.customKeyIdentifier })
             if ($s.key_other_pc_patch) {
                 # Another computer's PATCH lands right after this one, built from the list as it was before: its own row is there, ours is gone.

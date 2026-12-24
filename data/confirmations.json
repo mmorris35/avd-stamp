@@ -16,7 +16,8 @@
     "undo_customer_enclave": "destroy customer enclave",
     "undo_leaves_no_mfa": "leave this tenant without MFA",
     "record_setting_as_found": "it was off before the stamp",
-    "key_remove": "remove this key"
+    "key_remove": "remove this key",
+    "key_renew": "renew this key"
   },
   "prompts": {
     "apply": "This applies the plan shown above to the tenant named above.",
@@ -29,6 +30,7 @@
     "app_restart": "The desktop looks for new programs about once an hour, and when it restarts. This restarts it now: an open session ends, and anything not saved is lost. Press Enter alone to wait instead.",
     "app_remove": "This takes the program named above off the stamp's desktop and out of Intune.",
     "key_remove": "This takes the row named above off the stamp's identity. The computer that row belongs to can't sign in as the stamp any more until stamp key is run on it.",
+    "key_renew": "This makes a new key for this computer although its key is good for a long time yet. Nothing is taken off.",
     "undo": "This removes the policies, settings and Azure resources the stamp made in this tenant. It keeps the stamp's own app identity, the emergency accounts, the two groups, the state storage and the empty resource group.",
     "enforce": "This turns the stamp's sign-in rules on for real in this tenant.",
     "enforce_without_signin_evidence": "The sign-in logs could not be read, so nothing shows that the rules would let you in.",

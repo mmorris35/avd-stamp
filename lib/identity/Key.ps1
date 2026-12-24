@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 
 function Get-KeyRules {
     $rules = Get-StampData 'key'
-    foreach ($key in 'signer', 'record_file', 'name', 'graph', 'proof', 'remove', 'lines') {
+    foreach ($key in 'signer', 'record_file', 'name', 'graph', 'proof', 'renew', 'remove', 'lines') {
         if (-not $rules.ContainsKey($key) -or $null -eq $rules[$key]) { throw (New-Refusal 'key-data-incomplete' "refused: data/key.json lacks '$key'") }
     }
     return $rules
@@ -156,11 +156,30 @@ function Assert-KeyRowsReadable {
 }
 
 function Send-KeyRows {
-    # The ONE write: PATCH keyCredentials with the whole list (it replaces what is there), then GET again. Returns the views read back.
-    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $ObjectId, [Parameter(Mandatory)][AllowEmptyCollection()][object[]] $Rows)
+    <#
+      .SYNOPSIS
+      The ONE write: PATCH keyCredentials with the whole list (it replaces what is there), then GET again. Returns the views
+      read back. Graph can answer the GET right after a PATCH with the list as it was before: while a thumbprint of -Expect is
+      missing or one of -Gone is still there, the GET is asked again, data graph.readback.attempts reads wait_seconds apart
+      (as data/workstation.json group_member does). The last read is returned as it is; the caller decides and refuses.
+    #>
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $ObjectId, [Parameter(Mandatory)][AllowEmptyCollection()][object[]] $Rows,
+        [Parameter(Mandatory)] $Clock, [string[]] $Expect = @(), [string[]] $Gone = @())
+    $readback = (Get-KeyRules).graph.readback
+    $attempts = [int] $readback.attempts
     $body = [ordered]@{ keyCredentials = @($Rows) } | ConvertTo-Json -Depth 8 -Compress
     $null = $Client.Invoke('PATCH', "$script:BootstrapGraph/applications/$ObjectId", $body)
-    return @(Get-KeyRowViews -Application (Get-KeyApplication -Client $Client -ObjectId $ObjectId))
+    $views = @()
+    for ($i = 1; $i -le $attempts; $i++) {
+        $views = @(Get-KeyRowViews -Application (Get-KeyApplication -Client $Client -ObjectId $ObjectId))
+        $have = @($views | ForEach-Object { $_.thumbprint })
+        if (@($Expect | Where-Object { $have -cnotcontains $_ }).Count -eq 0 -and @($Gone | Where-Object { $have -ccontains $_ }).Count -eq 0) { break }
+        if ($i -lt $attempts) {
+            Write-StampLog "stamp key: the list read back does not show the change yet (read $i of $attempts); reading again in $([int] $readback.wait_seconds) s"
+            $Clock.Sleep([int] $readback.wait_seconds)
+        }
+    }
+    return @($views)
 }
 
 function Get-KeyRowLabel {
@@ -258,9 +277,27 @@ function Enter-KeyVerb {
 }
 
 function Get-KeyCurrentThumbprint {
+    # The thumbprint the values file names. It says which key the file POINTS at, not that the key is on this computer: a
+    # values file copied from another computer names that computer's key. Get-KeyHere decides what is this computer's own.
     param([Parameter(Mandatory)][hashtable] $V)
     if ($V.ContainsKey('signer_thumbprint') -and -not [string]::IsNullOrWhiteSpace([string] $V['signer_thumbprint'])) { return ([string] $V['signer_thumbprint']).ToUpperInvariant() }
     return ''
+}
+
+function Get-KeyHere {
+    <#
+      .SYNOPSIS
+      What is THIS computer's own, decided in one place for stamp key, -List, -Remove and the status card: a certificate counts
+      as this computer's only when its key lies in this PC's store ($Clients.signer.Local). Returns @{ named (the thumbprint
+      the values file names, or ''); current (named, when that key is here; else ''); local (rows of this PC's store);
+      thumbprints (theirs, upper case) }. A values file or a record (<state_dir>/key.json) that came from another computer
+      proves nothing: its thumbprints are not in this store. A cleared TPM looks the same, and is treated the same.
+    #>
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V)
+    $local = @($Clients.signer.Local($V))
+    $thumbs = @($local | ForEach-Object { ([string] $_.Thumbprint).ToUpperInvariant() })
+    $named = Get-KeyCurrentThumbprint -V $V
+    return [ordered]@{ named = $named; current = $(if ($named -and $thumbs -ccontains $named) { $named } else { '' }); local = $local; thumbprints = $thumbs }
 }
 
 function Invoke-StampKey {
@@ -268,14 +305,17 @@ function Invoke-StampKey {
       .SYNOPSIS
       stamp key: the five steps in the order the header gives. Returns @{ thumbprint; rows; resumed }.
     #>
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)][string] $StateDir, [string] $Name)
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [Parameter(Mandatory)][string] $StateDir, [string] $Name,
+        # stamp key -Renew: a new key although this computer's TPM key is far from its end. Asked for by its own typed phrase.
+        [switch] $Renew)
     $in = Enter-KeyVerb -Clients $Clients -V $V -Readback $Readback
     $rules = $in.rules; $client = $in.client
     if ([string]::IsNullOrWhiteSpace($Name)) { $Name = [System.Environment]::MachineName }
     $Name = Assert-KeyName -Name $Name -Rules $rules
     $signerName = [string] $rules.signer
-    $current = Get-KeyCurrentThumbprint -V $V
-    $local = @($Clients.signer.Local($V) | ForEach-Object { ([string] $_.Thumbprint).ToUpperInvariant() })
+    # $current is this computer's own key in use, or '' (Get-KeyHere): a thumbprint whose key is not here is no old key of this PC.
+    $here = Get-KeyHere -Clients $Clients -V $V
+    $current = [string] $here.current; $local = @($here.thumbprints)
 
     # A read before anything is made, so that what can refuse refuses with no key made: a row that can't be sent back, and
     # a name another computer's row already has. (This computer's own rows may keep its name while a key is renewed.)
@@ -290,7 +330,7 @@ function Invoke-StampKey {
         if (-not $recorded -and [string] $record['step'] -ceq 'making-key') {
             # Stopped between making the key and writing its thumbprint down: the key made since then is that key.
             $since = ([datetime] $record['started_at']).ToUniversalTime().AddMinutes(-10)
-            $left = @($Clients.signer.Local($V) | Where-Object { [string] $_.Signer -ceq $signerName -and ([string] $_.Thumbprint).ToUpperInvariant() -cne $current -and $_.NotBefore -ge $since -and $_.NotAfter -gt [datetime]::UtcNow } | Select-Object -First 1)
+            $left = @($Clients.signer.Local($V) | Where-Object { [string] $_.Signer -ceq $signerName -and ([string] $_.Thumbprint).ToUpperInvariant() -cne $here.named -and $_.NotBefore -ge $since -and $_.NotAfter -gt [datetime]::UtcNow } | Select-Object -First 1)
             if ($left.Count -eq 1) { $recorded = ([string] $left[0].Thumbprint).ToUpperInvariant() }
         }
         if ($recorded) {
@@ -299,8 +339,24 @@ function Invoke-StampKey {
         }
     }
     $newThumb = if ($pair) { ([string] $pair.Info.Thumbprint).ToUpperInvariant() } else { '' }
-    $taken = @($views | Where-Object { $_.name -ceq $Name -and $_.thumbprint -cne $newThumb -and $_.thumbprint -cne $current -and $local -cnotcontains $_.thumbprint })
+    $taken = @($views | Where-Object { $_.name -ceq $Name -and $_.thumbprint -cne $newThumb -and $local -cnotcontains $_.thumbprint })
     if ($taken.Count -gt 0) { throw (New-Refusal 'key-name-in-use' "refused: another computer on the stamp identity already has that name ($($taken.Count) row(s)). Give this computer another one with -Name; stamp key -List shows the names. Nothing was made or sent") }
+
+    # This computer's key is in the TPM already and far from its end: say so and stop. Another run would make another key
+    # and another row each time. A renewal before the data days is asked for with -Renew and its own typed phrase. A run that
+    # stopped ($pair) goes on without this; so does a key whose row is not on the stamp identity (it can't sign in).
+    if ($null -eq $pair -and $current) {
+        $mine = @($here.local | Where-Object { ([string] $_.Thumbprint).ToUpperInvariant() -ceq $current -and [string] $_.Signer -ceq $signerName })
+        $onApp = @($views | Where-Object { $_.thumbprint -ceq $current -and $_.valid }).Count -gt 0
+        # The same days from which the status card says that the sign-in ends and names stamp key: one number, in data/connect.json.
+        $early = [int] (Get-ConnectRules).card.stamp_sign_in.warn_days
+        if ($mine.Count -eq 1 -and $onApp -and ($mine[0].NotAfter.ToUniversalTime() - [datetime]::UtcNow).TotalDays -gt $early) {
+            $until = $mine[0].NotAfter.ToUniversalTime().ToString('yyyy-MM-dd')
+            if (-not $Renew) { throw (New-Refusal 'key-not-due' ([string] $rules.renew.not_due).Replace('{date}', $until).Replace('{days}', [string] $early)) }
+            Write-StampLog ([string] $rules.renew.early).Replace('{date}', $until)
+            Confirm-TypedPhrase -Name ([string] $rules.renew.phrase) | Out-Null
+        }
+    }
 
     # Step 1: the key in the TPM, its certificate, and a probe. No TPM is the signer's own named refusal; no software key is made.
     if ($null -eq $pair) {
@@ -312,7 +368,7 @@ function Invoke-StampKey {
         }
         $newThumb = ([string] $pair.Info.Thumbprint).ToUpperInvariant()
     }
-    $record = [ordered]@{ step = 'key-made'; client_id = $in.client_id; started_at = $(if ($resumed -and $record -and $record['started_at']) { [string] $record['started_at'] } else { [datetime]::UtcNow.ToString('o') }); old_thumbprint = $(if ($resumed -and $record) { [string] $record['old_thumbprint'] } else { $current }); old_signer = $(if ($resumed -and $record) { [string] $record['old_signer'] } else { [string] $V['signer'] }); new_signer = $signerName; new_thumbprint = $newThumb }
+    $record = [ordered]@{ step = 'key-made'; client_id = $in.client_id; started_at = $(if ($resumed -and $record -and $record['started_at']) { [string] $record['started_at'] } else { [datetime]::UtcNow.ToString('o') }); old_thumbprint = $(if ($resumed -and $record -and $local -ccontains [string] $record['old_thumbprint']) { [string] $record['old_thumbprint'] } else { $current }); old_signer = $(if ($resumed -and $record) { [string] $record['old_signer'] } else { [string] $V['signer'] }); new_signer = $signerName; new_thumbprint = $newThumb }
     Write-KeyRecord -StateDir $StateDir -Record $record
     Assert-KeyProbe -Pair $pair -V $V
     Write-StampLog "stamp key: step 1 of 4: $(if ($resumed) { 'the key an earlier run made is used again' } else { 'a new key was made' }) with the $signerName signer; certificate $newThumb, until $($pair.Info.Certificate.NotAfter.ToUniversalTime().ToString('yyyy-MM-dd')); it signed a probe"
@@ -323,7 +379,7 @@ function Invoke-StampKey {
         Assert-KeyRowsReadable -Views $views
         $record.step = 'uploading'; Write-KeyRecord -StateDir $StateDir -Record $record
         $rows = @($views | ForEach-Object { ConvertTo-KeyRowAsRead -Row $_.row }) + @(New-KeyRow -Certificate $pair.Info.Certificate -Name $Name)
-        $after = @(Send-KeyRows -Client $client -ObjectId $in.object_id -Rows $rows)
+        $after = @(Send-KeyRows -Client $client -ObjectId $in.object_id -Rows $rows -Clock $Clients.clock -Expect (@($views | ForEach-Object { $_.thumbprint }) + @($newThumb)))
         Assert-KeyRowsKept -Expected (@($views) + @([pscustomobject]@{ thumbprint = $newThumb; name = $Name })) -After $after -NewThumbprint $newThumb
         Write-StampLog "stamp key: step 2 of 4: the new certificate is on the stamp identity; $($views.Count) row(s) before, $($after.Count) after, every old one still there"
         $views = $after
@@ -342,7 +398,7 @@ function Invoke-StampKey {
     $V['signer'] = $signerName; $V['signer_thumbprint'] = $newThumb
     $record.step = 'done'; $record['switched_at'] = [datetime]::UtcNow.ToString('o'); $record['old_removed'] = $false
     Write-KeyRecord -StateDir $StateDir -Record $record
-    Write-StampLog "stamp key: step 4 of 4: the values file now names the $signerName signer and certificate $newThumb (the file as it was: $(Split-Path -Leaf ([string] $written.copy)) beside it, with the same access rights)"
+    Write-StampLog "stamp key: step 4 of 4: the values file $(if ($written.changed) { "now names the $signerName signer and certificate $newThumb (the file as it was: $(Split-Path -Leaf ([string] $written.copy)) beside it, with the same access rules)" } else { "names the $signerName signer and certificate $newThumb already (an earlier run wrote it); it was not written again, and the copy beside it is the file as it was before that" })"
 
     # Step 5: what comes next. Nothing is removed here.
     $old = [string] $record.old_thumbprint
@@ -357,7 +413,7 @@ function Invoke-StampKeyList {
     $in = Enter-KeyVerb -Clients $Clients -V $V -Readback $Readback
     $rules = $in.rules
     $views = @(Get-KeyRowViews -Application (Get-KeyApplication -Client $in.client -ObjectId $in.object_id))
-    $current = Get-KeyCurrentThumbprint -V $V
+    $current = [string] (Get-KeyHere -Clients $Clients -V $V).current   # this computer's own row only when its key is here
     $shown = $true
     foreach ($row in $views) {
         $until = if ($row.until) { $row.until.ToString('yyyy-MM-dd') } else { 'unknown' }
@@ -382,22 +438,24 @@ function Remove-StampKey {
     $in = Enter-KeyVerb -Clients $Clients -V $V -Readback $Readback
     $rules = $in.rules; $client = $in.client
     if ([string]::IsNullOrWhiteSpace($Target)) { throw (New-Refusal 'key-remove-target' 'refused: say which one: stamp key -Remove <name or thumbprint> (stamp key -List shows them)') }
-    $current = Get-KeyCurrentThumbprint -V $V
+    $here = Get-KeyHere -Clients $Clients -V $V
+    $current = [string] $here.current; $local = @($here.thumbprints)
     $views = @(Get-KeyRowViews -Application (Get-KeyApplication -Client $client -ObjectId $in.object_id))
     $hits = @(if ($Target -match '^[0-9A-Fa-f]{40}$') { $views | Where-Object { $_.thumbprint -ceq $Target.ToUpperInvariant() } } else { $views | Where-Object { $_.name -ceq $Target } })
     if ($hits.Count -eq 0) { throw (New-Refusal 'key-row-unknown' "refused: no row on the stamp identity has that name or thumbprint ($($views.Count) row(s) read; stamp key -List shows them). Nothing was sent") }
     if ($hits.Count -gt 1) { throw (New-Refusal 'key-row-ambiguous' "refused: $($hits.Count) rows have that name; give the thumbprint of the one to take off (stamp key -List shows the first characters; the Entra admin center shows all of it). Nothing was sent") }
     $gone = $hits[0]
-    if (-not $current) { throw (New-Refusal 'key-remove-no-current' 'refused: the values file names no key for this computer, so the stamp can''t tell which row is in use. Run stamp key first. Nothing was sent') }
+    if (-not $current) { throw (New-Refusal 'key-remove-no-current' 'refused: the values file names no key that is on this computer, so the stamp can''t tell which row this computer uses, and could not prove afterwards that it still signs in. Run stamp key first. Nothing was sent') }
     if ($gone.thumbprint -ceq $current) { throw (New-Refusal 'key-remove-current' 'refused: that is the row this computer uses now. Nothing was sent') }
     $rest = @($views | Where-Object { $_.thumbprint -cne $gone.thumbprint -or $_.key_id -cne $gone.key_id })
     if (@($rest | Where-Object { $_.valid }).Count -eq 0) { throw (New-Refusal 'key-remove-last-valid' 'refused: that is the last row that is still valid; without it nobody could sign in as the stamp. Nothing was sent') }
     if (@($rest | Where-Object { $_.thumbprint -ceq $current }).Count -ne 1) { throw (New-Refusal 'key-remove-current-missing' 'refused: this computer''s own key is not on the stamp identity, so after a removal the stamp could not prove that it still signs in. Run stamp key first. Nothing was sent') }
     Assert-KeyRowsReadable -Views $rest
 
-    $local = @($Clients.signer.Local($V) | ForEach-Object { ([string] $_.Thumbprint).ToUpperInvariant() })
+    # This computer's own old key only when that key lies in this PC's store. The record alone proves nothing: it may have
+    # come along with a copied state folder.
     $record = Read-KeyRecord -StateDir $StateDir
-    $own = ($local -ccontains $gone.thumbprint) -or ($null -ne $record -and [string] $record['old_thumbprint'] -ceq $gone.thumbprint)
+    $own = ($local -ccontains $gone.thumbprint)
     if ($own) {
         # This computer's own old key: only when the newest plan on file was made with the key in use now. That plan proves
         # the stamp's own calls AND Terraform's sign-in with it.
@@ -409,7 +467,7 @@ function Remove-StampKey {
     $null = Write-KeyTerminal "To take off: $(Get-KeyRowLabel -View $gone), until $(if ($gone.until) { $gone.until.ToString('yyyy-MM-dd') } else { 'unknown' })"
     Confirm-TypedPhrase -Name ([string] $rules.remove.phrase) | Out-Null
 
-    $after = @(Send-KeyRows -Client $client -ObjectId $in.object_id -Rows @($rest | ForEach-Object { ConvertTo-KeyRowAsRead -Row $_.row }))
+    $after = @(Send-KeyRows -Client $client -ObjectId $in.object_id -Rows @($rest | ForEach-Object { ConvertTo-KeyRowAsRead -Row $_.row }) -Clock $Clients.clock -Expect @($rest | ForEach-Object { $_.thumbprint }) -Gone $(if (@($rest | Where-Object { $_.thumbprint -ceq $gone.thumbprint }).Count -eq 0) { @($gone.thumbprint) } else { @() }))
     Assert-KeyRowsKept -Expected $rest -After $after
     if (@($after | Where-Object { $_.thumbprint -ceq $gone.thumbprint }).Count -gt 0) { throw (New-Refusal 'key-row-still-there' 'refused: the row is still on the stamp identity after the change; nothing on this PC was deleted') }
     $Readback.counts.identity_certificates = $after.Count
@@ -425,7 +483,7 @@ function Remove-StampKey {
         if ($deleted) { Write-StampLog 'stamp key: the old key and its certificate are deleted from this PC' }
         else { Write-StampLog "WARNING: the old key is still on this PC. It can't sign in any more. $(([string] $rules.remove.by_hand).Replace('{thumbprint}', $gone.thumbprint))" }
     }
-    if ($null -ne $record -and [string] $record['old_thumbprint'] -ceq $gone.thumbprint) { $record['old_removed'] = $true; Write-KeyRecord -StateDir $StateDir -Record $record }
+    if ($own -and $null -ne $record -and [string] $record['old_thumbprint'] -ceq $gone.thumbprint) { $record['old_removed'] = $true; Write-KeyRecord -StateDir $StateDir -Record $record }
     return [ordered]@{ rows = $after.Count; own = [bool] $own; deleted_here = $deleted }
 }
 
@@ -458,7 +516,8 @@ function Get-StampSignInRow {
     try {
         $stateDir = Resolve-PriorRecordsDir -Dir ([string] $V.state_dir)
         $record = Read-KeyRecord -StateDir $stateDir
-        if ($null -ne $record -and [string] $record['step'] -ceq 'done' -and -not [bool] $record['old_removed'] -and [string] $record['old_thumbprint'] -and [string] $record['old_thumbprint'] -cne [string] $record['new_thumbprint'] -and [string] $record['new_thumbprint'] -ceq (Get-KeyCurrentThumbprint -V $V)) {
+        # Only an old key that lies in this PC's store is this computer's own old key (Get-KeyHere); a copied record proves nothing.
+        if ($null -ne $record -and [string] $record['step'] -ceq 'done' -and -not [bool] $record['old_removed'] -and [string] $record['old_thumbprint'] -and (Get-KeyHere -Clients $Clients -V $V).thumbprints -ccontains ([string] $record['old_thumbprint']).ToUpperInvariant() -and [string] $record['old_thumbprint'] -cne [string] $record['new_thumbprint'] -and [string] $record['new_thumbprint'] -ceq (Get-KeyCurrentThumbprint -V $V)) {
             $plan = Get-LatestPlanRecord -StateDir $stateDir
             if ($null -ne $plan -and $plan.Contains('signer_thumbprint') -and ([string] $plan['signer_thumbprint']).ToUpperInvariant() -ceq (Get-KeyCurrentThumbprint -V $V)) { $text = "$text. $([string] $texts.old_can_go)" }
         }
