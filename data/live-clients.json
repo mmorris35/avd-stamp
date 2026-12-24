@@ -42,6 +42,16 @@
       "learn": "https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively (Web Account Manager: 'az config set core.enable_broker_on_windows=false'; the environment form of a config key is AZURE_{SECTION}_{NAME})",
       "values": { "AZURE_CORE_ENABLE_BROKER_ON_WINDOWS": "false" }
     },
+    "az_folder": {
+      "comment": "The CLI keeps a sign-in, its tokens and the chosen subscription in ONE folder, %USERPROFILE%\\.azure or ~/.azure. The stamp has its own, under this account's local application data, set for every az process it starts (lib/clients/AzCli.ps1 Get-StampAzureFolder): so stamp signin changes neither the sign-in nor the default subscription of the operator's other work with az, and that work does not change the stamp's. The operator's folder is never read, copied or signed out. A folder already named by the variable stands: the caller chose it (the fleet's wrapper does).",
+      "learn": "https://learn.microsoft.com/en-us/cli/azure/use-azure-cli-successfully-tips (Concurrent execution: AZURE_CONFIG_DIR) and https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration#cli-configuration-file (the default folder)",
+      "variable": "AZURE_CONFIG_DIR",
+      "path": ["avd-stamp", "azure"],
+      "lines": {
+        "own": "this sign-in is the stamp's own; your other work with az keeps its sign-in and its default subscription",
+        "given": "AZURE_CONFIG_DIR is set, so this sign-in and its subscription went into that folder, not into the stamp's own"
+      }
+    },
     "signin": {
       "comment": "stamp signin: the ONE place the stamp starts a sign-in. az login for the values file's tenant, in the browser; then the values file's subscription is selected; then the account guard. {tenant_id} and {subscription_id} are the values file's GUIDs (checked as GUIDs before use). az's own output names the account and its subscriptions, so it is dropped: only the exit code is read. environment: set for the two az processes only. core.login_experience_v2=off switches off the CLI's interactive subscription selector, which would wait for a key press; the environment form of a config key is AZURE_{SECTION}_{NAME}.",
       "learn": "https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively ('If you want to disable the subscription selector feature, set the core.login_experience_v2 configuration property to off'; az login --tenant) and https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration#cli-configuration-values-and-environment-variables (AZURE_{section}_{name})",

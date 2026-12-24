@@ -174,7 +174,7 @@ function New-StampTokenProvider {
 }
 
 function Request-OperatorAccessToken {
-    # `az account get-access-token --resource-type <type>` as an argument list (no shell), under the operator's own az login;
+    # `az account get-access-token --resource-type <type>` as an argument list (no shell), under the sign-in stamp signin made;
     # the list for each resource is data operator.token_arguments.
     param([Parameter(Mandatory)][scriptblock] $AzInvoker, [Parameter(Mandatory)][string] $Resource)
     $rules = (Get-LiveClientRules).operator
@@ -182,7 +182,7 @@ function Request-OperatorAccessToken {
     if ($null -eq $arguments) { throw (New-Refusal 'token-resource' "refused: no operator token arguments for '$Resource' in data/live-clients.json operator.token_arguments") }
     $r = & $AzInvoker @([string[]] $arguments)
     if ([int] $r.exit -ne 0) {
-        throw (New-Refusal 'operator-not-signed-in' "refused: az account get-access-token exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). Run stamp signin first (az login for the values file's tenant; the only place the stamp starts a sign-in)")
+        throw (New-NotSignedInRefusal -What 'az account get-access-token' -Result $r)
     }
     $j = ConvertFrom-AzOutput -Text ([string] $r.stdout) -What 'az account get-access-token'
     $token = [string] (Get-LiveField $j ([string] $rules.token_fields.access_token))

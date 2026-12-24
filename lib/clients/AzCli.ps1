@@ -1,5 +1,6 @@
 # The Azure CLI process helpers (J9). Apart from stamp signin (Invoke-AzSignIn below, the one place a sign-in is started),
-# the CLI is used for exactly two things, both under the operator's own `az login`:
+# the CLI is used for exactly two things, both under the sign-in stamp signin made, kept in the stamp's own folder
+# (Get-StampAzureFolder below), so the operator's other work with az on this machine is never touched:
 # `az account get-access-token` (lib/clients/Tokens.ps1, the operator token provider) and `az account show` (the account
 # guard, data/gates.json account_guard). No REST request runs through the CLI: every Graph, ARM and blob call goes through
 # lib/clients/Http.ps1 Send-LiveRequest, the one transport. Every call here is an argument LIST (no shell), so nothing in
@@ -16,7 +17,7 @@ function Resolve-AzCliStart {
     if (-not $OnWindows) { return [pscustomobject]@{ file = 'az'; prefix = @(); env = @{} } }
     if (-not $AzCmdPath) {
         $cmd = @(Get-Command -Name 'az.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
-        if ($cmd.Count -lt 1) { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI (az.cmd) was not found on PATH. Install it, then run stamp signin (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
+        if ($cmd.Count -lt 1) { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI (az.cmd) was not found on PATH. Install it, then run stamp signin") }
         $AzCmdPath = [string] $cmd[0].Source
     }
     $text = Get-Content -LiteralPath $AzCmdPath -Raw -ErrorAction Stop
@@ -26,15 +27,28 @@ function Resolve-AzCliStart {
     return [pscustomobject]@{ file = $python; prefix = @('-IBm', 'azure.cli'); env = @{ AZ_INSTALLER = 'MSI' } }
 }
 
+function Get-StampAzureFolder {
+    # Where the CLI keeps the stamp's sign-in and its chosen subscription (data/live-clients.json operator.az_folder). An
+    # AZURE_CONFIG_DIR that is already set stands: whoever started the stamp chose that folder. own = the stamp's own one.
+    $rules = (Get-LiveClientRules).operator.az_folder
+    $given = [Environment]::GetEnvironmentVariable([string] $rules.variable)
+    if (-not [string]::IsNullOrWhiteSpace($given)) { return [pscustomobject]@{ path = $given; own = $false } }
+    $base = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData, [Environment+SpecialFolderOption]::DoNotVerify)
+    if ([string]::IsNullOrWhiteSpace($base)) { throw (New-Refusal 'az-folder' 'refused: this account has no folder for application data, so the stamp has no place of its own for its Azure sign-in') }
+    return [pscustomobject]@{ path = [System.IO.Path]::Combine([string[]] (@($base) + @($rules.path))); own = $true }
+}
+
 function New-AzProcessStartInfo {
     # The one place an az process is described: the entry point (Resolve-AzCliStart), the argument list, and the environment:
-    # what az.cmd sets before it starts python, then data/live-clients.json operator.az_environment, for every az call.
+    # what az.cmd sets before it starts python, then data/live-clients.json operator.az_environment and the folder of the
+    # stamp's own sign-in, for every az call.
     param([Parameter(Mandatory)] $Start, [Parameter(Mandatory)][string[]] $Arguments)
     $psi = [System.Diagnostics.ProcessStartInfo]::new([string] $Start.file)
     foreach ($a in @($Start.prefix) + $Arguments) { $psi.ArgumentList.Add([string] $a) }
     foreach ($k in @($Start.env.Keys)) { $psi.Environment[[string] $k] = [string] $Start.env[$k] }
     $values = (Get-LiveClientRules).operator.az_environment.values
     foreach ($k in @($values.Keys)) { $psi.Environment[[string] $k] = [string] $values[$k] }
+    $psi.Environment[[string] (Get-LiveClientRules).operator.az_folder.variable] = [string] (Get-StampAzureFolder).path
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -47,7 +61,7 @@ function Invoke-AzCliProcess {
     param([Parameter(Mandatory)][string[]] $Arguments)
     $psi = New-AzProcessStartInfo -Start (Resolve-AzCliStart) -Arguments $Arguments
     try { $proc = [System.Diagnostics.Process]::Start($psi) }
-    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). Install it, then run stamp signin (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
+    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). Install it, then run stamp signin") }
     $errTask = $proc.StandardError.ReadToEndAsync()
     $out = $proc.StandardOutput.ReadToEnd()
     $proc.WaitForExit()
@@ -61,6 +75,12 @@ function Get-AzFirstErrorLine {
     return $lines[0].Trim()
 }
 
+function New-NotSignedInRefusal {
+    # The one text for "the CLI has no sign-in for the stamp". az's own line says "run az login"; that one goes to another folder.
+    param([Parameter(Mandatory)][string] $What, [Parameter(Mandatory)] $Result)
+    return (New-Refusal 'operator-not-signed-in' "refused: the stamp is not signed in. Run stamp signin (the page's Sign in): the stamp keeps its own Azure CLI sign-in, and a plain az login does not reach it. $What exited $($Result.exit): $(Get-AzFirstErrorLine ([string] $Result.stderr))")
+}
+
 function ConvertFrom-AzOutput {
     param([AllowNull()][AllowEmptyString()][string] $Text, [Parameter(Mandatory)][string] $What)
     if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
@@ -71,7 +91,7 @@ function Invoke-AzAccountShow {
     # `az account show --output json` (Learn: az account): the signed-in tenantId, id and name. Nothing else is read from the CLI.
     param([Parameter(Mandatory)][scriptblock] $AzInvoker)
     $r = & $AzInvoker @([string[]] (Get-LiveClientRules).operator.account_show_arguments)
-    if ([int] $r.exit -ne 0) { throw (New-Refusal 'operator-not-signed-in' "refused: az account show exited $($r.exit): $(Get-AzFirstErrorLine ([string] $r.stderr)). Run stamp signin first (az login for the values file's tenant; the only place the stamp starts a sign-in)") }
+    if ([int] $r.exit -ne 0) { throw (New-NotSignedInRefusal -What 'az account show' -Result $r) }
     return (ConvertFrom-AzOutput -Text ([string] $r.stdout) -What 'az account show')
 }
 

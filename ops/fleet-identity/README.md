@@ -25,6 +25,7 @@ The tenant id, subscription id, group, names and egress address are the operator
 The scripts never sign in and never handle a token: every Graph and ARM call goes through the repository's one REST transport (`lib/clients/Http.ps1`) with the operator's delegated token, read once per resource from the operator's own Azure CLI sign-in (`az account get-access-token`) by `lib/clients/Tokens.ps1` and held in memory. The CLI itself is called for that token read and for `az account show` only, and only on Linux or macOS (cmd.exe re-parses arguments passed to `az.cmd`).
 
 ```bash
+export AZURE_CONFIG_DIR=~/.azure-fleet-identity   # the CLI's folder for this sign-in; without it the scripts look in the stamp's own (lib/clients/AzCli.ps1)
 az login --use-device-code --tenant <tenant id>   # the page must show the app "Microsoft Azure CLI" and no other (S2)
 az account set --subscription <subscription id>
 pwsh ops/fleet-identity/Invoke-FleetIdentityBootstrap.ps1 -Values /private/fleet-identity.values.json -Certificate /private/stamp-fleet-test.cer
