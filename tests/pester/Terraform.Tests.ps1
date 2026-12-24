@@ -16,10 +16,11 @@ BeforeAll {
         # Records every start info (file, arguments, the relevant environment entries) and answers per verb. -Exit overrides the
         # exit code per verb; -EchoToken writes the token it was handed to stdout and stderr (the scrub twin); -ProbeEndpoint
         # GETs the assertion endpoint with the URL and token from the environment during plan (the live-token proof).
-        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint)
+        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint, [switch] $MovesPending, [switch] $MovesStay)
         $rec = [pscustomobject]@{
             Calls = [System.Collections.Generic.List[object]]::new(); Probes = [System.Collections.Generic.List[object]]::new()
             Version = (Get-TfFixture $VersionFixture); Plan = (Get-TfFixture $PlanFixture); Exit = $Exit; ErrorText = $ErrorText; EchoToken = [bool] $EchoToken; ProbeEndpoint = [bool] $ProbeEndpoint
+            Moves = [bool] $MovesPending; MovesStay = [bool] $MovesStay
         }
         $rec | Add-Member -MemberType ScriptProperty -Name Runner -Value {
             $self = $this
@@ -46,6 +47,10 @@ BeforeAll {
                     $stdout = "token: $($environment['TF_VAR_oidc_request_token']) url: $($environment['TF_VAR_oidc_request_url'])"
                     $stderr = "Error: token $($environment['TF_VAR_oidc_request_token']) was refused`nmore"
                 }
+                # -MovesPending: every plan with a target is refused with Terraform's error until the state was told of both moves.
+                if ($self.Moves -and $verb -eq 'plan' -and @($arguments | Where-Object { $_ -like '-target=*' }).Count -gt 0) { $code = 1; $stderr = "Warning: Resource targeting is in effect`n`nError: Moved resource instances excluded by targeting`n`nResource instances in your current state have moved" }
+                if ($verb -eq 'show' -and $arguments[-1] -like '*moves-*') { $stdout = '{"format_version":"1.2","resource_changes":[{"address":"module.b.y","previous_address":"module.b.x","change":{"actions":["no-op"]}},{"address":"module.b.z","previous_address":"module.b.y","change":{"actions":["update"]}},{"address":"module.b.w","change":{"actions":["create"]}}]}' }
+                if ($verb -eq 'state' -and -not $self.MovesStay -and @($self.Calls | Where-Object { $_.verb -eq 'state' }).Count -ge 2) { $self.Moves = $false }
                 return [ordered]@{ exit = $code; stdout = $stdout; stderr = $stderr }
             }.GetNewClosure()
         }
@@ -454,6 +459,35 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         $r.resources_changed | Should -Be 8
         @($r.changes | ForEach-Object { $_.stage } | Sort-Object -Unique) | Should -Be @('all', 'ca')
         @($r.changes).Count | Should -Be 8
+    }
+    It 'moves (<name>): a targeted stage that Terraform refuses for moved addresses is settled first, then planned again' -ForEach @(
+        @{ name = 'apply, stage ca'; stages = { @(Get-TerraformApplyStages)[0] }; method = 'Apply' }
+        @{ name = 'undo, stage identity'; stages = { $d = @((Get-StampData 'gates').undo.destroy_stages)[0]; [ordered]@{ name = [string] $d.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($d.targets | ForEach-Object { "-target=$_" }) } }; method = 'Destroy' }
+    ) {
+        $set = New-TfSet -Terraform (New-ScriptedTerraform -MovesPending)
+        Start-StampLogCapture
+        $list = @(& $stages)
+        $null = if ($method -eq 'Apply') { $set.clients.terraform.Apply('p1', $list, @{}) } else { $set.clients.terraform.Destroy($list) }
+        $calls = @($set.terraform.Calls | Where-Object { $_.verb -notin 'version', 'init' })
+        @($calls | ForEach-Object { $_.verb }) | Should -Be @('plan', 'plan', 'show', 'state', 'state', 'plan', 'show', 'apply')
+        @($calls[1].arguments | Where-Object { $_ -like '-target=*' -or $_ -eq '-destroy' }).Count | Should -Be 0 -Because 'the list comes from a plan of the whole root, and never a destroy plan'
+        @($calls[3].arguments | Select-Object -Skip 1) | Should -Be @('state', 'mv', 'module.b.y', 'module.b.z')
+        @($calls[4].arguments | Select-Object -Skip 1) | Should -Be @('state', 'mv', 'module.b.x', 'module.b.y') -Because 'an address is left before another resource takes it'
+        @($calls[5].arguments | Where-Object { $_ -like '-target=*' }).Count | Should -BeGreaterThan 0
+        $calls[7].arguments[-1] | Should -Not -BeLike '*moves-*' -Because 'the plan that gave the list is never applied'
+        @(Get-StampLogLines | Where-Object { $_ -match 'Error: Moved resource instances|module\.b\.' }).Count | Should -Be 0 -Because 'it is settled: one line about it, no error, no address'
+    }
+    It 'moves: when Terraform still refuses after the settling, the stage is refused and does not go round again' {
+        $set = New-TfSet -Terraform (New-ScriptedTerraform -MovesPending -MovesStay)
+        $e = { $set.clients.terraform.Apply('p1', @(Get-TerraformApplyStages), @{}) } | Should -Throw -PassThru
+        $ex = $e.Exception; while ($null -ne $ex.InnerException -and $ex -isnot [StampRefusal]) { $ex = $ex.InnerException }
+        $ex.Reason | Should -Be 'terraform-moves-pending'
+        @($set.terraform.Calls | Where-Object { $_.verb -eq 'state' }).Count | Should -Be 2
+        @($set.terraform.Calls | Where-Object { $_.verb -eq 'apply' }).Count | Should -Be 0
+    }
+    It 'moves: a ring refuses, and nothing is written' {
+        { Get-TerraformMoves -ShowJson '{"resource_changes":[{"address":"a","previous_address":"b"},{"address":"b","previous_address":"a"}]}' } | Should -Throw '*wait for each other*'
+        @(Get-TerraformMoves -ShowJson '{"resource_changes":[{"address":"a"},{"address":"b","previous_address":"b"}]}').Count | Should -Be 0
     }
     It 'B: a destroy stage that fails is marked with its name, so undo can say which stage stopped' {
         $tf = New-ScriptedTerraform -Exit @{ plan = 1 } -ErrorText 'Error: boom'

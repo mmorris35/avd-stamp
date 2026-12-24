@@ -230,6 +230,8 @@ function Invoke-TerraformRun {
     $r = $null
     Write-StampLog "terraform $What`: exit $exit"
     if ($exit -ne 0) {
+        # Not an error for the person: the stage settles it and plans again (Invoke-TerraformStage), so its text is not logged.
+        if ($stderr.Contains([string] (Get-TerraformRules).cli.moves_error)) { throw (New-Refusal 'terraform-moves-pending' "refused: terraform $What`: the state still has old addresses of resources that moved in the code") }
         $max = [int] (Get-TerraformRules).cli.output_lines_logged
         $lines = @(($stderr -split "`r?`n") | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         foreach ($l in @($lines | Select-Object -First $max)) { Write-StampLog "  terraform: $l" }
@@ -320,13 +322,54 @@ function Invoke-WithTerraformSession {
     }
 }
 
+function Get-TerraformMoves {
+    # The moves a plan reports (terraform show -json, resource_changes[].previous_address): @{ from; to } rows, ordered so that
+    # no move goes to an address that another one still has to leave. A ring of moves refuses. Callers wrap in @().
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $ShowJson)
+    try { $plan = $ShowJson | ConvertFrom-Json -Depth 64 } catch { throw (New-Refusal 'terraform-show-shape' 'refused: terraform show -json returned a body that is not JSON') }
+    $left = [System.Collections.Generic.List[object]]::new()
+    foreach ($rc in @(Get-LiveField $plan 'resource_changes' | Where-Object { $null -ne $_ })) {
+        $from = [string] (Get-LiveField $rc 'previous_address'); $to = [string] (Get-LiveField $rc 'address')
+        if ($from -and $to -and $from -cne $to) { $left.Add([ordered]@{ from = $from; to = $to }) }
+    }
+    while ($left.Count -gt 0) {
+        $free = @($left | Where-Object { $to = $_.to; @($left | Where-Object { $_.from -ceq $to }).Count -eq 0 })
+        if ($free.Count -eq 0) { throw (New-Refusal 'terraform-moves-ring' "refused: $($left.Count) moved resources wait for each other's address; nothing was written") }
+        foreach ($m in $free) { $m; $null = $left.Remove($m) }
+    }
+}
+
+function Invoke-TerraformSettleMoves {
+    # Writes the new addresses of moved resources into the state (data commands.settle_comment), so that a targeted plan is
+    # possible. The plan it makes is only read, never applied.
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $StageName, [Parameter(Mandatory)] $Environment, [AllowEmptyCollection()][string[]] $Secrets, [Parameter(Mandatory)][string] $RunDir)
+    $c = (Get-TerraformRules).commands
+    Write-StampLog ([string] $c.settle_line).Replace('{stage}', $StageName)
+    $planFile = Join-Path $RunDir "moves-$([string] $c.plan_file_name)"
+    try {
+        $null = Invoke-TerraformRun -Client $Client -Arguments (@($c.plan_arguments | ForEach-Object { [string] $_ }) + @("$($c.plan_out_flag)=$planFile")) -Environment $Environment -What 'plan (moves)' -Secrets $Secrets
+        $shown = Invoke-TerraformRun -Client $Client -Arguments (@($c.show_arguments | ForEach-Object { [string] $_ }) + @($planFile)) -Environment $Environment -What 'show (moves)' -Secrets $Secrets
+    } finally { if (Test-Path -LiteralPath $planFile) { Remove-Item -LiteralPath $planFile -Force -ErrorAction SilentlyContinue } }
+    $moves = @(Get-TerraformMoves -ShowJson ([string] $shown.stdout))
+    foreach ($m in $moves) { $null = Invoke-TerraformRun -Client $Client -Arguments (@($c.settle_move_arguments | ForEach-Object { [string] $_ }) + @([string] $m.from, [string] $m.to)) -Environment $Environment -What 'state mv' -Secrets $Secrets }
+    Write-StampLog ([string] $c.settled_line).Replace('{stage}', $StageName).Replace('{count}', [string] $moves.Count)
+}
+
 function Invoke-TerraformStage {
     # One stage: plan -out, show -json (the summary, logged), then apply <planfile> when -ApplyIt. Returns the summary.
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $StageName, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $StageArguments, [Parameter(Mandatory)] $Environment, [AllowEmptyCollection()][string[]] $Secrets, [Parameter(Mandatory)][string] $RunDir, [switch] $ApplyIt)
     $c = (Get-TerraformRules).commands
     $planFile = Join-Path $RunDir "$StageName-$([string] $c.plan_file_name)"
     try {
-        $null = Invoke-TerraformRun -Client $Client -Arguments (ConvertTo-TerraformStageArguments -StageArguments $StageArguments -PlanFile $planFile -For plan) -Environment $Environment -What "plan ($StageName)" -Secrets $Secrets
+        $plan = { $null = Invoke-TerraformRun -Client $Client -Arguments (ConvertTo-TerraformStageArguments -StageArguments $StageArguments -PlanFile $planFile -For plan) -Environment $Environment -What "plan ($StageName)" -Secrets $Secrets }
+        try { & $plan }
+        catch {
+            $ex = $_.Exception
+            while ($null -ne $ex -and $ex -isnot [StampRefusal]) { $ex = $ex.InnerException }
+            if ($null -eq $ex -or $ex.Reason -cne 'terraform-moves-pending') { throw }
+            Invoke-TerraformSettleMoves -Client $Client -StageName $StageName -Environment $Environment -Secrets $Secrets -RunDir $RunDir
+            & $plan   # once: a second refusal is the run's
+        }
         $shown = Invoke-TerraformRun -Client $Client -Arguments (@($c.show_arguments | ForEach-Object { [string] $_ }) + @($planFile)) -Environment $Environment -What "show ($StageName)" -Secrets $Secrets
         $summary = Get-TerraformPlanSummary -ShowJson ([string] $shown.stdout)
         Write-StampLog "terraform plan ($StageName): $($summary.resources_planned) resource change(s); $(@(Get-CaStateChangeLines -Changes @($summary.ca_state_changes)) -join '; ')"
