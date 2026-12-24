@@ -1,0 +1,43 @@
+{
+  "comment": "stamp key (lib/identity/Key.ps1): this computer gets a new key in its TPM for the stamp's own sign-in. One path moves a software key into the TPM, renews a key, and brings in another computer; -List shows the computers on the identity and -Remove takes one off. Everything runs under the OPERATOR's sign-in, never the stamp's own, so it also works when the old certificate has ended or its key is gone. Nothing here is a tenant value.",
+  "signer": "tpm",
+  "signer_comment": "The signer a new key is made with (signers/Signer.ps1 Select-Signer holds which profile may use it).",
+  "record_file": "key.json",
+  "record_comment": "state_dir/<record_file>: written BEFORE each step that changes something, so a run that stopped goes on from there and never makes a third key or a second row. steps, in order: making-key, key-made, uploading, proving, switching, done.",
+  "name": {
+    "comment": "The name of a computer, kept in the certificate row's displayName as <display_name_prefix><name>. Entra holds up to 90 characters there (Learn: graph/api/resources/keycredential, displayName). A row whose displayName does not start with the prefix (the 'stamp signer ...' rows stamp bootstrap makes) has no name of ours and is shown as no_name. Names are printed on the terminal only: the log, the read-back and the run bundle hold counts and the words this_computer.",
+    "pattern": "^[A-Za-z0-9 ._-]{1,40}$",
+    "pattern_words": "letters, digits, space, dot, hyphen, underscore; 1 to 40 characters",
+    "display_name_prefix": "stamp computer ",
+    "no_name": "no name",
+    "this_computer": "this computer"
+  },
+  "graph": {
+    "comment": "PATCH /applications/{id} with keyCredentials REPLACES the whole list (Learn: 'including only the new certificate replaces the existing certificates with the new one'). The 'key' of a row comes back only from a GET of ONE application with $select=keyCredentials; in a list it is always null (Learn: keyCredential, key). So the PATCH is built from the single GET only, every old row sent back as read, and a row whose key is empty refuses with nothing sent.",
+    "replace_learn": "https://learn.microsoft.com/en-us/graph/applications-how-to-add-certificate",
+    "key_learn": "https://learn.microsoft.com/en-us/graph/api/resources/keycredential?view=graph-rest-1.0 (key: returned only on $select for a single object; customKeyIdentifier; displayName; endDateTime)",
+    "update_learn": "https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0 (204 No Content)",
+    "select": "id,appId,displayName,keyCredentials",
+    "row_type": "AsymmetricX509Cert",
+    "row_usage": "Verify"
+  },
+  "proof": {
+    "comment": "Step 3: a token for every resource the stamp identity asks for (data/live-clients.json token.scopes), with the NEW key alone. Entra needs time to know a new certificate: only retry_error is asked again, every wait_seconds, for at most minutes. Any other error stops at once. How long Entra really takes is not measured yet: it is seen first in the live run.",
+    "retry_error": "AADSTS700027",
+    "retry_learn": "https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes (AADSTS700027: the certificate with this identifier is not registered on the application, or the assertion's signature can't be checked)",
+    "wait_seconds": 15,
+    "minutes": 10
+  },
+  "remove": {
+    "phrase": "key_remove",
+    "proof_resource": "graph",
+    "by_hand": "Delete it by hand: certmgr.msc, Personal, Certificates, the certificate with thumbprint {thumbprint}; or in PowerShell: Get-ChildItem Cert:\\CurrentUser\\My\\{thumbprint} | Remove-Item -DeleteKey"
+  },
+  "lines": {
+    "locks": "The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the same time; only Terraform's own lock holds between PCs.",
+    "next": "Next: run stamp plan. When that plan is made, the old key can go: stamp key -Remove {old}",
+    "next_no_old": "Next: run stamp plan.",
+    "other_computer": "This row belongs to another computer. That computer can't use the stamp any more once the row is gone, until someone runs stamp key on it.",
+    "own_old": "This row is this computer's own old key."
+  }
+}

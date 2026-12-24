@@ -79,6 +79,47 @@ function New-TpmKeyParameters {
     }
 }
 
+function Get-LocalSignerCertificates {
+    <#
+      .SYNOPSIS
+      The stamp's own certificates on THIS PC for one client id, of every signer in signers/: rows @{ Signer; Thumbprint;
+      NotBefore; NotAfter (UTC) }, newest first. Read from the current user's store by the subject each signer gives its
+      certificates (data/signers.json <signer>.subject_prefix + the client id); only certificates with a private key count.
+      No network call. A host that is not Windows has no store and returns nothing. Callers wrap the result in @().
+    #>
+    param([Parameter(Mandatory)][string] $ClientId)
+    if (-not $IsWindows) { return @() }
+    $settings = Get-SignerSettings
+    $rows = @()
+    foreach ($name in 'software', 'tpm') {
+        $s = $settings.$name
+        $want = ("$($s.subject_prefix) $ClientId" -replace '^CN=', '')
+        foreach ($c in @(Get-ChildItem -Path "Cert:\$($s.store_location)\$($s.store_name)")) {
+            if (-not $c.HasPrivateKey) { continue }
+            if ($c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $want) { continue }
+            $rows += [pscustomobject]@{ Signer = $name; Thumbprint = [string] $c.Thumbprint; NotBefore = $c.NotBefore.ToUniversalTime(); NotAfter = $c.NotAfter.ToUniversalTime() }
+        }
+    }
+    return @($rows | Sort-Object NotBefore -Descending)
+}
+
+function Remove-LocalSignerCertificate {
+    <#
+      .SYNOPSIS
+      Deletes one of the stamp's own certificates from THIS PC's store TOGETHER WITH ITS PRIVATE KEY (Remove-Item -DeleteKey;
+      Learn: powershell/module/microsoft.powershell.security/about/about_certificate_provider, "-DeleteKey"). Only a
+      certificate Get-LocalSignerCertificates lists for this client id is ever touched. Returns $true when it is gone.
+    #>
+    param([Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $Thumbprint)
+    if ($Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw "refused: signer-thumbprint-shape: '$Thumbprint' is not a certificate thumbprint" }
+    $mine = @(Get-LocalSignerCertificates -ClientId $ClientId | Where-Object { $_.Thumbprint -eq $Thumbprint })
+    if ($mine.Count -eq 0) { throw "refused: signer-cert-not-local: certificate $Thumbprint is not one of the stamp's own certificates on this PC" }
+    $s = (Get-SignerSettings).([string] $mine[0].Signer)
+    $storePath = "Cert:\$($s.store_location)\$($s.store_name)"
+    Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $Thumbprint } | Remove-Item -DeleteKey -Force
+    return (@(Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $Thumbprint }).Count -eq 0)
+}
+
 function Get-SignerCertificateDates {
     # NotBefore (five minutes back, for clock differences) and NotAfter for a new certificate, as LOCAL times: New-SelfSignedCertificate
     # reads -NotBefore and -NotAfter as local wall time whatever the value's Kind, so a UTC value started the first live

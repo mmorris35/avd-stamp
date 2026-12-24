@@ -44,7 +44,8 @@
         "start",
         "stop",
         "workstation",
-        "app"
+        "app",
+        "key"
       ]
     },
     "clients": {
@@ -418,7 +419,7 @@
             "additionalProperties": false,
             "required": ["id", "label", "value", "text", "reason", "read_utc"],
             "properties": {
-              "id": { "enum": ["power", "desktop_ready", "assigned", "device_rules", "remote_sign_in", "redirections", "disk", "policies"] },
+              "id": { "enum": ["power", "desktop_ready", "assigned", "device_rules", "remote_sign_in", "redirections", "disk", "policies", "stamp_sign_in"] },
               "label": { "type": "string", "maxLength": 80 },
               "value": { "type": "string", "maxLength": 64, "description": "a value word, or no-evidence when the read failed or held nothing" },
               "text": { "type": ["string", "null"], "maxLength": 120 },

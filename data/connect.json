@@ -20,8 +20,19 @@
       { "id": "remote_sign_in", "label": "Remote sign-in", "read_from": "Windows Cloud Login's isRemoteDesktopProtocolEnabled, under the operator's sign-in" },
       { "id": "redirections", "label": "What crosses between the PC and the desktop", "read_from": "the host pool's property string (ARM), compared with data/avd.json rdp_properties, property by property" },
       { "id": "disk", "label": "Disk", "read_from": "the virtual machine's securityProfile.encryptionAtHost (ARM)" },
-      { "id": "policies", "label": "Device policies", "read_from": "the desktop's Entra device in the stamp's device group, and each stamped Intune policy assigned to that group (Graph)" }
+      { "id": "policies", "label": "Device policies", "read_from": "the desktop's Entra device in the stamp's device group, and each stamped Intune policy assigned to that group (Graph)" },
+      { "id": "stamp_sign_in", "label": "Stamp's own sign-in", "read_from": "the certificate of the stamp's own key on this PC (no network call, so it shows also when the sign-in has ended) and, for the last sentence, <state_dir>/key.json and the newest plan on file" }
     ],
+    "stamp_sign_in": {
+      "comment": "lib/identity/Key.ps1 Get-StampSignInRow. {date} is the certificate's last day (UTC, yyyy-MM-dd). warn_days before it the row says that it ends; after it, that it ended; both name the line to type. old_can_go is added once the newest plan on file was made with a new key and the old one is still there.",
+      "warn_days": 14,
+      "chip": { "value": "sign-in-chip", "text": "In this PC's security chip, until {date}" },
+      "file": { "value": "sign-in-file", "text": "A file on this PC, until {date}" },
+      "ends_soon": { "value": "sign-in-ends-soon", "text": "Stamp's own sign-in ends on {date}: run stamp key" },
+      "ended": { "value": "sign-in-ended", "text": "Stamp's own sign-in ended on {date}: run stamp key" },
+      "old_can_go": "The old key can go now: stamp key -Remove",
+      "no_key_reason": "no key of the stamp on this PC: run stamp key"
+    },
     "redirections": {
       "comment": "closed: the live string equals data and data sends every device redirection. open: the live string equals data, but data does not send a redirection Learn gives no value for (data/avd.json device_redirection, send false); the text names which are open by Learn's default and which are not known. changed: the live string is not data's; the text names what. A text longer than text_max names the count instead.",
       "text_max": 120,

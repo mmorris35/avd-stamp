@@ -57,6 +57,52 @@ function Save-ValuesFileIds {
     return [ordered]@{ written = $written; differs = $differs }
 }
 
+function Copy-FileAccessRights {
+    # The copy beside the values file holds the same tenant ids, so it gets the same access rights as the original: the
+    # Windows access list (owner and rules), or the Unix mode bits. Copy-Item alone gives a new file the folder's rights.
+    param([Parameter(Mandatory)][string] $From, [Parameter(Mandatory)][string] $To)
+    if ($IsWindows) { Set-Acl -LiteralPath $To -AclObject (Get-Acl -LiteralPath $From) }
+    else { [System.IO.File]::SetUnixFileMode($To, [System.IO.File]::GetUnixFileMode($From)) }
+}
+
+function Set-ValuesFileSigner {
+    <#
+      .SYNOPSIS
+      stamp key, step 4: writes EXACTLY the two keys 'signer' and 'signer_thumbprint' into the operator's values file, and
+      may overwrite them (Save-ValuesFileIds never overwrites, on purpose; this is the one function that may, and only these
+      two). The file as it was is kept beside it as <name>.bak with the SAME access rights as the original (it holds the
+      same tenant ids). The new file is read back and compared: every other key is what it was, the two are the new values.
+      Anything that fails throws, and the caller leaves the old key in use. Returns @{ copy } (the path of the copy).
+    #>
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Signer, [Parameter(Mandatory)][string] $Thumbprint)
+    if ($Signer -cnotmatch '^[a-z]+$') { throw "refused: values-signer-shape: '$Signer' is not a signer name" }
+    if ($Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw "refused: values-thumbprint-shape: not a certificate thumbprint" }
+    $raw = Get-Content -LiteralPath $Path -Raw -Encoding utf8
+    $doc = $raw | ConvertFrom-Json -Depth 32   # an object, so the key order stays
+    $before = $raw | ConvertFrom-Json -AsHashtable -Depth 32
+    foreach ($pair in @(@('signer', $Signer), @('signer_thumbprint', $Thumbprint.ToUpperInvariant()))) {
+        # A key that is there keeps its place in the file; one that is missing goes to the end.
+        if ($doc.PSObject.Properties[$pair[0]]) { $doc.($pair[0]) = $pair[1] } else { $doc | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] }
+    }
+    $copy = "$Path.bak"
+    Copy-Item -LiteralPath $Path -Destination $copy -Force
+    Copy-FileAccessRights -From $Path -To $copy
+    $new = "$Path.new"
+    [System.IO.File]::WriteAllText($new, (($doc | ConvertTo-Json -Depth 32) + "`n"), [System.Text.UTF8Encoding]::new($false))
+    Copy-FileAccessRights -From $Path -To $new
+    # Read back BEFORE it takes the original's place: two keys changed, nothing else.
+    $after = Get-Content -LiteralPath $new -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 32
+    $problem = $null
+    if ([string] $after['signer'] -cne $Signer -or [string] $after['signer_thumbprint'] -cne $Thumbprint.ToUpperInvariant()) { $problem = 'the two keys were not written' }
+    foreach ($k in @(@($before.Keys) + @($after.Keys) | Sort-Object -Unique)) {
+        if ($k -in 'signer', 'signer_thumbprint') { continue }
+        if (-not $before.ContainsKey($k) -or -not $after.ContainsKey($k) -or (ConvertTo-Json -InputObject $before[$k] -Depth 32 -Compress) -cne (ConvertTo-Json -InputObject $after[$k] -Depth 32 -Compress)) { $problem = "the key '$k' would change" }
+    }
+    if ($problem) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue; throw "refused: values-readback: $problem; the values file was left as it is" }
+    Move-Item -LiteralPath $new -Destination $Path -Force
+    return [ordered]@{ copy = $copy }
+}
+
 function Update-ValuesFile {
     # Save-ValuesFileIds with its log lines. The ids are already printed, so a file that cannot be written is a warning, not a failure.
     param([Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Ids)

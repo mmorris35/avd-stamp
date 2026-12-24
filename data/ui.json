@@ -43,7 +43,7 @@
   },
   "never": {
     "comment": "R3: these verbs are never on the page and no route can start them. The server refuses to start when one of them is under actions.",
-    "verbs": ["enforce", "bootstrap", "breakglass"]
+    "verbs": ["enforce", "bootstrap", "breakglass", "key"]
   },
   "actions": {
     "comment": "The only things the page can ask for: one name from this list (and a typed line when a verb asks for one). Each names the stamp.ps1 verb and the fixed arguments the server adds; the page sends no argument. state_while is the state shown while it runs. expect_plan: the server passes the run id of the plan this page has shown. quiet: a timed read; a click stops it, and it is skipped while anything else runs. then: the action started by itself after this one ends well. view: which part of the page the result fills (plan: the plan record; build: the progress list, build_kind build or remove; check: the read-back's objects; card: the read-back's card; verify: the result alone). proves_sign_in: a good end shows the operator is signed in to the right tenant.",
@@ -290,7 +290,8 @@
       "not-checked": "info", "meets": "ok", "does-not-meet": "problem",
       "on": "ok", "off": "warn", "not-on": "warn",
       "closed": "ok", "open": "warn", "changed": "problem",
-      "encrypted-at-host": "ok", "not-encrypted-at-host": "warn"
+      "encrypted-at-host": "ok", "not-encrypted-at-host": "warn",
+      "sign-in-chip": "ok", "sign-in-file": "info", "sign-in-ends-soon": "warn", "sign-in-ended": "problem"
     },
     "row_buttons": {
       "comment": "By row id, then by value word: a button beside a row whose text names a verb the page can start. text, when given, is what the page shows instead: the button is there, so the command is not.",
