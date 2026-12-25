@@ -31,25 +31,28 @@ function Assert-ValuesTenant {
 
 function Show-PhraseRequest {
     # What will happen, then the exact words to type, alone on their own line. -About names another prompt text (the cycle's).
-    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Data, [string] $About = $Name)
+    # -Fill: what stands in for {name} in the prompt and the words.
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Data, [string] $About = $Name, [hashtable] $Fill = @{})
     if (-not $Data.prompts.ContainsKey($About)) { throw (New-Refusal 'phrase-undefined' "no prompt text named '$About' in data/confirmations.json") }
-    foreach ($line in @('') + @($Data.prompts[$About]) + @('', [string] $Data.prompts.instruction, '', "    $($Data.phrases[$Name])", '')) { Write-Information -MessageData $line -InformationAction Continue }
+    foreach ($line in @('') + @($Data.prompts[$About]) + @('', [string] $Data.prompts.instruction, '', "    $($Data.phrases[$Name])", '')) { foreach ($k in $Fill.Keys) { $line = ([string] $line).Replace("{$k}", [string] $Fill[$k]) }; Write-Information -MessageData $line -InformationAction Continue }
 }
 
 function Confirm-TypedPhrase {
     # The named phrase from data/confirmations.json, shown in the prompt and typed exactly (after trimming).
     param(
         [Parameter(Mandatory)][string] $Name,
-        [scriptblock] $Reader
+        [scriptblock] $Reader,
+        [hashtable] $Fill = @{}
     )
     $data = Get-StampData 'confirmations'
     if (-not $data.phrases.ContainsKey($Name)) {
         throw (New-Refusal 'phrase-undefined' "no confirmation phrase named '$Name' in data/confirmations.json")
     }
     $expected = [string] $data.phrases[$Name]
-    Show-PhraseRequest -Name $Name -Data $data
+    foreach ($k in $Fill.Keys) { $expected = $expected.Replace("{$k}", [string] $Fill[$k]) }
+    Show-PhraseRequest -Name $Name -Data $data -Fill $Fill
     # C3: the phrase's NAME (never its words) goes to the progress file before the line is read, so a page knows what to ask.
-    Write-StampProgress -Kind ([string] (Get-StampData 'terraform').progress.confirm_kind) -Id $Name -State started
+    Write-StampProgress -Kind ([string] (Get-StampData 'terraform').progress.confirm_kind) -Id $Name -State started -More $(if ($Fill.Count -gt 0) { [ordered]@{ fill = $Fill } } else { [ordered]@{} })
     $typed = (Read-TypedLine -Prompt ([string] $data.prompts.entry) -Reader $Reader).Trim()
     if ([string]::IsNullOrWhiteSpace($typed)) {
         throw (New-Refusal 'confirm-phrase-empty' "refused: no phrase was typed for $Name")

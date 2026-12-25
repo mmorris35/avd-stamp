@@ -1,5 +1,0 @@
-{
-  "comment": "The committed configuration catalog. Items arrive with the module jobs (J4 to J7); each SECURE-only item carries secure_only: true. The freshness record names this file's sha256.",
-  "schema_version": 1,
-  "items": []
-}

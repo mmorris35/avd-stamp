@@ -6,19 +6,17 @@ Set-StrictMode -Version Latest
 function New-OfflineStampWorld {
     # Returns @{ root; values; state_dir; fake_dir }. Sets STAMP_FAKE_STATE_DIR and STAMP_FAKE_CLIENTS for this process and
     # the stamp.ps1 processes it starts.
-    param([Parameter(Mandatory)][string] $Root, [string] $Reviewer = 'cycle')
+    param([Parameter(Mandatory)][string] $Root)
     $repo = Get-RepoRoot
     if (-not (Test-Path -LiteralPath $Root)) { New-Item -ItemType Directory -Path $Root | Out-Null }
     $env:STAMP_FAKE_STATE_DIR = Join-Path $Root 'fake'
     $env:STAMP_FAKE_CLIENTS = Join-Path $repo 'tests' 'pester' 'fakes' 'Clients.ps1'
     New-FakeState -Dir $env:STAMP_FAKE_STATE_DIR | Out-Null
     Add-FakeStampTenant
-    $fresh = Join-Path $Root 'freshness.json'
-    [ordered]@{ reviewed_on = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'); catalog_sha256 = (Get-FileHash -LiteralPath (Join-Path $repo 'data' 'catalog.json') -Algorithm SHA256).Hash.ToLowerInvariant(); reviewer = $Reviewer } | ConvertTo-Json | Set-Content -LiteralPath $fresh -Encoding utf8
     $stateDir = Join-Path $Root 'state'
     $values = Join-Path $Root 'values.json'
     [ordered]@{
-        profile = 'personal-research'; mode = 'CMMC'; prior_records_dir = (Join-Path $Root 'prior'); state_dir = $stateDir; state_storage_account = 'ststampexample'; freshness_record = $fresh
+        profile = 'personal-research'; mode = 'CMMC'; prior_records_dir = (Join-Path $Root 'prior'); state_dir = $stateDir; state_storage_account = 'ststampexample'
         tenant_id = '11111111-2222-3333-4444-555555555555'; subscription_id = '44444444-4444-4444-4444-444444444444'
         stamp_admin_group_id = '22222222-2222-2222-2222-222222222222'; operator_user_object_id = '77777777-7777-7777-7777-777777777777'
         device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'

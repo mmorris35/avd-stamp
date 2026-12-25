@@ -511,6 +511,16 @@ function Get-UiPendingConfirm {
     return [string] $asked[[int] $run.answered].id
 }
 
+function Set-UiFill {
+    # {name} in a question's words, from the running verb's own confirm event (stamp's Confirm-TypedPhrase -Fill): the day of
+    # the settings review, for one.
+    param([Parameter(Mandatory)] $Session, [AllowEmptyString()][string] $Text)
+    $asked = @(Read-UiEvents -Path $Session.run.progress | Where-Object { [string] $_.kind -eq 'confirm' })
+    $fill = $(if ($asked.Count -gt [int] $Session.run.answered) { $asked[[int] $Session.run.answered]['fill'] } else { $null })
+    if ($fill -is [System.Collections.IDictionary]) { foreach ($k in @($fill.Keys)) { $Text = $Text.Replace("{$k}", [string] $fill[$k]) } }
+    return $Text
+}
+
 function Get-UiProblemView {
     # D5: a refusal by its NAME, through data refusals; a name data does not know gets the fixed sentence, the name and
     # "see the log". The stamp's own sentence is never used. An error (not a refusal) gets the error sentence.
@@ -569,9 +579,9 @@ function Get-UiState {
         $about = @()
         $hasButton = $d.confirm.buttons.ContainsKey($pending)
         if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
-        elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
+        elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { Set-UiFill -Session $Session -Text ([string] $_) }) }
         if ($pending -ceq 'apply' -and $null -ne $Session.plan) { $about += @($Session.plan['notes'] | Where-Object { $_ }) }   # what the plan's record says a person should know
-        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); no = [string] $(if ($d.confirm.no_buttons.ContainsKey($pending)) { $d.confirm.no_buttons[$pending] } else { $d.confirm.not_now }) }
+        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { Set-UiFill -Session $Session -Text ([string] $c.phrases[$pending]) }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); no = [string] $(if ($d.confirm.no_buttons.ContainsKey($pending)) { $d.confirm.no_buttons[$pending] } else { $d.confirm.not_now }) }
     }
 
     # Every time of the card as the person's own time, worked out now: tomorrow it needs the day beside it.

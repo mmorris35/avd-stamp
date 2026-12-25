@@ -43,8 +43,7 @@
   "images": {
     "source": "https://learn.microsoft.com/azure/virtual-desktop/prerequisites#operating-systems-and-licenses (Windows 11 Enterprise, 64-bit, Azure Marketplace images by Microsoft); publisher/offer/sku as listed by the Marketplace for MicrosoftWindowsDesktop/windows-11",
     "allowed": [
-      { "publisher": "MicrosoftWindowsDesktop", "offer": "windows-11", "sku": "win11-24h2-ent" },
-      { "publisher": "MicrosoftWindowsDesktop", "offer": "windows-11", "sku": "win11-23h2-ent" }
+      { "publisher": "MicrosoftWindowsDesktop", "offer": "windows-11", "sku": "win11-24h2-ent" }
     ]
   },
   "rdp_properties": {
@@ -217,7 +216,7 @@
     "signer_source": "The O= field of the Authenticode signer certificate subject of both MSIs (Get-AuthenticodeSignature: Status Valid, SignerCertificate.Subject); the script refuses an MSI that is not Valid or not signed by this organisation, before the registration token is used."
   },
   "built": {
-    "comment": "What modules/avd builds the desktop with. The module holds none of these values itself; what stays a literal there, and why, is data/module-literals.json. A changed value here changes, or even replaces, a desktop that exists: names, network, user name, image, size and disk are not free to edit. inbound_rules stays empty: the desktop dials out and nothing listens.",
+    "comment": "What modules/avd builds the desktop with. The module holds none of these values itself; what stays a literal there, and why, is data/module-literals.json. A changed value here changes, or even replaces, a desktop that exists: names, network, user name, image, size and disk are not free to edit. inbound_rules stays empty: the desktop dials out and nothing listens. default_outbound_access: the desktop reaches the internet through the address Azure lends it. Written down here because newer API versions switch it off for new networks (https://learn.microsoft.com/azure/virtual-network/ip-services/default-outbound-access); without it and without a way out of its own the desktop would never register.",
     "source": "https://learn.microsoft.com/azure/virtual-machines/trusted-launch (secure boot, vTPM); https://learn.microsoft.com/azure/virtual-desktop/start-virtual-machine-connect; https://learn.microsoft.com/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type; https://learn.microsoft.com/azure/virtual-machines/windows/windows-desktop-multitenant-hosting-deployment (Windows_Client)",
     "host_pool": {
       "type": "Personal",
@@ -246,6 +245,7 @@
     "network": {
       "address_space": ["10.60.0.0/16"],
       "subnet_prefix": "10.60.1.0/24",
+      "default_outbound_access": true,
       "inbound_rules": []
     },
     "logs": { "sku": "PerGB2018", "retention_days": 30 }

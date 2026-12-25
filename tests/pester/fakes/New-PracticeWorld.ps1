@@ -12,5 +12,5 @@ foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'Stat
 }
 . (Join-Path $PSScriptRoot 'Clients.ps1')
 . (Join-Path $PSScriptRoot 'OfflineWorld.ps1')
-$world = New-OfflineStampWorld -Root $Root -Reviewer 'practice'
+$world = New-OfflineStampWorld -Root $Root
 [Console]::Out.WriteLine(($world | ConvertTo-Json -Compress))
