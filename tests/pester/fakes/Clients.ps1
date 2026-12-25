@@ -16,7 +16,7 @@ function Read-FakeState {
 
 function Save-FakeState {
     param([Parameter(Mandatory)] $State)
-    [System.IO.File]::WriteAllText((Get-FakeStatePath), ($State | ConvertTo-Json -Depth 16))
+    Write-WholeFile -Path (Get-FakeStatePath) -Text ($State | ConvertTo-Json -Depth 16)   # a test looks into it while a run writes it
 }
 
 function New-FakeState {

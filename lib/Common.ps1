@@ -30,12 +30,27 @@ function Read-JsonFile {
     }
 }
 
+function Write-WholeFile {
+    # The text into the file, whole or not at all: beside it first, then in its place. A run that is killed in between leaves
+    # the old file as it was, and nobody ever reads half of a record. On Windows a file somebody is reading can't be replaced
+    # for that moment, so it is tried again for a second.
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][AllowEmptyString()][string] $Text)
+    $new = "$Path.$PID.tmp"
+    try {
+        [System.IO.File]::WriteAllText($new, $Text, [System.Text.UTF8Encoding]::new($false))
+        for ($try = 1; ; $try++) {
+            try { [System.IO.File]::Move($new, $Path, $true); return }
+            catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 50 }
+        }
+    } finally { if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue } }
+}
+
 function Write-JsonFile {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Value)
     $dir = Split-Path -Parent $Path
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $json = $Value | ConvertTo-Json -Depth 32
-    [System.IO.File]::WriteAllText($Path, $json + "`n", [System.Text.UTF8Encoding]::new($false))
+    Write-WholeFile -Path $Path -Text ($json + "`n")
 }
 
 function Read-NewVersionRecord {
