@@ -516,6 +516,27 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         foreach ($k in @($Data.states.Keys)) { if ($Data.states[$k] -is [System.Collections.IDictionary]) { [string] $Data.states[$k].sentence | Should -Not -Match '(?i)secure' } }
         $Data.title | Should -Not -Match '(?i)secure'
     }
+    It 'what a person should know before the yes stands with the plan AND in the question; twin: a plan without it, and another question, say nothing' {
+        $dir = Join-Path $TestDrive 'notes'; $null = New-Item -ItemType Directory -Path (Join-Path $dir 'state' 'ui') -Force
+        $values = Join-Path $dir 'values.json'; @{ state_dir = (Join-Path $dir 'state') } | ConvertTo-Json | Set-Content -LiteralPath $values
+        $line = [string] (Get-StampData 'terraform').summary.size_line
+        $line | Should -Match 'turns the desktop off, changes it, and starts it again if it was running\. Anyone signed in is cut off'
+        $progress = Join-Path $dir 'p.jsonl'
+        $ask = { param([string] $Name, [string[]] $Notes)
+            @{ utc = '2026-12-24T00:00:00Z'; kind = 'confirm'; id = $Name; state = 'started' } | ConvertTo-Json -Compress | Set-Content -LiteralPath $progress
+            $s = New-UiSession -ValuesPath $values
+            $s.plan = @{ run_id = 'x'; shown = $false; desktop_lost = $false; notes = $Notes; changes = @(@{ address = 'module.avd.azurerm_windows_virtual_machine.session_host'; action = 'update' }) }
+            $s.run = @{ action = $(if ($Name -eq 'stop') { 'stop' } else { 'apply' }); verb = 'x'; quiet = $false; view = ''; build_kind = 'build'; planned = @(); replaced = @(); progress = $progress; answered = 0; finished = $false; clock = [System.Diagnostics.Stopwatch]::StartNew() }
+            Get-UiState -Session $s
+        }
+        $s = & $ask 'apply' @($line)
+        @($s.plan.notes) | Should -Be @($line)
+        $s.confirm.about | Should -Contain $line
+        (& $ask 'apply' @()).confirm.about | Should -Not -Contain $line
+        @((& $ask 'apply' @()).plan.notes).Count | Should -Be 0
+        (& $ask 'stop' @($line)).confirm.about | Should -Not -Contain $line
+        Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' 'ui.js') -Raw | Should -Match 'S\.plan\.notes'
+    }
     It 'the plan: a delete or a replace is a line of its own, never inside the number; one that loses the desktop has its own line and no normal Build button' {
         $view = { param($Changes, [bool] $Lost) Get-UiPlanView -Session @{ values_path = '/none'; plan = @{ run_id = 'x'; shown = $false; desktop_lost = $Lost; changes = @($Changes) } } }
         $vm = 'module.avd.azurerm_windows_virtual_machine.session_host'

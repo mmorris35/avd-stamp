@@ -375,7 +375,7 @@ function Get-UiPlanView {
     $lost = [bool] $Session.plan.desktop_lost
     # D4: Build is offered only for a plan this page has shown. 'Shown' means that it was in an answer to the page.
     $Session.plan.shown = $true
-    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); named = @($named); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{parts}', ($parts -join [string] $d.count_and)) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
+    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); notes = @($Session.plan['notes'] | Where-Object { $_ }); named = @($named); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{parts}', ($parts -join [string] $d.count_and)) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
 }
 
 function Get-UiBuildView {
@@ -562,6 +562,7 @@ function Get-UiState {
         $hasButton = $d.confirm.buttons.ContainsKey($pending)
         if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
         elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
+        if ($pending -ceq 'apply' -and $null -ne $Session.plan) { $about += @($Session.plan['notes'] | Where-Object { $_ }) }   # what the plan's record says a person should know
         $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); no = [string] $(if ($d.confirm.no_buttons.ContainsKey($pending)) { $d.confirm.no_buttons[$pending] } else { $d.confirm.not_now }) }
     }
 
@@ -756,7 +757,7 @@ function Complete-UiRun {
             $record = Join-Path $Session.state_dir 'plans' "plan-$runId.json"
             if ($result -eq 'ok' -and (Test-Path -LiteralPath $record -PathType Leaf)) {
                 $plan = Read-JsonFile $record
-                $Session.plan = @{ run_id = $runId; shown = $false; desktop_lost = [bool] ($plan.ContainsKey('desktop_lost') -and $plan.desktop_lost); changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
+                $Session.plan = @{ run_id = $runId; shown = $false; notes = @($(if ($plan.ContainsKey('notes')) { $plan.notes }) | Where-Object { $_ } | ForEach-Object { [string] $_ }); desktop_lost = [bool] ($plan.ContainsKey('desktop_lost') -and $plan.desktop_lost); changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
             }
         }
         'build' {
