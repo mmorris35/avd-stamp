@@ -122,6 +122,32 @@ Describe 'how old it is' {
     }
 }
 
+Describe 'CI asks how old it is (ci/settings_review.ps1)' {
+    BeforeAll {
+        function Invoke-ReviewAge { param([string] $For, [datetime] $Now, [string] $Root = $RepoRoot) $out = & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $RepoRoot 'ci' 'settings_review.ps1') -For $For -Now $Now.ToString('o') -Root $Root 2>&1 | Out-String; return @{ code = $LASTEXITCODE; out = $out } }
+    }
+    It '<for>, <days> day(s) after the review: exit <code>' -ForEach @(
+        @{ for = 'watch'; days = 19; code = 0 }, @{ for = 'watch'; days = 20; code = 1 },
+        @{ for = 'release'; days = 20; code = 0 }, @{ for = 'release'; days = 30; code = 0 }, @{ for = 'release'; days = 31; code = 1 }) {
+        $r = Invoke-ReviewAge -For $for -Now $Day.AddDays($days)
+        $r.code | Should -Be $code -Because $r.out
+        $r.out | Should -Match "$days day\(s\) ago"
+    }
+    It 'a changed setting, a review that is gone and one dated ahead fail for both' {
+        $changed = New-DataCopy -File 'avd' -Old '"size": "Standard_D4as_v5"' -New '"size": "Standard_D8as_v5"'
+        $gone = New-DataCopy; Remove-Item -LiteralPath (Join-Path $gone 'data' 'settings-review.json')
+        foreach ($for in 'watch', 'release') {
+            (Invoke-ReviewAge -For $for -Now $Day -Root $changed).out | Should -Match 'FAIL .*data/avd\.json'
+            (Invoke-ReviewAge -For $for -Now $Day -Root $changed).code | Should -Be 1
+            (Invoke-ReviewAge -For $for -Now $Day -Root $gone).code | Should -Be 1
+            (Invoke-ReviewAge -For $for -Now $Day.AddDays(-3)).code | Should -Be 1
+        }
+    }
+    It 'the weekly job goes red before a build asks, with time for a new review' {
+        [int] $Rules.watch_days | Should -BeLessOrEqual ([int] $Rules.max_age_days - 10)
+    }
+}
+
 Describe 'the row on the status card' {
     It '<days> day(s) after the review: <value>' -ForEach @(@{ days = 0; value = 'review-good' }, @{ days = 22; value = 'review-good' }, @{ days = 23; value = 'review-ends-soon' }, @{ days = 30; value = 'review-ends-soon' }, @{ days = 31; value = 'review-old' }) {
         $w = New-TestWorld; Edit-FakeState { param($s) $s.review_age_days = $days }

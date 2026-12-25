@@ -1,0 +1,18 @@
+name: settings-review
+# Mondays: is the settings review that ships still young enough? It goes red ten days before a build asks about an old review
+# (data/freshness.json watch_days). It changes nothing. GitHub stops schedules in a public repository after 60 days without a
+# commit; the release workflow asks the same question again.
+on:
+  schedule:
+    - cron: '17 15 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  age:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The settings review is younger than 20 days
+        shell: pwsh
+        run: pwsh -NoProfile -File ci/settings_review.ps1 -For watch
