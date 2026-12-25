@@ -158,7 +158,8 @@ function Assert-ApplyKeepsCaState {
     # stamp apply, BEFORE any terraform apply (review B1 fix round, review C1): the recorded flag decides the state Terraform
     # holds this run, and the tenant must agree with it.
     # - Record not enforced while a stamped policy reads enabled: refused by name; applying would silently return the policies
-    #   to report-only, with Security Defaults possibly off (B1).
+    #   to report-only, with Security Defaults possibly off (B1). A policy that somebody switched off is no such case: it
+    #   protects nobody, so it goes back to report-only and a line says so. Any other state refuses too.
     # - Record enforced while the stamp's MFA policy does not read enabled: refused by name (C1). Security Defaults is held
     #   off, so the tenant is without MFA, and the CA stage (which runs before the singletons module's own C1 precondition
     #   can read the policy) would silently re-enable a policy someone set back by hand. Not keyed on Security Defaults off
@@ -174,7 +175,11 @@ function Assert-ApplyKeepsCaState {
         return
     }
     $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
-    $notReportOnly = @(Get-StampCaPolicies -Graph $Graph | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
+    $off = [string] (Get-GateRules).enforce.ca_switched_off_state
+    $policies = @(Get-StampCaPolicies -Graph $Graph)
+    $switchedOff = @($policies | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ceq $off })
+    $notReportOnly = @($policies | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -cnotin $reportOnly, $off })
+    foreach ($line in @(Get-CaSwitchedOffNote -Names @($switchedOff | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'displayName') }))) { Write-StampLog $line }
     if ($notReportOnly.Count -gt 0) {
         throw (New-Refusal 'apply-would-revert-ca' "refused: the stamp record says not enforced, but $($notReportOnly.Count) stamped Conditional Access polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only: $(@($notReportOnly | ForEach-Object { "'$((Get-ReadbackField -Object $_ -Name 'displayName'))' $((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', '). Applying would return them to report-only (review B1); $(Get-EnforceWayBack -Graph $Graph)")
     }
@@ -235,6 +240,9 @@ function Invoke-Enforce {
     if ($notEnabled.Count -gt 0 -or $after.Count -ne $policies.Count) {
         throw (New-Refusal 'ca-enable-readback' "refused: after the state change $($notEnabled.Count) of $($after.Count) stamped policies do not read back '$enabled'; Security Defaults stays as it is. $([string] $rules.way_back.defaults_on)")
     }
+    # State and platforms go in one write; a policy that still leaves out what it left out while it only reported covers less than it says.
+    $narrow = @($after | Where-Object { -not (Test-CaPolicyPlatforms -Policy $_ -Enforced $true) })
+    if ($narrow.Count -gt 0) { throw (New-Refusal 'ca-enable-readback' "refused: $($narrow.Count) of $($after.Count) stamped policies are on but do not read back with the platforms in data; Security Defaults stays as it is") }
     foreach ($p in $after) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'ca-policy'; state = 'enabled' }) }
     $Readback.counts.ca_policies_enabled = $after.Count
     $Current['enforced'] = $true

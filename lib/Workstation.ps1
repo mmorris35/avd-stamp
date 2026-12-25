@@ -160,10 +160,26 @@ function Wait-WorkstationDevice {
     }
 }
 
+function Assert-DeviceGroupIsTheDesktops {
+    # The device group is for the stamped desktop alone: everything in it gets the stamp's policies and programs. A member that
+    # is not a device with the desktop's name (another device, a person, a group) refuses with the number; nothing is removed and
+    # no name is written to the log. An earlier desktop's device has the same name and is no stranger: the check of the leftover
+    # device decides about it. A group that can't be read refuses too: not knowing who is in it is not "nobody".
+    # -Devices: the desktop's device when the caller has read it already.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)][hashtable] $V, [object[]] $Devices)
+    $groupId = Get-RequiredValue -V $V -Key 'device_group_id'
+    try {
+        $members = @($Graph.ListGroupMembers($groupId) | Where-Object { $null -ne $_ } | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'id') })
+        if ($members.Count -eq 0) { return }   # before the first build
+        $own = @($(if ($Devices) { $Devices } else { Find-WorkstationDevices -Graph $Graph }) | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'id') })
+        $others = @($members | Where-Object { $_ -notin $own }).Count
+    } catch { throw (New-Refusal 'workstation-group-unread' ([string] (Get-WorkstationRules).refusals.group_unread).Replace('{cause}', $_.Exception.Message)) }
+    if ($others -gt 0) { throw (New-Refusal 'workstation-group-others' ([string] (Get-WorkstationRules).refusals.group_others).Replace('{count}', [string] $others)) }
+}
+
 function Add-WorkstationDeviceToGroup {
     # The device into the device group, if it is not there: POST /groups/{id}/members/$ref with the device's DIRECTORY
-    # object id, under the operator's sign-in (the bootstrap client). Read back through the stamp identity. Any other member
-    # is counted and logged, never removed. Returns @{ written; others }.
+    # object id, under the operator's sign-in (the bootstrap client). Read back through the stamp identity. Returns @{ written }.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][string] $GroupId, [Parameter(Mandatory)][string] $DeviceObjectId)
     $rules = Get-WorkstationRules
     if (-not (Test-Guid $GroupId)) { throw (New-Refusal 'values-invalid' 'refused: the values file''s device_group_id is not a GUID') }
@@ -192,9 +208,7 @@ function Add-WorkstationDeviceToGroup {
         if (@($members | Where-Object { $_ -ieq $DeviceObjectId }).Count -eq 0) { throw (New-Refusal 'workstation-group-readback' ([string] $rules.refusals.group_readback).Replace('{attempts}', [string] $attempts)) }
         Write-StampLog $(if ($written -eq 1) { [string] $rules.lines.group_added } else { [string] $rules.lines.group_already })
     }
-    $others = @($members | Where-Object { $_ -ine $DeviceObjectId }).Count
-    if ($others -gt 0) { Write-StampLog ([string] $rules.lines.group_others).Replace('{count}', [string] $others) }
-    return [ordered]@{ written = $written; others = $others }
+    return [ordered]@{ written = $written }
 }
 
 function Get-StampIntunePolicies {
@@ -279,6 +293,7 @@ function Invoke-StampWorkstation {
     $groupId = Get-RequiredValue -V $V -Key 'device_group_id'
     Assert-StampIntunePoliciesThere -Graph $Clients.graph -Clock $Clients.clock
     $device = Wait-WorkstationDevice -Graph $Clients.graph -Clock $Clients.clock
+    Assert-DeviceGroupIsTheDesktops -Graph $Clients.graph -V $V -Devices $device
     $null = Add-WorkstationDeviceToGroup -Clients $Clients -GroupId $groupId -DeviceObjectId ([string] (Get-ReadbackField -Object $device -Name 'id'))
     $set = Set-StampIntuneAssignments -Graph $Clients.graph -GroupId $groupId -SkipAssigned
     $wrong = [System.Collections.Generic.List[string]]::new()

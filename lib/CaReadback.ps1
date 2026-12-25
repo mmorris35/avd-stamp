@@ -1,6 +1,6 @@
 # Conditional Access and authentication strength read-back (J4 check 12), under the stamp identity's Graph client.
-# For every stamped policy: state is report-only and the emergency group is in excludeGroups. For the strength:
-# allowedCombinations equals data exactly. Counts and ids only.
+# For every stamped policy: state is report-only, the emergency group is in excludeGroups and the platforms are the ones
+# data gives for that state. For the strength: allowedCombinations equals data exactly. Counts and ids only.
 Set-StrictMode -Version Latest
 
 function Get-ExpectedStrengthCombinations {
@@ -9,6 +9,24 @@ function Get-ExpectedStrengthCombinations {
     $inputs = @{ allow_device_based_push = $AllowDeviceBasedPush }
     $optional = @(foreach ($name in $data.optional_combinations.Keys) { if ($inputs[[string] $data.optional_combinations[$name].input]) { $name } })
     return @($data.combinations) + $optional
+}
+
+function Test-CaPolicyPlatforms {
+    # Whether a stamped policy leaves out exactly the platforms data/ca-templates.json says: while it only reports,
+    # platforms_report_only where a template has it; once enforced, platforms, and without them no platform condition at all.
+    param([Parameter(Mandatory)] $Policy, [Parameter(Mandatory)][bool] $Enforced)
+    $prefix = [string] (Get-StampData 'gates').name_conflicts.policy_prefix
+    $templates = (Get-StampData 'ca-templates').templates
+    $name = [string] (Get-ReadbackField -Object $Policy -Name 'displayName')
+    $template = @($templates.Values | Where-Object { "${prefix}: $($_.display_name)" -ceq $name })[0]
+    $want = $(if (-not $Enforced -and $template.ContainsKey('platforms_report_only')) { $template.platforms_report_only } elseif ($template.ContainsKey('platforms')) { $template.platforms } else { @{} })
+    $have = Get-ReadbackField -Object (Get-ReadbackField -Object $Policy -Name 'conditions') -Name 'platforms'
+    foreach ($pair in @('include_platforms', 'includePlatforms'), @('exclude_platforms', 'excludePlatforms')) {
+        $wanted = @($(if ($want.ContainsKey($pair[0])) { $want[$pair[0]] }) | Where-Object { $_ } | ForEach-Object { ([string] $_).ToLowerInvariant() } | Sort-Object)
+        $found = @($(if ($null -ne $have) { Get-ReadbackField -Object $have -Name $pair[1] }) | Where-Object { $_ } | ForEach-Object { ([string] $_).ToLowerInvariant() } | Sort-Object)
+        if (($wanted -join ' ') -cne ($found -join ' ')) { return $false }
+    }
+    return $true
 }
 
 function Invoke-CaReadback {
@@ -29,10 +47,11 @@ function Invoke-CaReadback {
         $isExpected = ([string] $p.state) -eq $expected
         $excluded = @($p.conditions.users.excludeGroups)
         $hasEmergency = $emergencyId -and ($excluded -contains $emergencyId)
+        $platforms = Test-CaPolicyPlatforms -Policy $p -Enforced:($expected -cne $reportOnly)
         if ($isReportOnly) { $Readback.counts.ca_policies_report_only++ } else { $Readback.counts.ca_policies_not_report_only++ }
         if (-not $hasEmergency) { $Readback.counts.ca_policies_without_emergency_exclusion++ }
-        $Readback.objects += , ([ordered]@{ id = [string] $p.id; type = 'ca-policy'; state = $(if ($isExpected -and $hasEmergency) { 'OK' } else { 'MISSING' }) })
-        Write-StampLog "read-back policy $($p.id): state $($p.state); emergency exclusion $(if ($hasEmergency) { 'present' } else { 'ABSENT' })"
+        $Readback.objects += , ([ordered]@{ id = [string] $p.id; type = 'ca-policy'; state = $(if ($isExpected -and $hasEmergency -and $platforms) { 'OK' } else { 'MISSING' }) })
+        Write-StampLog "read-back policy $($p.id): state $($p.state); emergency exclusion $(if ($hasEmergency) { 'present' } else { 'ABSENT' }); platforms $(if ($platforms) { 'as in data' } else { 'DIFFER from data' })"
     }
     Write-StampLog "read-back: $($policies.Count) stamped polic$(if ($policies.Count -eq 1) { 'y' } else { 'ies' }); expected state $expected; report-only $($Readback.counts.ca_policies_report_only); not report-only $($Readback.counts.ca_policies_not_report_only); without emergency exclusion $($Readback.counts.ca_policies_without_emergency_exclusion)"
 

@@ -206,6 +206,8 @@ function Invoke-StampVerb {
                 $caChanges = @($(if ($plan.Contains('ca_state_changes')) { $plan.ca_state_changes } else { @() }) | Where-Object { $null -ne $_ })
                 foreach ($line in @(Get-CaStateChangeLines -Changes $caChanges)) { Write-StampLog "plan summary: $line" }
                 $Readback.counts.ca_policies_changing_state = $caChanges.Count
+                $switchedOff = @(Get-CaSwitchedOffNote -Names @(Get-CaSwitchedOffNames -Changes $caChanges))
+                foreach ($line in $switchedOff) { Write-StampLog $line }
                 foreach ($line in @(Get-DesktopSizeLine -Changes $changes)) { Write-StampLog $line }
                 $from = if ($current) { [string] $current.mode } else { $null }
                 if ($current -and $current.profile -ne $V.profile) {
@@ -225,7 +227,7 @@ function Invoke-StampVerb {
                 $record[[string] (Get-TakeoverRules).record_key] = [bool] $takeover
                 if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
                 # What a person should know before the "yes", in whole sentences: the page shows them with the plan and in the question.
-                $record['notes'] = @(@(Get-DesktopUserNote -Changes $changes) + @(Get-DesktopSizeLine -Changes $changes) + @($(if ($encryption.Contains('note')) { [string] $encryption.note })) | Where-Object { $_ })
+                $record['notes'] = @($switchedOff + @(Get-DesktopUserNote -Changes $changes) + @(Get-DesktopSizeLine -Changes $changes) + @($(if ($encryption.Contains('note')) { [string] $encryption.note })) | Where-Object { $_ })
                 $record['stamp_commit'] = Get-StampCommit
                 # The settings this plan was made from; apply compares them with the ones it would build. What the review says is
                 # said here already, and never stops a plan: it changes nothing.
@@ -240,6 +242,7 @@ function Invoke-StampVerb {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
             $plan = Get-LatestPlanRecord -StateDir $stateDir
             if (-not $plan) { throw (New-Refusal 'plan-missing' 'refused: no plan on record; run stamp plan first') }
+            Assert-DeviceGroupIsTheDesktops -Graph $Clients.graph -V $V   # again: somebody may have added a device since the plan
             # D4: the caller names the plan it has shown; the newest plan on file must be that one. The rule is here, not in a page.
             if ($ExpectedPlan -and [string] $plan.run_id -cne $ExpectedPlan) { throw (New-Refusal 'plan-not-shown' "refused: the newest plan on file (run $($plan.run_id)) is not the plan that was shown (run $ExpectedPlan); make a plan again and look at it before building") }
             # J7 owner N1: BEFORE the typed confirmation, the recorded plan summary names every Conditional Access policy whose

@@ -106,6 +106,14 @@ function Get-ProtectionRemaining {
         if ($null -eq $record) { throw (New-Refusal 'prior-record-missing' "refused: no prior record for '$($def.object_id)' in storage account $Account container $($singletons.record.container); undo cannot restore a value it never recorded, and nothing is destroyed") }
         $sd = $record.prior_value
         $sdSource = 'restored from the record'
+        # Somebody may have changed it since the first build. What undo does to everybody else is said before it asks.
+        $words = (Get-GateRules).undo.protection
+        try { $current = Get-SingletonCurrentValue -Graph $Graph -Def $def }
+        catch { throw (New-Refusal 'security-defaults-unread' ([string] $words.security_defaults_unread_line).Replace('{cause}', $_.Exception.Message)) }
+        if ($current -ne $sd) {
+            $then = $(if ($sd) { 'on' } else { 'off' }); $now = $(if ($sd) { 'off' } else { 'on' })
+            Write-StampLog ([string] $words.security_defaults_changes_line).Replace('{now}', $now).Replace('{then}', $then).Replace('{effect}', [string] $words.security_defaults_changes_effect[$then])
+        }
     }
     $outside = @(Get-MfaPoliciesOutsideStamp -Graph $Graph)
     $bg = Get-StampData 'breakglass'

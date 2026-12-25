@@ -372,7 +372,7 @@ Describe 'C2: the plan gate for a leftover Entra device' {
         $r.exit | Should -Be 0 -Because $r.output
         $r.output | Should -Match ([regex]::Escape("the stamp VM '$VmName' exists"))
         $r.output | Should -Match 'not refused'
-        (Get-LatestReadback $w).counts.gates_passed | Should -Be 7
+        (Get-LatestReadback $w).counts.gates_passed | Should -Be 8
     }
     It 'twin: a device read that fails is an ERROR (exit 1), never read as none (owner''s check)' {
         Edit-FakeState { param($s) $s.find_devices_throws = $true }

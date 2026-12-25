@@ -1008,7 +1008,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'twin: tenant-mismatch never shows the stamp''s sentence: the page has no domain and no id, while the log (the one exception) has both' {
         $root = Get-UiWorldRoot -Ui $ui
-        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.devices = @($s.devices | Where-Object { $_.displayName -ne [string] (Get-StampData 'avd').session_host.vm_name }) }
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $null = Remove-FakeDevicesNamed -State $s -Name ([string] (Get-StampData 'avd').session_host.vm_name) }
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
         @(Wait-UiState -Ui $ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
         $valuesFile = Join-Path $root 'values.json'
