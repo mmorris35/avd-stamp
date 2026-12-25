@@ -314,7 +314,7 @@
       "running": "ok", "stopped": "warn", "deallocated": "info", "starting": "info", "stopping": "info", "deallocating": "info", "while-off": "info",
       "Available": "ok", "NeedsAssistance": "warn", "Unavailable": "warn", "Shutdown": "info",
       "yours": "ok", "nobody": "warn", "someone-else": "problem",
-      "not-checked": "info", "meets": "ok", "does-not-meet": "problem",
+      "sign-in": "info", "not-checked": "info", "meets": "ok", "does-not-meet": "problem",
       "on": "ok", "off": "warn", "not-on": "warn",
       "closed": "ok", "open": "warn", "changed": "problem",
       "encrypted-at-host": "ok", "not-encrypted-at-host": "warn",
