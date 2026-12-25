@@ -373,6 +373,36 @@
     "end_with_run": "^(pwsh|cmd|az|python[0-9.]*|sh|bash|dash|env)$",
     "server_lock": "server.lock"
   },
+  "shell": {
+    "comment": "The Windows app (app/): one window around this page. It starts ui.ps1 -App as a hidden child, shows the page and decides nothing about a run. These are the words it needs before the server answers or after the server has gone; every other word it shows is one of the server's lines (app). start: the first window, with no values file known. setup_line and readme: what a real desktop needs that the app can't do yet. dialog: Windows' own file dialog. menu: the window's menu; while something runs, both entries are refused with messages.busy. starting: while the server starts. ended: the server ended by itself; details are shown only on a click, under details_caution. earlier: the server refused ui-already-running, so an earlier Stamp is still finishing a run; the app tries again every retry_seconds. no_webview: the Microsoft Edge WebView2 Runtime is missing; address is Microsoft's download page. tray: the icon near the clock while the window is closed and the work goes on. notice_seconds: how long the icon stays after the sentence about the run's end. shutdown_wait_ms: how long the app waits for the server's answer when Windows asks whether it may sign out. size: the window's first width and height. keep_lines: how many of the server's lines for people are kept for the details.",
+    "start": {
+      "sentence": "Stamp builds and runs your desktop in Azure.",
+      "practice": "Look around in practice mode",
+      "values": "I have a values file",
+      "setup_line": "A real desktop needs a first-time setup, and this app can't do that yet: it is still typed commands. The README says how:",
+      "readme": "https://github.com/mmorris35/avd-stamp#readme"
+    },
+    "dialog": { "title": "Choose your values file", "filter": "Values file (*.json)|*.json|All files (*.*)|*.*" },
+    "menu": { "top": "Stamp", "values": "Choose another values file", "leave_practice": "Leave practice mode", "ok": "OK" },
+    "starting": "Stamp is starting.",
+    "ended": {
+      "sentence": "Stamp has stopped by itself. Nothing is running in this window.",
+      "again": "Start again",
+      "details": "Show details",
+      "details_caution": "This may show tenant names."
+    },
+    "earlier": { "sentence": "An earlier Stamp is still finishing its work. This window goes on by itself when it is done.", "retry_seconds": 3 },
+    "no_webview": {
+      "sentence": "Stamp shows its page with Microsoft Edge WebView2, and this PC does not have it.",
+      "button": "Open Microsoft's download page",
+      "address": "https://developer.microsoft.com/microsoft-edge/webview2/"
+    },
+    "tray": { "working": "Stamp is working. Click to open the window." },
+    "notice_seconds": 8,
+    "shutdown_wait_ms": 3000,
+    "size": [1180, 940],
+    "keep_lines": 400
+  },
   "update": {
     "comment": "The daily look for a new version. The server starts the action new-version (stamp.ps1 new-version, a quiet run like a timed read) when nothing else runs; the verb asks at most once a day and writes what it saw into the state folder (data/live-clients.json releases). The server waits first_after_seconds after its start, so that the page's first read of the desktop is not held up, and tries again no sooner than retry_minutes after a try. Only the tag of the answer is used, only when it matches tag_pattern (three numbers) and is higher than data/version.json; the line shows those three numbers and nothing else of the answer. The button opens release_page from data/live-clients.json releases in the normal browser, never an address from the answer. No answer: no line. Switch it off with values_key set to false in the values file. practice: whether practice mode looks (it does not: practice mode needs no network).",
     "values_key": "check_for_new_version",
