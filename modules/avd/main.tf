@@ -14,7 +14,12 @@
 # hashicorp/random 3.9.1 random_password (result is sensitive).
 
 locals {
-  avd = jsondecode(file("${path.module}/../../data/avd.json"))
+  avd   = jsondecode(file("${path.module}/../../data/avd.json"))
+  built = local.avd.built
+
+  # What a caller may name itself; not named, it is the value in data.
+  vm_size = coalesce(var.vm_size, local.built.vm.size)
+  image   = var.image == null ? local.built.vm.image : var.image
 
   resource_group_name = var.create_resource_group ? azurerm_resource_group.this[0].name : data.azurerm_resource_group.existing[0].name
   location            = var.location
@@ -50,7 +55,7 @@ resource "azurerm_virtual_network" "this" {
   name                = "${var.host_pool_name}-vnet"
   location            = local.location
   resource_group_name = local.resource_group_name
-  address_space       = var.vnet_address_space
+  address_space       = local.built.network.address_space
   tags                = var.tags
 }
 
@@ -58,14 +63,14 @@ resource "azurerm_subnet" "session_hosts" {
   name                 = "session-hosts"
   resource_group_name  = local.resource_group_name
   virtual_network_name = azurerm_virtual_network.this.name
-  address_prefixes     = [var.subnet_address_prefix]
+  address_prefixes     = [local.built.network.subnet_prefix]
 }
 
 resource "azurerm_network_security_group" "session_hosts" {
   name                = "${var.host_pool_name}-nsg"
   location            = local.location
   resource_group_name = local.resource_group_name
-  security_rule       = []
+  security_rule       = local.built.network.inbound_rules # empty: no inbound allow rule
   tags                = var.tags
 }
 
@@ -78,8 +83,8 @@ resource "azurerm_log_analytics_workspace" "this" {
   name                = var.log_analytics_workspace_name
   location            = local.location
   resource_group_name = local.resource_group_name
-  sku                 = "PerGB2018"
-  retention_in_days   = 30
+  sku                 = local.built.logs.sku
+  retention_in_days   = local.built.logs.retention_days
   tags                = var.tags
 }
 
@@ -90,10 +95,10 @@ resource "azurerm_virtual_desktop_host_pool" "this" {
   location            = local.location
   resource_group_name = local.resource_group_name
 
-  type                             = "Personal"
-  personal_desktop_assignment_type = "Direct"
-  load_balancer_type               = "Persistent"
-  start_vm_on_connect              = true
+  type                             = local.built.host_pool.type
+  personal_desktop_assignment_type = local.built.host_pool.assignment_type
+  load_balancer_type               = local.built.host_pool.load_balancer_type
+  start_vm_on_connect              = local.built.host_pool.start_vm_on_connect
   custom_rdp_properties            = local.custom_rdp_properties
   friendly_name                    = var.host_pool_name
   tags                             = var.tags
@@ -154,13 +159,13 @@ data "azapi_resource" "desktop" {
 # Session host: Trusted Launch (secure boot and vTPM), no public IP, image and size from inputs checked
 # against data. The local administrator password comes from random_password: sensitive, never an output.
 resource "random_password" "admin" {
-  length           = 24
+  length           = local.built.vm.admin_password.length
   special          = true
-  override_special = "!#$%&*()-_=+[]{}<>:?"
-  min_lower        = 1
-  min_upper        = 1
-  min_numeric      = 1
-  min_special      = 1
+  override_special = local.built.vm.admin_password.special_characters
+  min_lower        = local.built.vm.admin_password.min_lower
+  min_upper        = local.built.vm.admin_password.min_upper
+  min_numeric      = local.built.vm.admin_password.min_numeric
+  min_special      = local.built.vm.admin_password.min_special
 }
 
 resource "azurerm_network_interface" "session_host" {
@@ -180,16 +185,16 @@ resource "azurerm_windows_virtual_machine" "session_host" {
   name                = var.vm_name
   location            = local.location
   resource_group_name = local.resource_group_name
-  size                = var.vm_size
-  admin_username      = var.admin_username
+  size                = local.vm_size
+  admin_username      = local.built.vm.admin_username
   admin_password      = random_password.admin.result
-  license_type        = "Windows_Client"
+  license_type        = local.built.vm.license_type
   tags                = var.tags
 
   network_interface_ids = [azurerm_network_interface.session_host.id]
 
-  secure_boot_enabled = true
-  vtpm_enabled        = true
+  secure_boot_enabled = local.built.vm.secure_boot
+  vtpm_enabled        = local.built.vm.vtpm
 
   # Encryption at host: the wrapper decides (true only when the subscription feature is registered, or the VM already
   # has it); never a literal here.
@@ -201,15 +206,15 @@ resource "azurerm_windows_virtual_machine" "session_host" {
   }
 
   os_disk {
-    caching              = "ReadWrite"
-    storage_account_type = "Premium_LRS"
+    caching              = local.built.vm.os_disk.caching
+    storage_account_type = local.built.vm.os_disk.storage_account_type
   }
 
   source_image_reference {
-    publisher = var.image.publisher
-    offer     = var.image.offer
-    sku       = var.image.sku
-    version   = "latest"
+    publisher = local.image.publisher
+    offer     = local.image.offer
+    sku       = local.image.sku
+    version   = local.built.vm.image_version
   }
 
   depends_on = [azurerm_subnet_network_security_group_association.session_hosts]
@@ -224,7 +229,7 @@ resource "azurerm_virtual_machine_extension" "entra_join" {
   publisher                  = local.avd.entra_join.publisher
   type                       = local.avd.entra_join.type
   type_handler_version       = local.avd.entra_join.type_handler_version
-  auto_upgrade_minor_version = true
+  auto_upgrade_minor_version = local.avd.entra_join.auto_upgrade_minor_version
   settings                   = jsonencode({ mdmId = local.avd.entra_join.mdm_id })
   tags                       = var.tags
 }

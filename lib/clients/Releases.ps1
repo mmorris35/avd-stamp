@@ -51,8 +51,7 @@ function Invoke-NewVersionLook {
     $record = [ordered]@{ looked_utc = $Now.ToUniversalTime().ToString('o'); tag = '' }
     Write-JsonFile -Path $path -Value $record
     $record.tag = [string] $Releases.LatestTag()
-    Write-JsonFile -Path "$path.$PID.tmp" -Value $record
-    [System.IO.File]::Move("$path.$PID.tmp", $path, $true)
+    Write-JsonFile -Path $path -Value $record
     Write-StampLog "new-version: asked for the latest release; $(if ($record.tag) { 'an answer came' } else { 'nothing is known' })"
     return $true
 }

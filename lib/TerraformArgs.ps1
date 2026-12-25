@@ -65,17 +65,47 @@ function Get-CaStateChangeLines {
     return @($lines)
 }
 
-# D2 and D3: what a stage changes, by Terraform address and action, never by attribute value.
+# D2 and D3: what a stage changes, by Terraform address and action, and the names of the changed attributes; never a value.
+
+function New-ChangeRow {
+    # One row of a list of changes, as the plan record keeps it. attributes is there only when the change has names to give.
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Stage, [Parameter(Mandatory)] $Change)
+    $row = [ordered]@{ stage = $Stage; address = [string] (Get-ReadbackField -Object $Change -Name 'address'); action = [string] (Get-ReadbackField -Object $Change -Name 'action') }
+    $names = @(Get-ReadbackField -Object $Change -Name 'attributes' | Where-Object { $_ })
+    if ($names.Count -gt 0) { $row['attributes'] = $names }
+    return $row
+}
 
 function Get-TerraformChangeLines {
     # One line per resource a stage changes: the stage, the address and the action (create, update, delete, replace). The rows
     # are @{ stage; address; action } as Plan, Apply and Destroy return them (fake and live alike). Wording is
-    # data/terraform.json summary.change_line. A row carries no attribute value, so no line can. Callers wrap in @().
+    # data/terraform.json summary.change_line. A row with attributes gets a second line, attributes_line: names only. A row
+    # carries no attribute value, so no line can. Callers wrap in @().
     param([AllowNull()] $Changes)
-    $template = [string] (Get-StampData 'terraform').summary.change_line
+    $rules = (Get-StampData 'terraform').summary
+    $template = [string] $rules.change_line
     return @(foreach ($c in @($Changes | Where-Object { $null -ne $_ })) {
             $template.Replace('{stage}', [string] (Get-ReadbackField -Object $c -Name 'stage')).Replace('{address}', [string] (Get-ReadbackField -Object $c -Name 'address')).Replace('{action}', [string] (Get-ReadbackField -Object $c -Name 'action'))
+            $names = @(Get-ReadbackField -Object $c -Name 'attributes' | Where-Object { $_ })
+            if ($names.Count -gt 0) { ([string] $rules.attributes_line).Replace('{stage}', [string] (Get-ReadbackField -Object $c -Name 'stage')).Replace('{address}', [string] (Get-ReadbackField -Object $c -Name 'address')).Replace('{names}', ($names -join ', ')) }
         })
+}
+
+function Get-DesktopSizeLine {
+    # What it means when a plan changes the size of a desktop that exists (data summary.size_line), or nothing. Callers wrap in @().
+    param([AllowNull()] $Changes)
+    $rules = (Get-StampData 'terraform').summary
+    $row = @(@($Changes) | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'address') -ceq [string] $rules.size_address -and [string] (Get-ReadbackField -Object $_ -Name 'action') -ceq [string] $rules.action_names.update -and @(Get-ReadbackField -Object $_ -Name 'attributes') -ccontains [string] $rules.size_attribute })
+    if ($row.Count -gt 0) { [string] $rules.size_line }
+}
+
+function Get-StampVersionLine {
+    # Which copy of Stamp this is, and which one built the desktop (the current record's stamp_commit).
+    param([Parameter(Mandatory)][ValidateSet('version_line', 'version_apply_line')][string] $Line, [AllowNull()] $Current)
+    $rules = (Get-StampData 'terraform').summary
+    $name = { param([AllowNull()][string] $Commit) if ($Commit) { $Commit } else { [string] $rules.version_unknown } }
+    $built = $(if ($null -ne $Current -and $Current.Contains('stamp_commit')) { [string] $Current['stamp_commit'] } else { '' })
+    return ([string] $rules[$Line]).Replace('{commit}', (& $name (Get-StampCommit))).Replace('{built}', (& $name $built))
 }
 
 function Get-ChangesNotInPlan {

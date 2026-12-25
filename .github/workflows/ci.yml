@@ -141,3 +141,13 @@ jobs:
         if: always()
         shell: pwsh
         run: if (Test-Path tools/pester-results.xml) { Get-Content tools/pester-results.xml | Select-Object -First 3 }
+      # The app's tests (tests/pester/AppShell.Tests.ps1) take pictures of its window: practice mode and stand-in pages only,
+      # never a tenant. They are written outside the checkout. An uploaded picture is public. No folder (no app yet): no upload.
+      - name: Pictures of the app's window (practice mode only)
+        if: always() && matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stamp-pictures
+          path: ${{ runner.temp }}/stamp-pictures
+          if-no-files-found: ignore
+          retention-days: 14

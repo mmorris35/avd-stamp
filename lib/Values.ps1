@@ -57,27 +57,6 @@ function Save-ValuesFileIds {
     return [ordered]@{ written = $written; differs = $differs }
 }
 
-function Copy-FileAccessRights {
-    <#
-      .SYNOPSIS
-      The copy beside the values file holds the same tenant ids, so it gets the same ACCESS RULES as the original: on Windows
-      the discretionary access list with its protection from inheritance, on Unix the mode bits. Never the owner, the group
-      or the audit rules: a file's owner can be one this user may not set (a values file made in an elevated window belongs to
-      Administrators), and Set-Acl with a whole Get-Acl then fails for good. A new FileSecurity that is given the access
-      section only is written with the access section only (.NET FileSystemSecurity persists the sections that changed).
-      Copy-Item alone gives a new file the folder's rights.
-    #>
-    param([Parameter(Mandatory)][string] $From, [Parameter(Mandatory)][string] $To)
-    if ($IsWindows) {
-        $access = [System.Security.AccessControl.AccessControlSections]::Access
-        $sddl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.FileInfo]::new($From), $access).GetSecurityDescriptorSddlForm($access)
-        $rules = [System.Security.AccessControl.FileSecurity]::new()
-        $rules.SetSecurityDescriptorSddlForm($sddl, $access)
-        [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($To), $rules)
-    }
-    else { [System.IO.File]::SetUnixFileMode($To, [System.IO.File]::GetUnixFileMode($From)) }
-}
-
 function New-FileWithAccessOf {
     # Create, set the access rules, THEN write: the content never lies in a file that still has the folder's rights. A file
     # of that name that is there already is removed first, so that its content does not wait under its old rights either.

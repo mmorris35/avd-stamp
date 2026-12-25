@@ -167,12 +167,13 @@ function Invoke-StampVerb {
                 $Readback.counts.resources_planned = [int] $plan.resources_planned
                 # D2: every resource the plan changes, by address and action (the client has logged one line each); kept in the
                 # plan record, printed again by stamp apply before the typed confirmation.
-                $changes = @($(if ($plan.Contains('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { [ordered]@{ stage = [string] $_.stage; address = [string] $_.address; action = [string] $_.action } })
+                $changes = @($(if ($plan.Contains('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { New-ChangeRow -Stage ([string] $_.stage) -Change $_ })
                 # J7 owner N1: the plan summary names every Conditional Access policy whose state this plan would change; it is
                 # recorded with the plan and printed again by stamp apply BEFORE the typed confirmation.
                 $caChanges = @($(if ($plan.Contains('ca_state_changes')) { $plan.ca_state_changes } else { @() }) | Where-Object { $null -ne $_ })
                 foreach ($line in @(Get-CaStateChangeLines -Changes $caChanges)) { Write-StampLog "plan summary: $line" }
                 $Readback.counts.ca_policies_changing_state = $caChanges.Count
+                foreach ($line in @(Get-DesktopSizeLine -Changes $changes)) { Write-StampLog $line }
                 $from = if ($current) { [string] $current.mode } else { $null }
                 if ($current -and $current.profile -ne $V.profile) {
                     throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
@@ -190,6 +191,10 @@ function Invoke-StampVerb {
                 $record['signer_thumbprint'] = [string] $identity.thumbprint
                 $record[[string] (Get-TakeoverRules).record_key] = [bool] $takeover
                 if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
+                # What a person should know before the "yes", in whole sentences: the page shows them with the plan and in the question.
+                $record['notes'] = @(@(Get-DesktopUserNote -Changes $changes) + @(Get-DesktopSizeLine -Changes $changes) + @($(if ($encryption.Contains('note')) { [string] $encryption.note })) | Where-Object { $_ })
+                $record['stamp_commit'] = Get-StampCommit
+                Write-StampLog (Get-StampVersionLine -Line 'version_line' -Current $current)
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
         }
@@ -209,7 +214,7 @@ function Invoke-StampVerb {
             $summaryRules = (Get-StampData 'terraform').summary
             if ($plan.Contains('changes')) {
                 Write-StampLog "plan summary (run $($plan.run_id)): $(@($plan.changes).Count) resource change(s)"
-                foreach ($line in @(Get-TerraformChangeLines -Changes @($plan.changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
+                foreach ($line in @(Get-TerraformChangeLines -Changes @($plan.changes)) + @(Get-DesktopSizeLine -Changes @($plan.changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
             } else { Write-StampLog "plan summary (run $($plan.run_id)): $([string] $summaryRules.no_change_list_line)" }
             Write-PlannedDiskNote -Plan $plan   # a desktop built without encryption at host: what turning it on does
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
@@ -255,6 +260,8 @@ function Invoke-StampVerb {
                 # undo and a new plan can work from; it becomes 'applied' only when every stage has returned.
                 $record = [ordered]@{ state = 'applying'; profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
                 $record[[string] (Get-TakeoverRules).record_key] = $plannedTakeover
+                $record['stamp_commit'] = Get-StampCommit   # the next plan says which version built this desktop
+                Write-StampLog (Get-StampVersionLine -Line 'version_apply_line' -Current $current)
                 if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
                 Copy-WorkstationRecord -From $current -To $record
                 Write-JsonFile -Path (Join-Path $stateDir 'current.json') -Value $record

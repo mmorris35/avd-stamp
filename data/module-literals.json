@@ -1,0 +1,148 @@
+{
+  "comment": "Every fixed value that stands in a module or in the root's variables instead of data, and why it may. tests/pester/ModuleLiterals.Tests.ps1 compares this list with the .tf files in both directions, value included: a new or changed fixed value fails until it is moved to data or listed here. A line is: file | block | attribute | value.",
+  "schema_version": 1,
+  "allowed": [
+    {
+      "why": "How an answer is read: an API version, or the name of a field in it.",
+      "literals": [
+        "modules/authstrength/main.tf | resource msgraph_resource strength | api_version | \"v1.0\"",
+        "modules/authstrength/main.tf | resource msgraph_resource strength | allowed_combinations | \"allowedCombinations\"",
+        "modules/avd/main.tf | data azapi_resource desktop | object_id | \"properties.objectId\"",
+        "modules/intune/main.tf | resource msgraph_resource compliance | display_name | \"displayName\"",
+        "modules/intune/main.tf | resource msgraph_resource catalog | name | \"name\"",
+        "modules/tenant-singletons/main.tf | data msgraph_resource ca_mfa_policy | api_version | \"v1.0\"",
+        "modules/tenant-singletons/main.tf | data msgraph_resource ca_mfa_policy | state | \"state\""
+      ]
+    },
+    {
+      "why": "The product's own shape, or a switch that is off until the wrapper or the person turns it on.",
+      "literals": [
+        "modules/authstrength/variables.tf | variable allow_device_based_push | default | false",
+        "modules/avd/variables.tf | variable create_resource_group | default | true",
+        "modules/avd/variables.tf | variable entra_join | default | true",
+        "modules/avd/variables.tf | variable connect_access | default | true",
+        "modules/avd/variables.tf | variable desktop_user_takeover | default | false",
+        "modules/ca/variables.tf | variable enforced | default | false",
+        "modules/tenant-singletons/variables.tf | variable allow_change | default | false",
+        "modules/tenant-singletons/variables.tf | variable ca_enforced | default | false",
+        "variables.tf | variable allow_change | default | false",
+        "variables.tf | variable ca_enforced | default | false",
+        "variables.tf | variable allow_device_based_push | default | false",
+        "variables.tf | variable encryption_at_host_enabled | default | false",
+        "variables.tf | variable agent_registration_needed | default | false",
+        "variables.tf | variable desktop_user_takeover | default | false"
+      ]
+    },
+    {
+      "why": "Nothing given. The real value comes from the values file, from the wrapper or from data.",
+      "literals": [
+        "modules/authstrength/variables.tf | variable strength_file | default | null",
+        "modules/avd/variables.tf | variable vm_size | default | null",
+        "modules/avd/variables.tf | variable image | default | null",
+        "modules/avd/variables.tf | variable subscription_id | default | \"\"",
+        "modules/avd/variables.tf | variable desktop_user_object_id | default | \"\"",
+        "modules/avd/variables.tf | variable desktop_user_upn | default | \"\"",
+        "modules/avd/variables.tf | variable avd_service_principal_object_id | default | \"\"",
+        "modules/avd/variables.tf | variable tags | default | {}",
+        "modules/ca/variables.tf | variable vm_device_ids | default | []",
+        "modules/ca/variables.tf | variable operator_user_object_id | default | \"\"",
+        "modules/ca/variables.tf | variable terms_of_use_id | default | \"\"",
+        "modules/ca/variables.tf | variable templates_file | default | null",
+        "modules/identity/variables.tf | variable allowed_ip_ranges | default | []",
+        "modules/intune/variables.tf | variable compliance_values | default | {}",
+        "modules/intune/variables.tf | variable profile | default | null",
+        "modules/intune/variables.tf | variable installer_sha256 | default | null",
+        "modules/intune/variables.tf | variable twins_file | default | null",
+        "modules/tenant-singletons/variables.tf | variable security_defaults_current | default | null",
+        "modules/tenant-singletons/variables.tf | variable security_defaults_is_enabled | default | null",
+        "variables.tf | variable intune_compliance_values | default | {}",
+        "variables.tf | variable vm_size | default | null",
+        "variables.tf | variable security_defaults_current | default | null",
+        "variables.tf | variable security_defaults_is_enabled | default | null",
+        "variables.tf | variable vm_device_ids | default | []",
+        "variables.tf | variable operator_user_object_id | default | \"\"",
+        "variables.tf | variable terms_of_use_id | default | \"\""
+      ]
+    },
+    {
+      "why": "A form this module is written for. Another value is another module: one desktop with one card, one Desktop group, an identity the join extension needs, a password that uses special characters.",
+      "literals": [
+        "modules/avd/main.tf | resource azurerm_subnet session_hosts | name | \"session-hosts\"",
+        "modules/avd/main.tf | resource azurerm_virtual_desktop_application_group desktop | type | \"Desktop\"",
+        "modules/avd/main.tf | resource azurerm_virtual_desktop_application_group desktop | default_desktop_display_name | \"Desktop\"",
+        "modules/avd/main.tf | resource random_password admin | special | true",
+        "modules/avd/main.tf | resource azurerm_network_interface session_host | name | \"primary\"",
+        "modules/avd/main.tf | resource azurerm_network_interface session_host | private_ip_address_allocation | \"Dynamic\"",
+        "modules/avd/main.tf | resource azurerm_windows_virtual_machine session_host | type | \"SystemAssigned\"",
+        "main.tf | module avd | create_resource_group | false"
+      ]
+    },
+    {
+      "why": "Names that must match the parameters of modules/avd/scripts/Register-SessionHost.ps1.",
+      "literals": [
+        "modules/avd/main.tf | resource azurerm_virtual_machine_run_command register_session_host | name | \"register-session-host\"",
+        "modules/avd/main.tf | resource azurerm_virtual_machine_run_command register_session_host | name | \"AgentUrl\"",
+        "modules/avd/main.tf | resource azurerm_virtual_machine_run_command register_session_host | name | \"BootloaderUrl\"",
+        "modules/avd/main.tf | resource azurerm_virtual_machine_run_command register_session_host | name | \"SignerOrganization\"",
+        "modules/avd/main.tf | resource azurerm_virtual_machine_run_command register_session_host | name | \"RegistrationToken\""
+      ]
+    },
+    {
+      "why": "What the API or the provider needs to do this one thing at all.",
+      "literals": [
+        "modules/avd/main.tf | resource azurerm_role_assignment desktop_user_application_group | principal_type | \"User\"",
+        "modules/avd/main.tf | resource azurerm_role_assignment desktop_user_vm_login | principal_type | \"User\"",
+        "modules/avd/main.tf | resource azurerm_role_assignment avd_power_on | principal_type | \"ServicePrincipal\"",
+        "modules/avd/main.tf | resource azapi_resource_action assign_desktop_user | method | \"PATCH\"",
+        "modules/avd/main.tf | resource azapi_resource_action assign_desktop_user | when | \"apply\""
+      ]
+    },
+    {
+      "why": "Names of things in Azure or the tenant. They protect nothing. A changed name replaces what is there.",
+      "literals": [
+        "modules/avd/variables.tf | variable host_pool_name | default | \"stamp-hp\"",
+        "modules/avd/variables.tf | variable workspace_name | default | \"stamp-ws\"",
+        "modules/avd/variables.tf | variable application_group_name | default | \"stamp-dag\"",
+        "modules/avd/variables.tf | variable log_analytics_workspace_name | default | \"stamp-law\"",
+        "modules/ca/variables.tf | variable policy_prefix | default | \"stamp\"",
+        "modules/intune/variables.tf | variable policy_prefix | default | \"stamp\"",
+        "modules/state/variables.tf | variable container_name | default | \"tfstate\"",
+        "modules/state/variables.tf | variable state_key | default | \"avd-stamp.tfstate\""
+      ]
+    },
+    {
+      "why": "The emergency group is looked up as a security group: a filter of a read.",
+      "literals": [
+        "modules/ca/main.tf | data azuread_group emergency | security_enabled | true"
+      ]
+    },
+    {
+      "why": "The stamp signs in with its own key through the local endpoint and never with somebody's az sign-in.",
+      "literals": [
+        "providers.tf | provider azurerm | use_oidc | true",
+        "providers.tf | provider azurerm | use_cli | false",
+        "providers.tf | provider azuread | use_oidc | true",
+        "providers.tf | provider azuread | use_cli | false",
+        "providers.tf | provider msgraph | use_oidc | true",
+        "providers.tf | provider msgraph | use_cli | false",
+        "providers.tf | provider azapi | use_oidc | true",
+        "providers.tf | provider azapi | use_cli | false"
+      ]
+    },
+    {
+      "why": "Used only when the values file names no region; the allowed regions are data (data/avd.json).",
+      "literals": [
+        "variables.tf | variable location | default | \"eastus\""
+      ]
+    },
+    {
+      "why": "Keeps a token out of the state and out of the output.",
+      "literals": [
+        "variables.tf | variable oidc_request_url | ephemeral | true",
+        "variables.tf | variable oidc_request_url | sensitive | true",
+        "variables.tf | variable oidc_request_token | ephemeral | true",
+        "variables.tf | variable oidc_request_token | sensitive | true"
+      ]
+    }
+  ]
+}

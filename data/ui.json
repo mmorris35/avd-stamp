@@ -167,7 +167,7 @@
     "settings_note": "These are read from the values file. Change them there.",
     "settings": [
       { "label": "Region", "values_key": "location" },
-      { "label": "Desktop size", "values_key": "vm_size", "default": "the stamp's standard size" },
+      { "label": "Desktop size", "values_key": "vm_size", "default": "{standard_size}, the stamp's standard size" },
       { "label": "Profile", "values_key": "profile" }
     ],
     "groups": [

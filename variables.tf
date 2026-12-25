@@ -126,6 +126,12 @@ variable "allow_device_based_push" {
   default     = false
 }
 
+variable "vm_size" {
+  description = "Size of the desktop's virtual machine; null (the default) takes data/avd.json built.vm.size. The module refuses one that is not on data's allowed list."
+  type        = string
+  default     = null
+}
+
 variable "location" {
   description = "Azure region for the stamp's resources."
   type        = string

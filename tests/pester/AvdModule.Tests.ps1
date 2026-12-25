@@ -1,5 +1,8 @@
 # Job J5 checks 1 to 3 and 8, the parts a static read of modules/avd and data/avd.json can prove. The plan-level
 # checks (preconditions, no public IP, NSG, Trusted Launch, sensitivity) are tests/avd.tftest.hcl.
+# Decided at discovery so -Skip can read it: the Terraform step runs wherever terraform is on PATH (build host, CI).
+$HasTerraform = [bool] (Get-Command terraform -ErrorAction SilentlyContinue)
+
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:Module = Join-Path $RepoRoot 'modules' 'avd'
@@ -24,18 +27,24 @@ Describe 'outputs carry nothing secret (check 3)' {
 Describe 'module shape (check 1)' {
     It 'creates no public IP and no NSG inbound allow rule' {
         $Tf | Should -Not -Match 'azurerm_public_ip|public_ip_address_id'
-        $Tf | Should -Match '(?m)^\s*security_rule\s*=\s*\[\]'
+        $Tf | Should -Match '(?m)^\s*security_rule\s*=\s*local\.built\.network\.inbound_rules'
+        @($Data.built.network.inbound_rules).Count | Should -Be 0
     }
     It 'the session host is Trusted Launch with no inbound ports, and its password comes from random_password [R2]' {
-        $Tf | Should -Match '(?m)^\s*secure_boot_enabled\s*=\s*true'
-        $Tf | Should -Match '(?m)^\s*vtpm_enabled\s*=\s*true'
+        $Tf | Should -Match '(?m)^\s*secure_boot_enabled\s*=\s*local\.built\.vm\.secure_boot'
+        $Tf | Should -Match '(?m)^\s*vtpm_enabled\s*=\s*local\.built\.vm\.vtpm'
+        $Data.built.vm.secure_boot | Should -BeTrue
+        $Data.built.vm.vtpm | Should -BeTrue
         $Tf | Should -Match '(?m)^\s*admin_password\s*=\s*random_password\.admin\.result'
         ([regex]::Matches($Tf, 'random_password\.admin\.result')).Count | Should -Be 1   # exactly one consumer: the VM
     }
     It 'the host pool is Personal, Direct, Start VM on Connect, RDP properties from data' {
-        $Tf | Should -Match '(?m)^\s*type\s*=\s*"Personal"'
-        $Tf | Should -Match '(?m)^\s*personal_desktop_assignment_type\s*=\s*"Direct"'
-        $Tf | Should -Match '(?m)^\s*start_vm_on_connect\s*=\s*true'
+        $Tf | Should -Match '(?m)^\s*type\s*=\s*local\.built\.host_pool\.type'
+        $Tf | Should -Match '(?m)^\s*personal_desktop_assignment_type\s*=\s*local\.built\.host_pool\.assignment_type'
+        $Tf | Should -Match '(?m)^\s*start_vm_on_connect\s*=\s*local\.built\.host_pool\.start_vm_on_connect'
+        $Data.built.host_pool.type | Should -Be 'Personal'
+        $Data.built.host_pool.assignment_type | Should -Be 'Direct'
+        $Data.built.host_pool.start_vm_on_connect | Should -BeTrue
         $Tf | Should -Match 'local\.avd\.rdp_properties\.values'
         $Tf | Should -Match 'local\.avd\.rdp_properties\.device_redirection'
         $Tf | Should -Not -Match 'enablerdsaadauth|redirectclipboard|drivestoredirect|redirectprinters'   # the strings live in data only
@@ -65,15 +74,41 @@ Describe 'finite values are data (check 2, rule 8)' {
     It 'region, size and image validations read data/avd.json and the .tf files hold no list literal' {
         $Tf | Should -Match 'jsondecode\(file\("\$\{path\.module\}/\.\./\.\./data/avd\.json"\)\)'
         $Variables | Should -Match 'contains\(local\.avd\.regions\.allowed,\s*var\.location\)'
-        $Variables | Should -Match 'contains\(local\.avd\.vm_sizes\.allowed,\s*var\.vm_size\)'
+        $Variables | Should -Match 'contains\(local\.avd\.vm_sizes\.allowed,\s*coalesce\(var\.vm_size, local\.built\.vm\.size\)\)'
         $Variables | Should -Match 'local\.avd\.images\.allowed'
         $Variables | Should -Not -Match '"eastus"|"westus|"brazilsouth"'
-        ([regex]::Matches($Variables, 'Standard_[A-Za-z0-9_]+')).Count | Should -Be 1   # only the default size
+        ([regex]::Matches($Variables, 'Standard_[A-Za-z0-9_]+')).Count | Should -Be 0   # the default size is data too
+    }
+    It 'the size and the image that stand in data are checked too, not only what a caller names' -Skip:(-not $HasTerraform) {
+        $work = Join-Path $TestDrive 'tf'
+        foreach ($d in 'modules', 'data', 'tests') { New-Item -ItemType Directory -Force -Path (Join-Path $work $d) | Out-Null }
+        Copy-Item (Join-Path $RepoRoot '*.tf') $work
+        Copy-Item (Join-Path $RepoRoot '.terraform.lock.hcl') $work
+        Copy-Item (Join-Path $RepoRoot 'modules' '*') (Join-Path $work 'modules') -Recurse
+        Copy-Item (Join-Path $RepoRoot 'data' '*') (Join-Path $work 'data') -Recurse
+        # The offline plan with nothing named by the caller, with its mocks, and none of the other runs.
+        $all = Get-Content -LiteralPath (Join-Path $RepoRoot 'tests' 'avd.tftest.hcl') -Raw
+        $all.Substring(0, $all.IndexOf('run "avd_entra_join_false')) | Set-Content -LiteralPath (Join-Path $work 'tests' 'avd.tftest.hcl')
+        $env:CHECKPOINT_DISABLE = '1'
+        $init = & terraform -chdir="$work" init -backend=false -lockfile=readonly -no-color 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0 -Because $init
+        $good = & terraform -chdir="$work" test -no-color 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0 -Because $good
+        foreach ($c in @(
+                @{ was = '"size": "Standard_D4as_v5"'; bad = '"size": "Standard_B2s"'; says = "vm_size 'Standard_B2s' is not on the" }
+                @{ was = '"image": { "publisher": "MicrosoftWindowsDesktop"'; bad = '"image": { "publisher": "SomebodyElse"'; says = "image 'SomebodyElse:" })) {
+            $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'data' 'avd.json') -Raw
+            $text.Contains($c.was) | Should -BeTrue
+            Set-Content -LiteralPath (Join-Path $work 'data' 'avd.json') -Value $text.Replace($c.was, $c.bad)
+            $out = & terraform -chdir="$work" test -no-color 2>&1 | Out-String
+            $LASTEXITCODE | Should -Not -Be 0
+            $out -replace '\s+', ' ' | Should -Match ([regex]::Escape($c.says))
+        }
     }
     It 'the data lists are non-empty, cited, and the module defaults are on them' {
         @($Data.regions.allowed).Count | Should -BeGreaterThan 10
-        @($Data.vm_sizes.allowed) | Should -Contain 'Standard_D4as_v5'
-        @($Data.images.allowed | Where-Object { $_.sku -eq 'win11-24h2-ent' }).Count | Should -Be 1
+        @($Data.vm_sizes.allowed) | Should -Contain $Data.built.vm.size
+        @($Data.images.allowed | Where-Object { $_.publisher -eq $Data.built.vm.image.publisher -and $_.offer -eq $Data.built.vm.image.offer -and $_.sku -eq $Data.built.vm.image.sku }).Count | Should -Be 1
         foreach ($k in 'regions', 'vm_sizes', 'images', 'rdp_properties', 'agent', 'entra_join', 'desktop') { $Data[$k].source | Should -Match 'learn\.microsoft\.com|github\.com/Azure' }
         @($Data.regions.allowed) | Should -Contain 'eastus'
         @($Data.regions.allowed) | Should -Not -Contain 'brazilsouth'

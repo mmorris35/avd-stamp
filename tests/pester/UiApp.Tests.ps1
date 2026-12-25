@@ -92,7 +92,7 @@ BeforeAll {
         while ([datetime]::UtcNow -lt $until) {
             $s = Get-AppState -Ui $Ui
             $seen.Add($s)
-            if ([string] $s.state -in $State) { return @($seen.ToArray()) }
+            if ([string] $s.state -in $State) { return @($seen.ToArray()) }   # one answer only comes back as itself: callers wrap in @()
             Start-Sleep -Milliseconds 80
         }
         throw "waited for $($State -join ', '); still $($seen[-1].state). Log: $((Send-App -Ui $Ui -Path '/api/log').Text)"
@@ -108,9 +108,9 @@ BeforeAll {
         # Sign in and plan on the fakes; returns the world's folder.
         param($Ui)
         (Start-AppAction -Ui $Ui -Action 'signin').Status | Should -Be 202
-        (Wait-AppState -Ui $Ui -State 'nothing_built', 'problem')[-1].state | Should -Be 'nothing_built'
+        @(Wait-AppState -Ui $Ui -State 'nothing_built', 'problem')[-1].state | Should -Be 'nothing_built'
         (Start-AppAction -Ui $Ui -Action 'plan').Status | Should -Be 202
-        (Wait-AppState -Ui $Ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
+        @(Wait-AppState -Ui $Ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
         return (Get-AppWorld -Ui $Ui)
     }
     function Wait-AppGone {
@@ -281,11 +281,11 @@ Describe 'A1 (end-to-end, a real ui.ps1 -App -Offline): close' {
     It 'close while something runs: one line of data''s words, and the run goes on to its end; front comes before the sign-in and before nothing else' {
         $script:ui = Start-AppUi -DelayMs 120
         (Start-AppAction -Ui $ui -Action 'signin').Status | Should -Be 202
-        $seen = Wait-AppState -Ui $ui -State 'nothing_built', 'problem'
+        $seen = @(Wait-AppState -Ui $ui -State 'nothing_built', 'problem')
         $seen[-1].state | Should -Be 'nothing_built'
         @($seen | Where-Object { $_.running } | ForEach-Object { [string] $_.sentence } | Select-Object -Unique) | Should -Be @('Your browser has opened for the sign-in. Not there? Look for it in the taskbar.')
         (Start-AppAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        $planning = Wait-AppState -Ui $ui -State 'planned', 'problem'
+        $planning = @(Wait-AppState -Ui $ui -State 'planned', 'problem')
         @($planning | Where-Object { $_.running } | ForEach-Object { [string] $_.sentence } | Select-Object -Unique) | Should -Be @('Working on it.') -Because 'twin: an action without a sentence of its own'
         $world = Get-AppWorld -Ui $ui
         (Start-AppAction -Ui $ui -Action 'apply').Status | Should -Be 202
@@ -367,7 +367,7 @@ Describe 'A1 (end-to-end, a real ui.ps1 -App -Offline): the owner is KILLED' {
         $script:ui = Start-OwnedUi
         $world = Step-AppToPlan -Ui $ui
         (Start-AppAction -Ui $ui -Action 'apply').Status | Should -Be 202
-        (Wait-AppState -Ui $ui -State 'confirm', 'problem')[-1].confirm.name | Should -Be 'apply'
+        @(Wait-AppState -Ui $ui -State 'confirm', 'problem')[-1].confirm.name | Should -Be 'apply'
         Stop-Owner -Ui $ui
         (Wait-AppGone -Id $ui.Pid -Seconds 60) | Should -BeTrue
         $after = Get-AppRecords -World $world -Verb 'apply'
@@ -427,7 +427,7 @@ Describe 'A1: Sign in left alone ends after its limit (data actions.signin.limit
     It 'under -App the sign-in is ended and the page says so in data''s words; nothing is left running' {
         $script:ui = Start-AppUi -Root $Copy
         (Start-AppAction -Ui $ui -Action 'signin').Status | Should -Be 202
-        $s = (Wait-AppState -Ui $ui -State 'problem', 'nothing_built')[-1]
+        $s = @(Wait-AppState -Ui $ui -State 'problem', 'nothing_built')[-1]
         $s.state | Should -Be 'problem'
         $s.problem.name | Should -Be 'signin-not-finished'
         $s.problem.message | Should -Be 'The sign-in was not finished in time, so it was ended. Nothing was changed.'
@@ -438,7 +438,7 @@ Describe 'A1: Sign in left alone ends after its limit (data actions.signin.limit
     It 'twin: the same data without -App ends no sign-in' {
         $script:ui = Start-AppUi -Root $Copy -Arguments @('-NoBrowser', '-Offline')
         (Start-AppAction -Ui $ui -Action 'signin').Status | Should -Be 202
-        (Wait-AppState -Ui $ui -State 'problem', 'nothing_built')[-1].state | Should -Be 'nothing_built'
+        @(Wait-AppState -Ui $ui -State 'problem', 'nothing_built')[-1].state | Should -Be 'nothing_built'
     }
     It 'unit: only a run past its limit is ended, only under -App, and only an action data gives a limit' {
         $sleeper = { $p = [System.Diagnostics.ProcessStartInfo]::new($Pwsh); $p.UseShellExecute = $false; $p.RedirectStandardOutput = $true; foreach ($a in '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120') { $p.ArgumentList.Add($a) }; [System.Diagnostics.Process]::Start($p) }

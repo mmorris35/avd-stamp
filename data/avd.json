@@ -216,6 +216,40 @@
     "signer_organization": "Microsoft Corporation",
     "signer_source": "The O= field of the Authenticode signer certificate subject of both MSIs (Get-AuthenticodeSignature: Status Valid, SignerCertificate.Subject); the script refuses an MSI that is not Valid or not signed by this organisation, before the registration token is used."
   },
+  "built": {
+    "comment": "What modules/avd builds the desktop with. The module holds none of these values itself; what stays a literal there, and why, is data/module-literals.json. A changed value here changes, or even replaces, a desktop that exists: names, network, user name, image, size and disk are not free to edit. inbound_rules stays empty: the desktop dials out and nothing listens.",
+    "source": "https://learn.microsoft.com/azure/virtual-machines/trusted-launch (secure boot, vTPM); https://learn.microsoft.com/azure/virtual-desktop/start-virtual-machine-connect; https://learn.microsoft.com/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type; https://learn.microsoft.com/azure/virtual-machines/windows/windows-desktop-multitenant-hosting-deployment (Windows_Client)",
+    "host_pool": {
+      "type": "Personal",
+      "assignment_type": "Direct",
+      "load_balancer_type": "Persistent",
+      "start_vm_on_connect": true
+    },
+    "vm": {
+      "size": "Standard_D4as_v5",
+      "image": { "publisher": "MicrosoftWindowsDesktop", "offer": "windows-11", "sku": "win11-24h2-ent" },
+      "image_version": "latest",
+      "license_type": "Windows_Client",
+      "secure_boot": true,
+      "vtpm": true,
+      "os_disk": { "caching": "ReadWrite", "storage_account_type": "Premium_LRS" },
+      "admin_username": "stampadmin",
+      "admin_password": {
+        "length": 24,
+        "special_characters": "!#$%&*()-_=+[]{}<>:?",
+        "min_lower": 1,
+        "min_upper": 1,
+        "min_numeric": 1,
+        "min_special": 1
+      }
+    },
+    "network": {
+      "address_space": ["10.60.0.0/16"],
+      "subnet_prefix": "10.60.1.0/24",
+      "inbound_rules": []
+    },
+    "logs": { "sku": "PerGB2018", "retention_days": 30 }
+  },
   "session_host": {
     "comment": "The ONE source of the session host VM's name (and so its Windows computer name and the displayName of the Entra device it registers when it joins). The root main.tf passes it to modules/avd; the plan gate and verify-clean (data/gates.json vm_name_device) look for a leftover Entra device by it; the offline fakes name their VM by it. No other file outside tests/ holds the literal. 15 characters or fewer (modules/avd vm_name validation).",
     "vm_name": "stamp-sh-0"
@@ -225,6 +259,7 @@
     "publisher": "Microsoft.Azure.ActiveDirectory",
     "type": "AADLoginForWindows",
     "type_handler_version": "1.0",
+    "auto_upgrade_minor_version": true,
     "mdm_id": "0000000a-0000-0000-c000-000000000000"
   },
   "connect_access": {
@@ -275,6 +310,7 @@
       "facts": { "licence": "whether this person has a licence for the desktop", "mfa": "whether this person has a second factor", "roles": "whether this person has an admin role" },
       "lines": {
         "plan": "plan: the desktop changes hands: two role assignments are deleted and made again, and the assigned user changes. Nothing on the desktop is deleted",
+        "plan_note": "The desktop changes hands: it will belong to the person the values file names now, and the one who has it can't open it any more. Nothing on the desktop is deleted.",
         "not_known": "move-user: not known: {fact}. Look yourself before you go on",
         "eligible_not_read": "move-user: admin roles that are only eligible are not read here",
         "same": "move-user: the desktop belongs to this person already; nothing to do",

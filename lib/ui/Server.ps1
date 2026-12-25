@@ -29,6 +29,14 @@ function Assert-UiData {
     }
 }
 
+function Set-UiPort {
+    # The port and the two texts every request is compared with.
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)][int] $Port)
+    $Session.port = $Port
+    $Session.host = "127.0.0.1:$Port"
+    $Session.origin = "http://127.0.0.1:$Port"
+}
+
 function New-UiSession {
     # One server's state. Reads the values file for state_dir only (the settings shown are read later, by the keys data names).
     param([Parameter(Mandatory)][string] $ValuesPath, [switch] $Practice, [string] $RepoRoot = (Get-RepoRoot))
@@ -341,7 +349,7 @@ function Get-UiPlanView {
     try { $values = Read-JsonFile $Session.values_path } catch { $values = @{} }
     foreach ($row in @($d.settings)) {
         $key = [string] $row.values_key
-        $value = if ($values.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace([string] $values[$key])) { [string] $values[$key] } elseif ($row.ContainsKey('default')) { [string] $row.default } else { '' }
+        $value = if ($values.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace([string] $values[$key])) { [string] $values[$key] } elseif ($row.ContainsKey('default')) { ([string] $row.default).Replace('{standard_size}', [string] (Get-StampData 'avd').built.vm.size) } else { '' }
         $settings += , ([ordered]@{ label = [string] $row.label; value = $value })
     }
     if ($null -eq $Session.plan) { return [ordered]@{ made = $false; settings = @($settings) } }
@@ -375,7 +383,7 @@ function Get-UiPlanView {
     $lost = [bool] $Session.plan.desktop_lost
     # D4: Build is offered only for a plan this page has shown. 'Shown' means that it was in an answer to the page.
     $Session.plan.shown = $true
-    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); named = @($named); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{parts}', ($parts -join [string] $d.count_and)) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
+    return [ordered]@{ made = $true; total = $items.Count; removals = @($removals); desktop_lost = $lost; warning = $(if ($lost) { [string] $d.desktop_lost_line } else { '' }); build_label = $(if ($lost) { [string] $d.desktop_lost_button } else { [string] (Get-UiData).build.button }); notes = @($Session.plan['notes'] | Where-Object { $_ }); named = @($named); line = $(if ($total -gt 0) { ([string] $d.count_line).Replace('{parts}', ($parts -join [string] $d.count_and)) } elseif ($items.Count -eq 0) { [string] $d.nothing_line } else { '' }); groups = @($groups); settings = @($settings) }
 }
 
 function Get-UiBuildView {
@@ -562,6 +570,7 @@ function Get-UiState {
         $hasButton = $d.confirm.buttons.ContainsKey($pending)
         if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
         elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
+        if ($pending -ceq 'apply' -and $null -ne $Session.plan) { $about += @($Session.plan['notes'] | Where-Object { $_ }) }   # what the plan's record says a person should know
         $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); no = [string] $(if ($d.confirm.no_buttons.ContainsKey($pending)) { $d.confirm.no_buttons[$pending] } else { $d.confirm.not_now }) }
     }
 
@@ -756,7 +765,7 @@ function Complete-UiRun {
             $record = Join-Path $Session.state_dir 'plans' "plan-$runId.json"
             if ($result -eq 'ok' -and (Test-Path -LiteralPath $record -PathType Leaf)) {
                 $plan = Read-JsonFile $record
-                $Session.plan = @{ run_id = $runId; shown = $false; desktop_lost = [bool] ($plan.ContainsKey('desktop_lost') -and $plan.desktop_lost); changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
+                $Session.plan = @{ run_id = $runId; shown = $false; notes = @($(if ($plan.ContainsKey('notes')) { $plan.notes }) | Where-Object { $_ } | ForEach-Object { [string] $_ }); desktop_lost = [bool] ($plan.ContainsKey('desktop_lost') -and $plan.desktop_lost); changes = @($(if ($plan.ContainsKey('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ } | ForEach-Object { @{ address = [string] $_.address; action = [string] $_.action } }) }
             }
         }
         'build' {
@@ -1002,9 +1011,9 @@ function Start-UiServer {
     $d = Get-UiData
     $Session.app = [bool] $App
     Lock-UiServer -Session $Session
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add("http://$($Session.host)/")
-    $listener.Start()
+    $opened = Open-LoopbackListener -First $Session.port
+    $listener = $opened.listener
+    Set-UiPort -Session $Session -Port $opened.port
     $say = { param([string] $Text) Write-UiLine -Text $Text }
     $address = New-UiAddress -Session $Session
     $open = -not $NoBrowser -and -not $App   # a program that owns the server shows the page itself
@@ -1026,7 +1035,7 @@ function Start-UiServer {
     $warned = $false
     if (-not $redirected) { try { [Console]::TreatControlCAsInput = $true } catch { Write-Debug 'no console' } }
     $pending = $null
-    $wasActive = $false
+    $told = $null
     $asked = ''
     try {
         while ($listener.IsListening) {
@@ -1035,10 +1044,11 @@ function Start-UiServer {
             Update-UiRun -Session $Session
             # A run has ended and nothing follows it: the owner hears how, in data's words (it may have no window to show it in).
             $nowActive = Test-UiRunActive -Session $Session
-            if ($wasActive -and -not $nowActive -and $null -ne $Session.last) {
+            # By the result itself, not by having seen the run: one that starts and ends within a round is told too.
+            if (-not $nowActive -and $null -ne $Session.last -and -not [object]::ReferenceEquals($Session.last, $told)) {
+                $told = $Session.last
                 Write-UiAppLine -Session $Session -Name 'ended' -Value ([ordered]@{ result = [string] $Session.last.result; sentence = [string] $d.app.ended[[string] $Session.last.result] })
             }
-            $wasActive = $nowActive
             # A question waits: the owner hears it once, for when its window is closed.
             $asks = $(if ($nowActive) { [string] (Get-UiPendingConfirm -Session $Session) } else { '' })
             if ($asks -and $asks -cne $asked) { Write-UiAppLine -Session $Session -Name 'question' -Value ([ordered]@{ sentence = [string] $d.app.question }) }
