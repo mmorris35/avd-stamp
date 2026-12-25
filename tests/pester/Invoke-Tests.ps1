@@ -1,9 +1,10 @@
 #!/usr/bin/env pwsh
 # Offline harness entry: fetches the pinned modules into tools/ (gitignored) and checks each package's SHA-512, runs the Pester suite, then PSScriptAnalyzer.
-# Usage: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 [-SkipAnalyzer] [-Path <one test file, for a quick look; CI runs them all>] [-NothingSkipped <a skipped test is a fault too>]
-param([switch] $SkipAnalyzer, [string] $ToolsDir, [string] $Path, [switch] $NothingSkipped)
+# Usage: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 [-SkipAnalyzer] [-Path <one test file, for a quick look; CI runs them all>] [-Part <k/n: one of n parts that are all files together; the first one runs the analyzer>] [-NothingSkipped <a skipped test is a fault too>]
+param([switch] $SkipAnalyzer, [string] $ToolsDir, [string] $Path, [string] $Part, [switch] $NothingSkipped)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($Path -and $Part) { throw 'either -Path or -Part, not both' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 if (-not $ToolsDir) { $ToolsDir = Join-Path $repo 'tools' 'psmodules' }
 $pins = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'requirements.psd1')
@@ -35,17 +36,25 @@ foreach ($name in $pins.Keys) {
     Write-Host "$name $($loaded.Version) (sha512 ok)"
 }
 
+. (Join-Path $PSScriptRoot 'TestRun.ps1')
+$files = @(if ($Path) { $Path } else { Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Filter '*.Tests.ps1' | ForEach-Object FullName })
+if ($Part) {
+    $all = $files.Count
+    $files = @(Get-TestPart -Files $files -Part $Part -Times (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'parts.json') -Raw | ConvertFrom-Json -AsHashtable))
+    if ($files.Count -eq 0) { throw "part $Part has no test file" }
+    Write-Host "part ${Part}: $($files.Count) of $all test files"
+    if ($Part -notlike '1/*') { $SkipAnalyzer = $true }
+}
 $config = New-PesterConfiguration
-$config.Run.Path = $(if ($Path) { $Path } else { $PSScriptRoot })
+$config.Run.Path = $files
 $config.Run.Exit = $false
 $config.Run.PassThru = $true
 $config.Output.Verbosity = 'Detailed'
 $config.TestResult.Enabled = $true
 $config.TestResult.OutputPath = (Join-Path $repo 'tools' 'pester-results.xml')
 $result = Invoke-Pester -Configuration $config
-. (Join-Path $PSScriptRoot 'TestRun.ps1')
 $failed = [int] $result.FailedCount
-$faults = @(Get-TestRunFaults -Result $result -Files $(if ($Path) { 1 } else { @(Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Filter '*.Tests.ps1').Count }) -NothingSkipped:$NothingSkipped)
+$faults = @(Get-TestRunFaults -Result $result -Files $files.Count -NothingSkipped:$NothingSkipped)
 Write-Host ("pester: {0} passed, {1} failed, {2} skipped" -f $result.PassedCount, $failed, $result.SkippedCount)
 foreach ($f in $faults) { Write-Host "pester: FAULT: $f" }
 
