@@ -69,33 +69,47 @@ function Copy-FileAccessRights {
     else { [System.IO.File]::SetUnixFileMode($To, [System.IO.File]::GetUnixFileMode($From)) }
 }
 
+$script:KeptRecords = @{}   # path of a record -> the files this run kept beside it because it could not be replaced
+
 function Write-WholeFile {
     # The text into the file, whole or not at all: beside it first, then in its place. A run that is killed in between leaves
     # the old file as it was, and nobody ever reads half of a record. On Windows a file somebody is reading can't be replaced
-    # for that moment, so it is tried again (data/files.json waits). When that doesn't help, the text is kept beside it under
-    # another name and the refusal says where: the work it records is done and can't be done again. The rights of a file that is there go over to the new one: somebody
-    # may have closed it further than its folder. What a killed run left beside it is removed by the next write.
+    # for that moment, so it is tried again (data/files.json waits). When that doesn't help, the text stays beside it under
+    # another name and the refusal says where: the work it records is done and can't be done again. This run's next write of
+    # the same record that works removes what this run kept, and only that: another run's file may hold what no record has.
+    # The rights of a file that is there go over to the new one: somebody may have closed it further than its folder.
+    # What a killed run left beside it is removed by the next write, when it is only half.
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][AllowEmptyString()][string] $Text, [AllowNull()][int[]] $Waits)
-    $new = "$Path.$PID.tmp"
-    foreach ($old in @(Get-ChildItem -Path "$([WildcardPattern]::Escape($Path)).*.tmp" -File -ErrorAction SilentlyContinue)) { if ($old.LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-1)) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue } }
+    $new = "$Path.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
+    foreach ($old in @(Get-ChildItem -Path "$([WildcardPattern]::Escape($Path)).*.tmp" -File -ErrorAction SilentlyContinue)) {
+        if ($old.LastWriteTimeUtc -ge [datetime]::UtcNow.AddHours(-1)) { continue }
+        $whole = $true
+        try { $whole = $null -ne ([System.IO.File]::ReadAllText($old.FullName) | ConvertFrom-Json -AsHashtable -ErrorAction Stop) } catch { $whole = $_.Exception -is [System.Management.Automation.MethodInvocationException] }   # can't be read: leave it
+        if (-not $whole) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
+    }
+    $kept = $null
     try {
         if (Test-Path -LiteralPath $Path -PathType Leaf) { [System.IO.File]::WriteAllText($new, ''); Copy-FileAccessRights -From $Path -To $new }   # the rights first, then the text
         [System.IO.File]::WriteAllText($new, $Text, [System.Text.UTF8Encoding]::new($false))
         for ($try = 0; ; $try++) {
-            try { [System.IO.File]::Move($new, $Path, $true); return }
+            try { [System.IO.File]::Move($new, $Path, $true); break }
             catch {
                 $ex = $_.Exception
                 while ($null -ne $ex.InnerException) { $ex = $ex.InnerException }
                 if ($ex -isnot [System.IO.IOException] -and $ex -isnot [System.UnauthorizedAccessException]) { throw }
                 if ($null -eq $Waits) { $Waits = @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries }) }   # read only when it is needed
                 if ($try -lt $Waits.Count) { Start-Sleep -Milliseconds $Waits[$try]; continue }
+                $kept = $new   # from here on nothing removes it, whatever fails next
                 $rules = Get-StampData 'files'
-                $kept = "$Path$([string] $rules.kept_ending)"
-                [System.IO.File]::Move($new, $kept, $true)
-                throw (New-Refusal 'record-not-written' ([string] $rules.not_written).Replace('{path}', $Path).Replace('{kept}', $kept).Replace('{ending}', [string] $rules.kept_ending))
+                $name = "$Path.$PID$([string] $rules.kept_ending)"
+                try { [System.IO.File]::Move($new, $name, $true); $kept = $name } catch { $null = $_ }   # that name is blocked too: it stays where it is
+                $script:KeptRecords[$Path] = @(@($script:KeptRecords[$Path]) + $kept | Where-Object { $_ } | Select-Object -Unique)
+                throw (New-Refusal 'record-not-written' ([string] $rules.not_written).Replace('{path}', $Path).Replace('{kept}', $kept).Replace('{name}', (Split-Path -Leaf $Path)).Replace('{error}', $ex.Message.TrimEnd('.')))
             }
         }
-    } finally { if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue } }
+        foreach ($mine in @($script:KeptRecords[$Path] | Where-Object { $_ })) { Remove-Item -LiteralPath $mine -Force -ErrorAction SilentlyContinue }
+        $script:KeptRecords.Remove($Path)
+    } finally { if ($null -eq $kept -and (Test-Path -LiteralPath $new)) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue } }
 }
 
 function Write-JsonFile {

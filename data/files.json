@@ -1,5 +1,5 @@
 {
-  "comment": "How the stamp puts a record in its place (lib/Common.ps1 Write-WholeFile). On Windows a file that another program holds open (a virus scanner, a sync program, the page's own read) can't be replaced for that moment. waits: tried again after these pauses, short ones first, about 30 seconds in all; many tries, because a program that reads again and again leaves only short gaps. not_written: said when none of them worked. What the run did in Azure stands, so the text is kept beside the record under kept_ending, and nothing of it is deleted.",
+  "comment": "How the stamp puts a record in its place (lib/Common.ps1 Write-WholeFile). On Windows a file that another program holds open (a virus scanner, a sync program, the page's own read) can't be replaced for that moment. waits: tried again after these pauses, short ones first, about 30 seconds in all; many tries, because a program that reads again and again leaves only short gaps. not_written: said when none of them worked. What the run did in Azure stands, so the text is kept beside the record as <record>.<number of the run><kept_ending>. Only the same run removes it, when a later write of that record worked. {error}: what the system said.",
   "schema_version": 1,
   "waits": [
     { "tries": 20, "ms": 25 },
@@ -7,5 +7,5 @@
     { "tries": 28, "ms": 1000 }
   ],
   "kept_ending": ".not-written",
-  "not_written": "refused: {path} could not be written: another program holds it open, often a virus scanner or a sync program. What this run did up to here stands. The whole record is in {kept}. Close the other program, give that file the name of the record (without the ending {ending}), then go on"
+  "not_written": "refused: {path} could not be written ({error}). Often another program holds it open, a virus scanner or a sync program; it can also be that you may not write there. What this run did up to here stands. The whole record is in {kept}. Close the other program or get the right to write, give that file the name {name}, then go on"
 }

@@ -27,7 +27,7 @@ Describe 'Write-WholeFile' {
         & $read | Should -Be $before
         $before | Should -Be $(if ($IsWindows) { 'True 1' } else { 'UserWrite, UserRead' }) -Because 'or the test proves nothing'
     }
-    It 'what a killed run left beside it goes with the next write; twin: a file of this moment may be another writer''s and stays' {
+    It 'what a killed run left beside it goes with the next write when it is half; twin: a file of this moment may be another writer''s and stays' {
         Write-JsonFile -Path $f -Value @{ a = 1 }
         Set-Content -LiteralPath "$f.111.tmp" -Value 'half'; (Get-Item -LiteralPath "$f.111.tmp").LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-2)
         Set-Content -LiteralPath "$f.222.tmp" -Value 'half'
@@ -41,11 +41,41 @@ Describe 'Write-WholeFile' {
         $e = { Write-WholeFile -Path $dir -Text 'new' -Waits @(1, 1) } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'record-not-written'
         Get-Content -LiteralPath (Join-Path $dir 'x') | Should -Be 'x'
-        Get-Content -LiteralPath "$dir.not-written" | Should -Be 'new' -Because 'the work it records is done: the text is kept'
-        $e.Exception.Message | Should -Match ([regex]::Escape("$dir.not-written"))
+        $kept = "$dir.$PID.not-written"
+        Get-Content -LiteralPath $kept | Should -Be 'new' -Because 'the work it records is done: the text is kept'
+        $e.Exception.Message | Should -Match ([regex]::Escape($kept))
+        $e.Exception.Message | Should -Not -Match '\{\w+\}'
         @(Get-ChildItem -LiteralPath $TestDrive -Filter '*.tmp').Count | Should -Be 0
-        Write-JsonFile -Path "$dir.other" -Value @{ a = 1 }
-        Test-Path -LiteralPath "$dir.not-written" | Should -BeTrue
+    }
+    It 'when the other name is blocked too, the text stays where it is, and the refusal names that file' {
+        $dir = "$f.d"; $null = New-Item -ItemType Directory -Path $dir, "$dir.$PID.not-written"
+        foreach ($d in $dir, "$dir.$PID.not-written") { Set-Content -LiteralPath (Join-Path $d 'x') -Value 'x' }
+        $e = { Write-WholeFile -Path $dir -Text '{ "a": 7 }' -Waits @(1) } | Should -Throw -PassThru
+        $e.Exception.Reason | Should -Be 'record-not-written'
+        $left = @(Get-ChildItem -LiteralPath $TestDrive -Filter "$(Split-Path -Leaf $dir).*.tmp")
+        $left.Count | Should -Be 1
+        (Read-JsonFile $left[0].FullName).a | Should -Be 7
+        $e.Exception.Message | Should -Match ([regex]::Escape($left[0].FullName))
+        # hours later another run writes that record: a whole text stays
+        Remove-Item -LiteralPath $dir -Recurse; $left[0].LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-3); $script:KeptRecords = @{}
+        Write-JsonFile -Path $dir -Value @{ a = 8 }
+        (Read-JsonFile $left[0].FullName).a | Should -Be 7
+    }
+    It 'this run removes what it kept once a later write works; twin: another run''s file stays' {
+        $null = New-Item -ItemType Directory -Path $f; Set-Content -LiteralPath (Join-Path $f 'x') -Value 'x'
+        { Write-WholeFile -Path $f -Text '{ "a": 1 }' -Waits @(1) } | Should -Throw
+        Set-Content -LiteralPath "$f.1.not-written" -Value '{ "a": 0 }'
+        Test-Path -LiteralPath "$f.$PID.not-written" | Should -BeTrue -Because 'or the test proves nothing'
+        Remove-Item -LiteralPath $f -Recurse
+        Write-JsonFile -Path $f -Value @{ a = 2 }
+        Test-Path -LiteralPath "$f.$PID.not-written" | Should -BeFalse
+        Test-Path -LiteralPath "$f.1.not-written" | Should -BeTrue
+    }
+    It 'the refusal carries what the system said' {
+        $null = New-Item -ItemType Directory -Path $f; Set-Content -LiteralPath (Join-Path $f 'x') -Value 'x'
+        $said = try { [System.IO.File]::WriteAllText("$f.t", 'x'); [System.IO.File]::Move("$f.t", $f, $true) } catch { $_.Exception.InnerException.Message.TrimEnd('.') }
+        $said | Should -Not -BeNullOrEmpty
+        ({ Write-WholeFile -Path $f -Text 'x' -Waits @(1) } | Should -Throw -PassThru).Exception.Message | Should -Match ([regex]::Escape(($said -split "'")[0].Trim()))
     }
     It 'a program that holds the file for two seconds is waited for; twin: with one second of patience it is not (Windows; elsewhere nobody can hold it)' -Skip:(-not $IsWindows) {
         Write-JsonFile -Path $f -Value @{ a = 1 }
@@ -59,7 +89,7 @@ Describe 'Write-WholeFile' {
             } finally { $null = $ps.EndInvoke($h); $ps.Dispose() }
         }
         (Read-JsonFile $f).a | Should -Be 2 -Because 'the old record is whole'
-        (Read-JsonFile "$f.not-written").a | Should -Be 3
+        (Read-JsonFile "$f.$PID.not-written").a | Should -Be 3
     }
     It 'the patience in data is about half a minute, with short pauses first' {
         $all = @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries })
