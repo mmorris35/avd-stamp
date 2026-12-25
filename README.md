@@ -355,11 +355,11 @@ The first stamped desktop was opened on 2026-12-23. [docs/first-connect.md](docs
 
 Use the desktop with a daily account that has no admin role, and an admin account only for changes. `stamp move-user -To <user name>`, signed in as the admin, gives an existing desktop to another member of the tenant:
 
-1. It checks that person: a member whose account is on, with a licence for the desktop and a second factor. An admin role asks for typed words. What can't be read is said, not guessed.
+1. It checks that person: a member whose account is on, with a licence for the desktop. An admin role asks for typed words. It also says when Entra's report shows no second factor for that person; the report can be up to 36 hours old, so that alone does not stop the move. It counts text messages and calls too, which the stamp's own sign-in rule does not accept. What can't be read is said, not guessed.
 2. It asks once and writes the values file, with the old name kept beside the new one. Nothing has changed in Azure yet.
 3. `stamp plan` shows exactly three things: two role assignments are deleted and made again, and the assigned user changes. `stamp apply` does it.
 
-Nobody may be signed in to the desktop, and no programs left open on it: Azure takes the new person only with its `force` parameter, and what that does to an open session is not known. Files of the old account stay on the desktop, in a folder the new one can't open, and the new account starts with an empty desktop. The way back is the same command with the old name. Not run on a live desktop yet; the assignment itself was rehearsed on 2026-12-24.
+Nobody may be signed in to the desktop, and no programs left open on it: Azure takes the new person only with its `force` parameter, and what that does to an open session is not known. Files of the old account stay on the desktop, in a folder the new one can't open, and the new account starts with an empty desktop. The way back is the same command with the old name. An account that was only renamed in Entra is not handled here: the command sees the same account and does nothing. Not run on a live desktop yet; the assignment itself was rehearsed on 2026-12-24.
 
 ## Putting a program on the desktop
 

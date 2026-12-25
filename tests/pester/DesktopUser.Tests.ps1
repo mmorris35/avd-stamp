@@ -81,7 +81,6 @@ Describe 'what stops it' {
         @{ why = 'a guest'; to = ''; edit = { param($s) $s.directory_users[0].userType = 'Guest' }; refusal = 'desktop-user-guest' }
         @{ why = 'an account that is off'; to = ''; edit = { param($s) $s.directory_users[0].accountEnabled = $false }; refusal = 'move-user-off' }
         @{ why = 'no licence for the desktop'; to = ''; edit = { param($s) $s.directory_users[0].licences = @('41781fb2-bc02-4b7c-bd55-b576c07bb09d') }; refusal = 'move-user-not-ready' }
-        @{ why = 'no second factor'; to = ''; edit = { param($s) $s.directory_users[0].mfa = $false }; refusal = 'move-user-not-ready' }
         @{ why = 'an admin role, and no typed words'; to = ''; edit = { param($s) $s.directory_users[0].admin_roles = @('User Administrator') }; refusal = 'confirm-phrase-mismatch' }
         @{ why = 'somebody left programs open'; to = ''; edit = { param($s) $s.user_sessions = @('Disconnected') }; refusal = 'desktop-user-session' }
         @{ why = 'the sessions can''t be read'; to = ''; edit = { param($s) $s.user_sessions_throw = $true }; refusal = 'desktop-user-unread' }
@@ -94,13 +93,24 @@ Describe 'what stops it' {
         Get-Why | Should -Be $refusal
         Get-Content -LiteralPath $w.values -Raw | Should -BeExactly $Clean
     }
-    It 'no licence, no second factor and an admin role: both missing things in one answer, and no question before it' {
+    It 'no licence, no second factor and an admin role: both things in one answer, and no question before it' {
         Edit-FakeState { param($s) $s.directory_users[0].licences = @(); $s.directory_users[0].mfa = $false; $s.directory_users[0].admin_roles = @('User Administrator') }
         $r = Move-To
         $r.exit | Should -Be 2
         $flat = $r.output -replace '\s+', ' '
-        $flat | Should -Match 'No licence for the desktop: .* No second factor: '
+        $flat | Should -Match 'No licence for the desktop: .* The report shows no second factor for this person\. It can be up to 36 hours old'
         $flat | Should -Not -Match 'has an admin role|will belong to the person'
+    }
+    It 'no second factor in the report is said and does not stop it' {
+        Edit-FakeState { param($s) $s.directory_users[0].mfa = $false }
+        $r = Move-To
+        $r.exit | Should -Be 0 -Because $r.output
+        ($r.output -replace '\s+', ' ') | Should -Match 'move-user: The report shows no second factor for this person'
+    }
+    It 'a person who is only in groups is not asked about admin roles, and the roles were read' {
+        $r = Move-To
+        $r.exit | Should -Be 0 -Because $r.output
+        $r.output | Should -Not -Match 'not known|has an admin role|second factor'
     }
     It 'a second factor that can''t be read is said and does not stop it' {
         Edit-FakeState { param($s) $s.directory_users[0].mfa = 'unread' }

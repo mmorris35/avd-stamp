@@ -916,8 +916,12 @@ function Invoke-FakeBootstrapRequest {
             return [pscustomobject]@{ id = $u.id; isMfaRegistered = [bool] $u.mfa }
         }
         "^GET $G/users/([^/]+)/transitiveMemberOf/microsoft\.graph\.directoryRole$" {
+            throw (New-Refusal 'bad-request' 'refused: 400: an OData cast needs ConsistencyLevel: eventual and $count')
+        }
+        "^GET $G/users/([^/]+)/transitiveMemberOf$" {
+            # Everybody is in a group; a role stands beside it, told apart by @odata.type only.
             $u = @($s.directory_users | Where-Object { $_.id -ceq $Matches[1] })[0]
-            return (& $out @($u.admin_roles | ForEach-Object { [ordered]@{ id = 'r'; displayName = $_ } }))
+            return (& $out @(@([pscustomobject]@{ '@odata.type' = '#microsoft.graph.group'; id = 'g'; displayName = 'Everybody' }) + @($u.admin_roles | ForEach-Object { [pscustomobject]@{ '@odata.type' = '#microsoft.graph.directoryRole'; id = 'r'; displayName = $_ } })))
         }
         "^GET $G/applications$" {
             # A LIST: every keyCredentials row comes back with key null (Learn, keyCredential: key is returned only for a single object).

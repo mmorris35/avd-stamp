@@ -112,8 +112,8 @@ function Read-AdminFact {
 function Assert-NewDesktopUserReady {
     <#
       .SYNOPSIS
-      What the new person needs before the desktop is theirs: a licence for the desktop and a second factor, both read before
-      anything is said, each with its fix. An admin role then asks for typed words. A read that failed is said and goes on:
+      What the new person needs before the desktop is theirs: a licence for the desktop, or it refuses, and a second factor,
+      which is only said (the report is up to 36 hours old). Both are read before anything is said. An admin role then asks for typed words. A read that failed is said and goes on:
       "not known" is not "missing".
     #>
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $User)
@@ -134,13 +134,17 @@ function Assert-NewDesktopUserReady {
 
     $mfa = Read-AdminFact -Client $Client -Url "$g/reports/authenticationMethods/userRegistrationDetails/$id"
     if ($null -eq $mfa -or $null -eq (Get-LiveField $mfa.value 'isMfaRegistered')) { & $say 'mfa' }
-    elseif ((Get-LiveField $mfa.value 'isMfaRegistered') -ne $true) { $missing += [string] $rules.missing.mfa }
-    # Everything that is missing in one answer, before any question: nobody mends one thing and then stops at the next.
+    elseif ((Get-LiveField $mfa.value 'isMfaRegistered') -ne $true) {
+        # The report can be more than a day old, so "no" is said and never stops the move by itself.
+        if ($missing.Count -gt 0) { $missing += [string] $rules.missing.mfa } else { Write-StampLog "move-user: $([string] $rules.missing.mfa)" }
+    }
+    # Everything there is to mend in one answer, before any question: nobody mends one thing and then stops at the next.
     if ($missing.Count -gt 0) { throw (New-Refusal 'move-user-not-ready' ([string] $rules.refusals.not_ready).Replace('{missing}', ($missing -join ' '))) }
 
-    $roles = Read-AdminFact -Client $Client -Url "$g/users/$id/transitiveMemberOf/microsoft.graph.directoryRole?`$select=id,displayName" -List
-    if ($null -eq $roles) { & $say 'roles' }
-    elseif (@($roles.value).Count -gt 0) { Confirm-TypedPhrase -Name ([string] $rules.admin_phrase) | Out-Null }
+    # Groups and roles together, sorted here: a request for the roles alone needs a header this client does not send.
+    $memberOf = Read-AdminFact -Client $Client -Url "$g/users/$id/transitiveMemberOf" -List
+    if ($null -eq $memberOf) { & $say 'roles' }
+    elseif (@(@($memberOf.value) | Where-Object { [string] (Get-LiveField $_ '@odata.type') -ceq [string] $rules.role_type }).Count -gt 0) { Confirm-TypedPhrase -Name ([string] $rules.admin_phrase) | Out-Null }
     Write-StampLog ([string] $rules.lines.eligible_not_read)
 }
 

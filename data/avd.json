@@ -260,13 +260,14 @@
     "takeover": {
       "comment": "Giving the desktop to another person (stamp move-user, lib/DesktopUser.ps1). Azure refuses another user for a session host that has one unless the request carries force=true: rehearsed on a throwaway pool, 2026-12-24 (HTTP 400 without it, taken with it). What force does to an open session is not known, so nobody may have one. record_key: kept in the plan record and, after an apply, in the current record: once a desktop has changed hands the parameter stays, because taking it away would be a change of its own. The assignment is applied first, as a stage of its own.",
       "learn": "https://learn.microsoft.com/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type (Reassign a personal desktop: PATCH with force=true) and https://learn.microsoft.com/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (force)",
-      "facts_learn": "https://learn.microsoft.com/graph/api/user-list-licensedetails?view=graph-rest-1.0 ; https://learn.microsoft.com/graph/api/userregistrationdetails-get?view=graph-rest-1.0 (isMfaRegistered; AuditLog.Read.All) ; https://learn.microsoft.com/graph/api/user-list-transitivememberof?view=graph-rest-1.0",
+      "facts_learn": "https://learn.microsoft.com/graph/api/user-list-licensedetails?view=graph-rest-1.0 ; https://learn.microsoft.com/graph/api/userregistrationdetails-get?view=graph-rest-1.0 (isMfaRegistered; AuditLog.Read.All) ; https://learn.microsoft.com/entra/identity/authentication/howto-authentication-methods-activity (Limitations: a latency of up to 36 hours) ; https://learn.microsoft.com/graph/api/user-list-transitivememberof?view=graph-rest-1.0 (an OData cast needs ConsistencyLevel: eventual and $count, so none is used)",
       "terraform_variable": "desktop_user_takeover",
       "record_key": "desktop_user_takeover",
       "assign_address": "module.avd.azapi_resource_action.assign_desktop_user[0]",
       "machine_address": "module.avd.azurerm_windows_virtual_machine.session_host",
       "stage": "desktop-user",
       "stage_reason": "the desktop's user first: when Azure refuses it, both roles are still the old person's",
+      "role_type": "#microsoft.graph.directoryRole",
       "licence_plan": "WIN10_PRO_ENT_SUB",
       "phrase": "move_user",
       "admin_phrase": "move_user_admin",
@@ -281,7 +282,7 @@
       },
       "missing": {
         "licence": "No licence for the desktop: give one in the Microsoft 365 admin center (the README lists which ones count) and wait some minutes.",
-        "mfa": "No second factor: they sign in once at https://aka.ms/mfasetup and add one."
+        "mfa": "The report shows no second factor for this person. It can be up to 36 hours old. If they have none: they sign in once at https://aka.ms/mfasetup and add one."
       },
       "refusals": {
         "name": "refused: give the new person's user name with -To, for example -To person@example.com. Exact value as it stands in Entra; never a guess",
