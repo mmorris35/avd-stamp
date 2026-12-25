@@ -18,6 +18,24 @@ function Get-RepoRoot {
     return (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 }
 
+function Get-StampCommit {
+    # The commit this copy of Stamp stands on, 12 characters, read from .git without starting git; '' when that is not known
+    # (a copy without .git, a worktree). It says nothing about files somebody changed since.
+    param([string] $Root = (Get-RepoRoot))
+    try {
+        $git = Join-Path $Root '.git'
+        $head = ([System.IO.File]::ReadAllText((Join-Path $git 'HEAD'))).Trim()
+        if ($head -match '^ref: (refs/[A-Za-z0-9._/-]+)$') {
+            $ref = $Matches[1]
+            $loose = Join-Path $git $ref
+            if (Test-Path -LiteralPath $loose -PathType Leaf) { $head = ([System.IO.File]::ReadAllText($loose)).Trim() }
+            else { $head = [string] (@(Get-Content -LiteralPath (Join-Path $git 'packed-refs') | Where-Object { $_ -cmatch "^[0-9a-f]{40} $([regex]::Escape($ref))$" })[0] -split ' ')[0] }
+        }
+        if ($head -cmatch '^[0-9a-f]{40}$') { return $head.Substring(0, 12) }
+    } catch { Write-Verbose 'no commit to read' }
+    return ''
+}
+
 function Read-JsonFile {
     param([Parameter(Mandatory)][string] $Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
