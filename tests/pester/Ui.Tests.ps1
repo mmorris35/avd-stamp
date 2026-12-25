@@ -16,7 +16,7 @@ BeforeAll {
         $si.WorkingDirectory = $Root
         foreach ($a in @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Root 'ui.ps1'), '-Offline') + @($(if (-not $Window) { '-NoBrowser' }))) { $si.ArgumentList.Add($a) }
         $si.Environment['STAMP_FAKE_EVENT_DELAY_MS'] = [string] $DelayMs
-        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR', 'AZURE_CONFIG_DIR') { $null = $si.Environment.Remove($k) }   # the last one is set on GitHub's Windows runner, and there the page offers no sign-out
         $p = [System.Diagnostics.Process]::new(); $p.StartInfo = $si
         $null = $p.Start()
         $handler = [System.Net.Http.HttpClientHandler]::new(); $handler.AllowAutoRedirect = $false; $handler.UseCookies = $false; $handler.UseProxy = $false
@@ -315,7 +315,7 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
         $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true; $si.WorkingDirectory = $RepoRoot
         foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $RepoRoot 'ui.ps1'), '-Offline') { $si.ArgumentList.Add($a) }
-        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR', 'AZURE_CONFIG_DIR') { $null = $si.Environment.Remove($k) }   # the last one is set on GitHub's Windows runner, and there the page offers no sign-out
         $p = [System.Diagnostics.Process]::Start($si)
         $lines = [System.Collections.Generic.List[string]]::new()
         $read = @{ task = $p.StandardOutput.ReadLineAsync() }

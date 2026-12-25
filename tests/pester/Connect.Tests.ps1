@@ -653,20 +653,24 @@ Describe 'B1: stamp signin' {
         } finally { $env:AZURE_CONFIG_DIR = $saved }
     }
     It 'after a sign-out: status, stop and connect go on, and nothing opens a sign-in; twin: a change is refused by name' {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
-        $r = Invoke-Stamp -Verb signout -Values $w.values -Typed @('')
-        $r.exit | Should -Be 0 -Because $r.output
-        $r.output | Should -Match 'Windows App still remembers you'
-        $r.output | Should -Match 'the desktop stays on'
-        Get-Calls | Should -Contain 'az account clear'
-        (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb stop -Values $w.values -Typed @('yes')).exit | Should -Be 0
-        (Invoke-Stamp -Verb connect -Values $w.values).exit | Should -Be 0
-        @(Get-Calls | Where-Object { $_ -like 'az login*' }).Count | Should -Be 0
-        (Invoke-Stamp -Verb workstation -Values $w.values).exit | Should -Be 2
-        (Get-LatestReadback $w).refusal | Should -Be 'operator-not-signed-in'
+        $saved = $env:AZURE_CONFIG_DIR   # set on GitHub's Windows runner: there the stamp would refuse to sign out
+        try {
+            $env:AZURE_CONFIG_DIR = $null
+            $w = New-TestWorld
+            (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+            (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
+            $r = Invoke-Stamp -Verb signout -Values $w.values -Typed @('')
+            $r.exit | Should -Be 0 -Because $r.output
+            $r.output | Should -Match 'Windows App still remembers you'
+            $r.output | Should -Match 'the desktop stays on'
+            Get-Calls | Should -Contain 'az account clear'
+            (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
+            (Invoke-Stamp -Verb stop -Values $w.values -Typed @('yes')).exit | Should -Be 0
+            (Invoke-Stamp -Verb connect -Values $w.values).exit | Should -Be 0
+            @(Get-Calls | Where-Object { $_ -like 'az login*' }).Count | Should -Be 0
+            (Invoke-Stamp -Verb workstation -Values $w.values).exit | Should -Be 2
+            (Get-LatestReadback $w).refusal | Should -Be 'operator-not-signed-in'
+        } finally { $env:AZURE_CONFIG_DIR = $saved }
     }
     It 'signin is the only place a sign-in is started: no other file holds az login arguments, and no text says the stamp never signs in' {
         $files = Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'lib') -Recurse -Filter '*.ps1'
