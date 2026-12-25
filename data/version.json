@@ -1,0 +1,5 @@
+{
+  "comment": "The version of this stamp: the one place. Three numbers. The page compares the latest release's tag with it (data/ui.json update).",
+  "schema_version": 1,
+  "version": "0.1.0"
+}

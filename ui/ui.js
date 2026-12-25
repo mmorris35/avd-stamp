@@ -92,6 +92,19 @@
     if (S.button) { var b = button(S.button.label, 'primary big', function () { act(S.button); }); b.id = 'main'; wrap.appendChild(forAction(b, S.button.action)); }
   }
 
+  function drawUpdate() {
+    // The line about a new version and its one button: both from the server (data/ui.json update); the page decides nothing.
+    var u = $('update');
+    if (!changed('update', S.update)) { return; }
+    u.replaceChildren();
+    u.hidden = !S.update;
+    if (!S.update) { return; }
+    u.appendChild(el('span', '', S.update.line + ' '));
+    var b = button(S.update.button, '', function () { post('/api/release', {}); });
+    b.id = 'release';
+    u.appendChild(b);
+  }
+
   function drawProblem() {
     var p = $('problem');
     if (!changed('problem', S.problem)) { return; }
@@ -351,7 +364,7 @@
     // stays on the screen they chose, and the main button says where to go next.
     if (S.state !== lastState) { if (S.screen && (lastState === null || S.running)) { screen = S.screen; } lastState = S.state; }
     if (!screen) { screen = S.screen || S.screens[0].id; }
-    drawTop(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); placeConfirm(); drawLog();
+    drawTop(); drawUpdate(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); placeConfirm(); drawLog();
   }
 
   function timedRead() {

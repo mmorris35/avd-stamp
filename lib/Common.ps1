@@ -38,6 +38,19 @@ function Write-JsonFile {
     [System.IO.File]::WriteAllText($Path, $json + "`n", [System.Text.UTF8Encoding]::new($false))
 }
 
+function Read-NewVersionRecord {
+    # What the last look for a new version wrote into the state folder (stamp new-version, lib/clients/Releases.ps1):
+    # @{ looked_utc (datetime, UTC); tag (text as GitHub wrote it, unchecked) }, or $null when there is none that can be read.
+    # The ONE reader: the verb asks it how old the last look is, the page what it saw.
+    param([Parameter(Mandatory)][string] $StateDir)
+    $path = Join-Path $StateDir ([string] (Get-StampData 'live-clients').releases.record_file)
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    try {
+        $j = Read-JsonFile $path
+        return @{ looked_utc = ([datetime] $j.looked_utc).ToUniversalTime(); tag = [string] $j.tag }
+    } catch { return $null }
+}
+
 function Get-StampData {
     # Loads one data file from data/ by its base name (for example 'profiles').
     param([Parameter(Mandatory)][string] $Name)

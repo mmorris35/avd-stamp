@@ -4,7 +4,7 @@
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
   stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | new-version
   workstation puts the desktop's Entra device into the stamp's device group (the operator's sign-in) and assigns the stamp's
   Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
@@ -25,6 +25,8 @@
   A progress file that cannot be written is a warning, never a stop. Without the switch nothing changes.
   apply -ExpectPlan <run id> refuses plan-not-shown when the newest plan on file is another one (the page passes the plan it
   has shown). status -Timed is a timed read: no run bundle, and only the newest status read-back is kept.
+  new-version asks GitHub for the tag of the latest release, at most once a day and with no sign-in, and writes it into the
+  state folder for the page (lib/clients/Releases.ps1).
   Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb.
 #>
 [CmdletBinding()]
@@ -69,7 +71,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'new-version')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -303,6 +305,10 @@ function Invoke-StampVerb {
         }
         'app' {
             $Readback.tenant_id = Invoke-StampApp -Clients $Clients -V $V -Current $current -MsiPath ([string] $App['msi']) -Sha256 ([string] $App['sha256']) -Remove:([bool] $App['remove']) -Account $account -StateDir $stateDir
+        }
+        'new-version' {
+            # The page's daily look (data/ui.json update): one GET with no token and no sign-in, once a day at most.
+            Invoke-NewVersionLook -Releases $Clients.releases -StateDir $stateDir | Out-Null
         }
         'verify-clean' {
             # J7 check 5 (lib/undo/Undo.ps1): polled listings, break-glass named as kept, an error never read as empty.

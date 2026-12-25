@@ -45,7 +45,8 @@
         "start",
         "stop",
         "workstation",
-        "app"
+        "app",
+        "new-version"
       ]
     },
     "clients": {
