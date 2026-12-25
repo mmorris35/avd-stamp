@@ -43,6 +43,7 @@ Describe 'what the review covers' {
         $settings = @(foreach ($name in $Rules.covered) { (Get-CoveredSettings -Name $name).settings.Keys })
         $settings.Count | Should -BeGreaterThan 500
         @(Get-ReviewEntryProblems -Record $Record -Settings $settings) | Should -BeNullOrEmpty
+        foreach ($n in @($Record.recommended_not_done)) { $n.what | Should -Not -BeNullOrEmpty; $n.learn | Should -Match '^https://learn\.microsoft\.com/' }
     }
     It 'twins: a new value, a value that is gone, an entry that holds nothing and a security entry without a page are all found' {
         $rec = @{ entries = @(@{ path = 'a.b'; settings = 2; kind = 'working'; why = 'x' }, @{ path = 'a.b.c'; settings = 1; kind = 'security'; learn = 'https://x'; found = 'y' }) }
