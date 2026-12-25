@@ -961,7 +961,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $hex = { param([string] $c) $c.TrimStart('#') }
         $app = Start-App
         $line = Wait-AppLog -App $app -Pattern '^look: ground='
-        $line | Should -Be ("look: ground=$(& $hex $l.ground) ink=$(& $hex $l.ink) sentence=$([int] $l.sentence_px) button=$([int] $l.button_px) main=$(& $hex $l.accent)/$(& $hex $l.accent_ink) second=$(& $hex $l.ground)/$(& $hex $l.accent) highcontrast=False")
+        $line | Should -Be ("look: ground=$(& $hex $l.ground) ink=$(& $hex $l.ink) sentence=$([int] $l.sentence_px) button=$([int] $l.button_px) main=$(& $hex $l.accent)/$(& $hex $l.accent_ink) second=$(& $hex $l.ground)/$(& $hex $l.accent) highcontrast=False text=$([int] $l.text_px) details=$([int] $l.text_px)/$(& $hex $l.ground)")
         Stop-Apps
         $standin = New-StandIn -Name 'look'
         $file = Join-Path $standin.Dir 'data' 'ui.json'
@@ -970,7 +970,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $changed | Should -Not -Be $text
         Set-Content -LiteralPath $file -Value $changed
         $other = Start-App -Stamp $standin.Dir
-        (Wait-AppLog -App $other -Pattern '^look: ground=') | Should -Match '^look: ground=fff0f0 .* sentence=30 .* main=205020/ffffff second=fff0f0/205020 '
+        (Wait-AppLog -App $other -Pattern '^look: ground=') | Should -Match '^look: ground=fff0f0 .* sentence=30 .* main=205020/ffffff second=fff0f0/205020 .* details=18/fff0f0$'
     }
 
     It 'O4: the refusal state-dir-not-full is shown on the screen "ended" in data''s words' {

@@ -184,9 +184,12 @@ internal sealed class Look
 
     public static string Hex(Color c) => $"{c.R:x2}{c.G:x2}{c.B:x2}";
 
+    /// <summary>A font's size in the page's pixels (96 to the inch).</summary>
+    public static string Pixels(Font f) => (f.SizeInPoints * 96f / 72f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>What the live controls say, for the log and its tests: read back, not repeated from data.</summary>
     public string ReadBack(Control ground, Control sentence, Button main, Button? second) =>
-        $"ground={Hex(ground.BackColor)} ink={Hex(sentence.ForeColor)} sentence={sentence.Font.SizeInPoints * 96f / 72f:0.#} " +
-        $"button={main.Font.SizeInPoints * 96f / 72f:0.#} main={Hex(main.BackColor)}/{Hex(main.ForeColor)} " +
+        $"ground={Hex(ground.BackColor)} ink={Hex(sentence.ForeColor)} sentence={Pixels(sentence.Font)} " +
+        $"button={Pixels(main.Font)} main={Hex(main.BackColor)}/{Hex(main.ForeColor)} " +
         (second == null ? "" : $"second={Hex(second.BackColor)}/{Hex(second.ForeColor)} ") + $"highcontrast={Plain}";
 }

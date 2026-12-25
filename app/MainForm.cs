@@ -95,6 +95,7 @@ internal sealed class MainForm : Form
         look.Paint(message);
         foreach (var l in new Label[] { second, third, fourth }) { l.Font = look.TextFont; }
         sentence.Font = look.SentenceFont;
+        detailsBox.Font = look.TextFont; look.Paint(detailsBox);   // the server's lines are text of this window too
         look.Dress(first, true); look.Dress(other, false);
         if (!look.Plain) { fourth.LinkColor = look.Accent; fourth.ActiveLinkColor = look.Accent; fourth.VisitedLinkColor = look.Accent; }
         // P2: the README's address is a link. It opens in the normal browser, https only, and the address is data's.
@@ -120,7 +121,7 @@ internal sealed class MainForm : Form
         // B2: with no values file known, the plain window with two buttons.
         if (settings.Values is { Length: > 0 } path && File.Exists(path)) { StartServer(false); } else { Show(Screen.Start); }
         Log.Write("window shown");
-        Log.Write("look: " + look.ReadBack(message, sentence, first, other));
+        Log.Write("look: " + look.ReadBack(message, sentence, first, other) + $" text={Look.Pixels(second.Font)} details={Look.Pixels(detailsBox.Font)}/{Look.Hex(detailsBox.BackColor)}");
     }
 
     /// <summary>Data's word for close goes to the server; the app remembers why it waits for the answer, and since when.</summary>
