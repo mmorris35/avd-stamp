@@ -8,6 +8,7 @@ BeforeAll {
     $script:Rules = Get-StampData 'workstation'
     $script:Avd = Get-StampData 'avd'
     $script:Intune = Get-StampData 'intune'
+    $script:PolicyCount = @(Get-StampDisplayNames | Where-Object { $_.kind -in 'intune-compliance', 'intune-catalog' }).Count   # the stamp's Intune policies, from data
     $script:ApplyTyped = @($Typed.apply)
     $script:UndoTyped = @([string] (Get-StampData 'confirmations').phrases.undo)
     $script:VmName = [string] $script:Avd.session_host.vm_name
@@ -141,11 +142,11 @@ Describe 'B: every device redirection is named, not left to a default' {
 Describe 'A: the VM in its group, and its policies on it' {
     Context 'apply ends with the workstation step' {
         BeforeAll { $script:w = New-TestWorld; $script:r = Invoke-PlanApply $w }
-        It 'A1, A3, A4: the group holds the VM, by its directory object id, and four policies are assigned and read back' {
+        It 'A1, A3, A4: the group holds the VM, by its directory object id, and every policy is assigned and read back' {
             $r.apply.exit | Should -Be 0 -Because $r.apply.output
             Get-DeviceGroupMembers | Should -Be @($DeviceObjectId)
-            Get-AssignedCount | Should -Be 4
-            (Get-LatestReadback $w).counts.intune_policies_assigned | Should -Be 4
+            Get-AssignedCount | Should -Be $PolicyCount
+            (Get-LatestReadback $w).counts.intune_policies_assigned | Should -Be $PolicyCount
             (Get-LatestReadback $w).counts.intune_policies_not_ok | Should -Be 0
             $r.apply.output | Should -Match ([regex]::Escape($Rules.lines.done))
         }
@@ -193,13 +194,13 @@ Describe 'A: the VM in its group, and its policies on it' {
             $r2 = Invoke-PlanApply $w
             $r2.apply.exit | Should -Be 0 -Because $r2.apply.output
             @(Get-CallsSince $n | Where-Object { $_ -like 'POST groups/*' -or $_ -like 'POST deviceManagement/*' }).Count | Should -Be 0
-            Get-AssignedCount | Should -Be 4
+            Get-AssignedCount | Should -Be $PolicyCount
             (Get-Record $w)[[string] $Rules.record_key] | Should -BeTrue
         }
         It 'status: the policies row says they are on this desktop' {
             (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
             (Get-CardRow $w 'policies').value | Should -Be 'on'
-            (Get-CardRow $w 'policies').text | Should -Be 'On this desktop (4 of 4)'
+            (Get-CardRow $w 'policies').text | Should -Be "On this desktop ($PolicyCount of $PolicyCount)"
         }
         It 'A5: undo after it removes the assignments as before, and the record is gone' {
             $u = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
@@ -207,7 +208,7 @@ Describe 'A: the VM in its group, and its policies on it' {
             $s = Read-FakeState
             @($s.compliance_policies).Count | Should -Be 0
             @($s.configuration_policies).Count | Should -Be 0
-            @(Get-Calls | Where-Object { $_ -like 'POST deviceManagement/*/assign 0' }).Count | Should -Be 4
+            @(Get-Calls | Where-Object { $_ -like 'POST deviceManagement/*/assign 0' }).Count | Should -Be $PolicyCount
             Test-Path -LiteralPath (Join-Path $w.state 'current.json') | Should -BeFalse
         }
     }
@@ -251,8 +252,24 @@ Describe 'A: the VM in its group, and its policies on it' {
         Edit-FakeState { param($s) $s.device_hidden_reads = 0 }
         $later = Invoke-Stamp -Verb workstation -Values $w.values
         $later.exit | Should -Be 0 -Because $later.output
-        Get-AssignedCount | Should -Be 4
+        Get-AssignedCount | Should -Be $PolicyCount
         (Get-Record $w)[[string] $Rules.record_key] | Should -BeTrue
+    }
+    It 'a policy that Intune does not list: refused by name, nothing assigned or recorded; twin: one that is only late is waited for' {
+        $w = New-StampedWorld
+        $rule = "stamp: $($Intune.updates.display_name)"
+        foreach ($c in @(@{ reads = 1000; exit = 2 }, @{ reads = 2; exit = 0 })) {
+            Edit-FakeState { param($s) $s['compliance_hidden'] = @{ name = $rule; reads = $c.reads }; foreach ($p in @($s.compliance_policies) + @($s.configuration_policies)) { $p.assignments = @() } }
+            $rec = Get-Record $w; $rec.Remove([string] $Rules.record_key); $rec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $w.state 'current.json') -Encoding utf8
+            $r = Invoke-Stamp -Verb workstation -Values $w.values
+            $r.exit | Should -Be $c.exit -Because $r.output
+            if ($c.exit -eq 2) {
+                (Get-LatestReadback $w).refusal | Should -Be 'workstation-policies-missing'
+                ($r.output -replace '\s+', ' ') | Should -Match ([regex]::Escape($rule))
+                Get-AssignedCount | Should -Be 0
+                (Get-Record $w).Contains([string] $Rules.record_key) | Should -BeFalse
+            } else { Get-AssignedCount | Should -Be $PolicyCount; (Get-Record $w)[[string] $Rules.record_key] | Should -BeTrue }
+        }
     }
     It 'A2: a leftover device with the same name: workstation-device-ambiguous, says how many, writes nothing' {
         $w = New-StampedWorld
@@ -402,11 +419,11 @@ Describe 'A6, N1: a setting that is left out is OFF on the live policy' {
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $a.exit | Should -Be 0 -Because $a.output
         $a.output | Should -Match ([regex]::Escape("$oldAddress")) # named before the typed confirmation, with the plan
-        $policies = @((Read-FakeState).compliance_policies)
+        $policies = @((Read-FakeState).compliance_policies | Where-Object { $_.displayName -ceq "stamp: $($Intune.compliance.display_name)" })
         $policies.Count | Should -Be 1
         [string] $policies[0].id | Should -Not -Be $oldId
         foreach ($k in $LeftOut) { $policies[0].Contains($k) | Should -BeFalse -Because $k }
-        Get-AssignedCount | Should -Be 4
+        Get-AssignedCount | Should -Be $PolicyCount
         $rb = Invoke-Stamp -Verb readback -Values $w.values
         $rb.exit | Should -Be 0 -Because $rb.output
     }
@@ -572,7 +589,7 @@ Describe 'Live-only lines: every live client function this change adds or calls 
         $never = New-Wire -Routes @($TokenRoute, @{ match = "GET $G/groups/$GroupId/members"; reply = (New-Reply -Body @{ value = @() }) }, @{ match = "POST $G/groups/$GroupId/members/`$ref"; reply = (New-Reply -Status 204) })
         Get-ReasonOf { Add-WorkstationDeviceToGroup -Clients (New-LiveClientsOver $never) -GroupId $GroupId -DeviceObjectId $DeviceObjectId } | Should -Match '^workstation-group-readback'
     }
-    It 'the whole step over the live clients: device read, group write, four assignments, read back, recorded' {
+    It 'the whole step over the live clients: device read, group write, the assignments, read back, recorded' {
         # The tenant's answers are the rows a fake apply made (so they equal data), served through the scripted wire.
         $w = New-TestWorld
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
@@ -601,14 +618,14 @@ Describe 'Live-only lines: every live client function this change adds or calls 
         $current = Get-Record $w
         Invoke-StampWorkstation -Clients $clients -V $v -Readback $rb -Current $current -StateDir $w.state
         $members | Should -Be @($DeviceObjectId)
-        @($wire.Calls | Where-Object { $_.method -eq 'POST' -and $_.url -like '*/assign' }).Count | Should -Be 4
+        @($wire.Calls | Where-Object { $_.method -eq 'POST' -and $_.url -like '*/assign' }).Count | Should -Be $PolicyCount
         foreach ($c in @($wire.Calls | Where-Object { $_.method -eq 'POST' -and $_.url -like '*/assign' })) {
             $body = $c.body | ConvertFrom-Json -AsHashtable
             @($body.assignments).Count | Should -Be 1
             $body.assignments[0].target.groupId | Should -Be $GroupId
             $body.assignments[0].target.'@odata.type' | Should -Be '#microsoft.graph.groupAssignmentTarget'
         }
-        $rb.counts.intune_policies_ok | Should -Be 4
+        $rb.counts.intune_policies_ok | Should -Be $PolicyCount
         $rb.counts.intune_policies_not_ok | Should -Be 0
         (Get-Record $w)[[string] $Rules.record_key] | Should -BeTrue
         # safe to run again over the same answers: no second write

@@ -133,9 +133,12 @@ function Invoke-IntuneReadback {
 
     $compliance = @($Graph.ListCompliancePolicies() | Where-Object { Test-StampPolicyName -Kind 'intune-compliance' -Name (Get-ReadbackField -Object $_ -Name 'displayName') })
     foreach ($p in $compliance) {
-        $diffs = @(foreach ($k in ($expected.Keys | Sort-Object)) { if ([string] (Get-ReadbackField -Object $p -Name $k) -ne [string] $expected[$k]) { $k } })
+        # Two compliance policies, by their exact names: the settings, and the update rule with its one value.
+        $isUpdates = [string] (Get-ReadbackField -Object $p -Name 'displayName') -ceq "$prefix$($data.updates.display_name)"
+        $wanted = $(if ($isUpdates) { @{ osMinimumVersion = [string] $data.updates.os_minimum_version } } else { $expected })
+        $diffs = @(foreach ($k in ($wanted.Keys | Sort-Object)) { if ([string] (Get-ReadbackField -Object $p -Name $k) -ne [string] $wanted[$k]) { $k } })
         $assignOk = Test-IntuneAssignments -Assignments (Get-ReadbackField -Object $p -Name 'assignments') -AssignedGroupId $AssignedGroupId -TargetType $targetType
-        $stillOn = @(foreach ($k in $leftOut) { if (-not (Test-ComplianceSettingOff -Value (Get-ReadbackField -Object $p -Name $k))) { $k } })
+        $stillOn = @(foreach ($k in $(if ($isUpdates) { @() } else { $leftOut })) { if (-not (Test-ComplianceSettingOff -Value (Get-ReadbackField -Object $p -Name $k))) { $k } })
         $ok = ($diffs.Count -eq 0) -and ($stillOn.Count -eq 0) -and $assignOk
         if ($null -ne $WrongSettings) { foreach ($k in @($diffs) + @($stillOn)) { $WrongSettings.Add([string] $k) } }
         if ($ok) { $Readback.counts.intune_policies_ok++ } else { $Readback.counts.intune_policies_not_ok++ }

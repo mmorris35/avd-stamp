@@ -177,7 +177,8 @@ Describe 'an apply that fails part way can be undone or finished (end-to-end)' {
         $before = @((Read-FakeState).stamp_objects).Count
         $u = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
         $u.exit | Should -Be 2
-        $u.output | Should -Match 'undo stopped before it removed anything\. Still in place now: 8 of 8 sign-in rules are on, and Security Defaults \(.+\) is off'
+        $n = @((Get-StampData 'ca-templates').templates.Keys | Where-Object { $_ -cne 'terms-of-use' }).Count
+        $u.output | Should -Match "undo stopped before it removed anything\. Still in place now: $n of $n sign-in rules are on, and Security Defaults \(.+\) is off"
         @((Read-FakeState).stamp_objects).Count | Should -Be $before
     }
     It 'twin: a failed re-apply after enforce keeps the enforced flag in the record' {

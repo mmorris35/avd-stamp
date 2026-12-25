@@ -29,6 +29,7 @@ export AZURE_CONFIG_DIR=~/.azure-fleet-identity   # the CLI's folder for this si
 az login --use-device-code --tenant <tenant id>   # the page must show the app "Microsoft Azure CLI" and no other (S2)
 az account set --subscription <subscription id>
 pwsh ops/fleet-identity/Invoke-FleetIdentityBootstrap.ps1 -Values /private/fleet-identity.values.json -Certificate /private/stamp-fleet-test.cer
+# after `stamp enforce` the tenant blocks this device code sign-in: leave --use-device-code out, on a machine with a browser
 # ... the section 7 proof as the identity, through the wrapper on the key host ...
 pwsh ops/fleet-identity/Invoke-FleetIdentityBootstrap.ps1 -Values /private/fleet-identity.values.json -EnableLocationPolicy
 # and, to remove everything:

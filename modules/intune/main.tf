@@ -1,4 +1,4 @@
-# Intune module (design v1m sections 5 and 6; job J6). One Windows compliance policy and the settings-catalog policies
+# Intune module (design v1m sections 5 and 6; job J6). One Windows compliance policy, one more for the Windows version (days of grace of its own), and the settings-catalog policies
 # from data/intune.json, each a microsoft/msgraph 0.6.0 msgraph_resource (docs/resources/resource.md: url, api_version,
 # body, response_export_values; exports id and output). Every Graph value comes from data; nothing is a literal here.
 #
@@ -54,6 +54,24 @@ locals {
     },
     local.compliance_values,
   )
+
+  # The update rule: one more compliance policy with one setting and days of grace of its own (data updates).
+  updates = merge(local.intune_data.updates, lookup(local.twin, "updates", {}))
+  updates_body = {
+    "@odata.type"    = local.graph.compliance.odata_type
+    displayName      = "${var.policy_prefix}: ${local.updates.display_name}"
+    description      = local.updates.description
+    osMinimumVersion = local.updates.os_minimum_version
+    scheduledActionsForRule = [{
+      "@odata.type" = local.sched.rule_odata_type
+      ruleName      = local.sched.rule_name
+      scheduledActionConfigurations = [{
+        "@odata.type"    = local.sched.item_odata_type
+        actionType       = local.sched.action_type
+        gracePeriodHours = local.updates.grace_period_hours
+      }]
+    }]
+  }
 
   # Check 3: settings-catalog policies, one deviceManagementConfigurationPolicy each; the settings and their ids are data.
   catalog_kinds     = keys(local.graph.settings_catalog.instance_types)
@@ -132,6 +150,31 @@ resource "msgraph_resource" "compliance" {
     precondition {
       condition     = length(local.compliance_bad_enum) == 0
       error_message = "compliance policy refused: value(s) outside the allowed list in data/intune.json: ${join(", ", local.compliance_bad_enum)}"
+    }
+    precondition {
+      condition     = local.target_type_ok
+      error_message = "assignment refused: target type '${local.assignment.target_type}' is not the device-group target (allowed: ${join(", ", local.assignment.allowed_target_types)}); All Devices and All Users are never a stamp target."
+    }
+  }
+}
+
+resource "msgraph_resource" "updates" {
+  url         = local.graph.compliance.url
+  api_version = local.graph.compliance.api_version
+  body        = local.updates_body
+
+  response_export_values = {
+    display_name = "displayName"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = can(regex("^10\\.0\\.[0-9]{5}\\.[0-9]{1,5}$", local.updates.os_minimum_version))
+      error_message = "update rule refused: os_minimum_version '${local.updates.os_minimum_version}' is not a full Windows version like 10.0.26100.9911 (data/intune.json updates)"
+    }
+    precondition {
+      condition     = local.updates.grace_period_hours >= 24
+      error_message = "update rule refused: without at least a day of grace (data/intune.json updates.grace_period_hours) a desktop loses its access in the moment the rule is raised"
     }
     precondition {
       condition     = local.target_type_ok

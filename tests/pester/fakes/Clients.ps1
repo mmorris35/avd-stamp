@@ -253,6 +253,7 @@ function New-FakeClients {
     # GET <item url> for a tenant singleton (for example /policies/identitySecurityDefaultsEnforcementPolicy): the object.
     $graph | Add-Member ScriptMethod GetSingleton { param($url)
         $s = Read-FakeState
+        if ($s.Contains('singleton_read_throws') -and $s.singleton_read_throws) { throw 'fake: 503 ServiceUnavailable' }
         if (-not $s.singletons.Contains($url)) { throw "fake: no singleton at $url" }
         $s.singletons[$url] }
     # PATCH <item url> with a body: 204, no content. update_singleton_ignored models a write that did not take (the restore read-back twin).
@@ -263,7 +264,14 @@ function New-FakeClients {
         if (-not $s.update_singleton_ignored) { foreach ($k in @($body.Keys)) { $s.singletons[$url][$k] = $body[$k] } }
         Save-FakeState $s }
     # GET /deviceManagement/deviceCompliancePolicies?$expand=assignments : the value array.
-    $graph | Add-Member ScriptMethod ListCompliancePolicies { @((Read-FakeState).compliance_policies) }
+    $graph | Add-Member ScriptMethod ListCompliancePolicies {
+        # compliance_hidden: @{ name; reads }: a policy that was just made is missing from the list for that many reads.
+        $s = Read-FakeState
+        if ($s.Contains('compliance_hidden') -and $null -ne $s.compliance_hidden -and [int] $s.compliance_hidden.reads -gt 0) {
+            $s.compliance_hidden.reads = [int] $s.compliance_hidden.reads - 1; Save-FakeState $s
+            return @($s.compliance_policies | Where-Object { [string] $_.displayName -cne [string] $s.compliance_hidden.name })
+        }
+        @($s.compliance_policies) }
     # GET /deviceManagement/configurationPolicies?$expand=assignments,settings : the value array.
     $graph | Add-Member ScriptMethod ListConfigurationPolicies { @((Read-FakeState).configuration_policies) }
     # The stamp's Graph objects (by name prefix), as a listing that is eventually consistent after destroy (listing_lag_polls).
@@ -517,7 +525,7 @@ function New-FakeClients {
         if ($names.Count -eq 0) { $names = @('all') }
         $before = @($s.stamp_objects)
         $a = Get-FakeTerraformAddresses -State $s
-        $identity = @($a.singleton, $a.compliance) + @($a.catalog.Values) + @($a.policies.Values) + @($a.strength)
+        $identity = @($a.singleton, $a.compliance, $a.updates) + @($a.catalog.Values) + @($a.policies.Values) + @($a.strength)
         $rows = @()
         foreach ($name in $names) {
             $scope = if ($name -eq 'identity') { $identity } else { @($s.tf_state) }
@@ -889,6 +897,8 @@ function Invoke-FakeBootstrapRequest {
     # Responses are pscustomobjects as the live client returns them; anything unexpected throws by URL.
     param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url, [AllowNull()][AllowEmptyString()][string] $BodyJson)
     $s = Read-FakeState
+    # As live: without the person's sign-in the Azure CLI has no token, and nothing is asked.
+    if ($s.signed_out) { throw (New-Refusal 'operator-not-signed-in' 'refused: the stamp is not signed in') }
     $body = if ($BodyJson) { $BodyJson | ConvertFrom-Json -AsHashtable -Depth 20 } else { $null }
     $path = ($Url -split '\?')[0]
     $query = if ($Url.Contains('?')) { [uri]::UnescapeDataString(($Url -split '\?', 2)[1]) } else { '' }
@@ -1204,6 +1214,7 @@ function Get-FakeTerraformAddresses {
         strength   = 'module.authstrength.msgraph_resource.strength'
         policies   = $policies
         compliance = (Get-FakeComplianceAddress -ProfileName $profileName)
+        updates    = 'module.intune.msgraph_resource.updates'
         catalog    = $catalog
         singleton  = 'module.tenant_singletons.msgraph_update_resource.security_defaults[0]'
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
@@ -1269,7 +1280,7 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join, $a.agent_run) + @($a.roles.Values) + @($a.assign) }
+    if ($Stage -eq 'all') { $want += @($a.compliance, $a.updates) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join, $a.agent_run) + @($a.roles.Values) + @($a.assign) }
     # The registration token: made only when the run asks for it, deleted when it is held and not asked for. agent_token_expired:
     # the service answers without a token any more, so a refresh drops it from the state (the provider's read).
     $tokenAsked = [string] $Vars['TF_VAR_agent_registration_needed'] -eq 'true'
@@ -1332,6 +1343,7 @@ function Get-FakeStampNames {
         policies   = $policies
         strength   = [ordered]@{ id = 'dddddddd-0000-0000-0000-000000000001'; displayName = [string] $strength.display_name }
         compliance = [ordered]@{ id = 'aaaaaaaa-1111-1111-1111-111111111111'; displayName = "$prefix$($intune.compliance.display_name)" }
+        updates    = [ordered]@{ id = 'aaaaaaaa-1111-1111-1111-222222222222'; displayName = "$prefix$($intune.updates.display_name)" }
         catalog    = $catalog
     }
 }
@@ -1414,6 +1426,12 @@ function Add-FakeStampDeviceObjects {
         $State.compliance_policies = @($State.compliance_policies) + @($row)
         $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $complianceId; type = 'deviceCompliancePolicy' })
     }
+    # The update rule: a second compliance policy with one setting. One that is there already is patched to data's version.
+    $rule = @($State.compliance_policies | Where-Object { $_.displayName -eq $names.updates.displayName })
+    if ($rule.Count -eq 0) {
+        $State.compliance_policies = @($State.compliance_policies) + @([ordered]@{ id = [string] $names.updates.id; '@odata.type' = $d.graph.compliance.odata_type; displayName = $names.updates.displayName; assignments = @(); osMinimumVersion = [string] $d.updates.os_minimum_version })
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = [string] $names.updates.id; type = 'deviceCompliancePolicy' })
+    } else { $rule[0]['osMinimumVersion'] = [string] $d.updates.os_minimum_version }
     # The host pool's property string, as modules/avd builds it from data.
     if (-not $State.Contains('host_pool_rdp') -or $null -eq $State.host_pool_rdp) { $State['host_pool_rdp'] = Get-FakeRdpPropertyString }
     foreach ($k in $names.catalog.Keys) {

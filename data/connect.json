@@ -84,6 +84,12 @@
       "on": { "value": "on", "text": "On" },
       "off": { "value": "off", "text": "Off: sign-in to the desktop will ask again or fail" }
     },
+    "sign_in": {
+      "comment": "A row that needs the person's own sign-in, while nobody is signed in: not a failed read, so it has a value and words of its own and never a code word. refusals: the names of the refusals that mean this.",
+      "refusals": ["operator-not-signed-in"],
+      "value": "sign-in",
+      "text": "Sign in to see this"
+    },
     "reasons": {
       "vm_missing": "no virtual machine with the stamp's tag was found in the resource group",
       "host_pool_missing": "no host pool with the stamp's tag was found in the resource group",
@@ -177,6 +183,7 @@
     "on_line": "Remote sign-in: on (Windows Cloud Login allows Microsoft Entra sign-in to the desktop)",
     "off_line": "Remote sign-in: OFF. Turn it on once per tenant: {clicks}",
     "not_checked_line": "Remote sign-in: not checked ({reason}). If the desktop asks you to sign in a second time, or the sign-in fails, turn it on: {clicks}",
+    "signed_out_line": "Remote sign-in: not looked at, because nobody is signed in",
     "clicks": "Azure portal > Microsoft Entra ID > Devices > Remote connection configuration > Windows Cloud Login > enable > Save"
   },
   "launcher": {
