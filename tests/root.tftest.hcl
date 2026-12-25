@@ -213,3 +213,26 @@ run "root_plans_with_no_vm_device_ids" {
     error_message = "every stamped policy must be report-only"
   }
 }
+
+# The size in the values file reaches the desktop; without one it is data's standard size, and one that isn't allowed refuses.
+run "root_takes_the_size_from_the_values_file" {
+  command = plan
+
+  variables {
+    vm_size = "Standard_D8as_v5"
+  }
+
+  assert {
+    condition     = module.avd.session_host_size == "Standard_D8as_v5"
+    error_message = "vm_size must reach the session host"
+  }
+}
+
+run "root_without_a_size_takes_the_standard_one" {
+  command = plan
+
+  assert {
+    condition     = module.avd.session_host_size == jsondecode(file("data/avd.json")).built.vm.size
+    error_message = "without vm_size the session host has data's standard size"
+  }
+}

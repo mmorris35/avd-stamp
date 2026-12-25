@@ -341,7 +341,7 @@ function Get-UiPlanView {
     try { $values = Read-JsonFile $Session.values_path } catch { $values = @{} }
     foreach ($row in @($d.settings)) {
         $key = [string] $row.values_key
-        $value = if ($values.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace([string] $values[$key])) { [string] $values[$key] } elseif ($row.ContainsKey('default')) { [string] $row.default } else { '' }
+        $value = if ($values.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace([string] $values[$key])) { [string] $values[$key] } elseif ($row.ContainsKey('default')) { ([string] $row.default).Replace('{standard_size}', [string] (Get-StampData 'avd').built.vm.size) } else { '' }
         $settings += , ([ordered]@{ label = [string] $row.label; value = $value })
     }
     if ($null -eq $Session.plan) { return [ordered]@{ made = $false; settings = @($settings) } }

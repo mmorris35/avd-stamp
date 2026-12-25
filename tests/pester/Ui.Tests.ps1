@@ -762,7 +762,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($s.plan.named).Count | Should -Be 0 -Because 'so many are shown by group'
         (@($s.plan.groups | ForEach-Object { [int] $_.count }) | Measure-Object -Sum).Sum | Should -Be $s.plan.total
         @($s.plan.groups | ForEach-Object { $_.label }) | Should -Be @('Desktop', 'Sign-in rules', 'Device rules')
-        @($s.plan.settings | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Region=eastus', "Desktop size=the stamp's standard size", 'Profile=personal-research')
+        @($s.plan.settings | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Region=eastus', "Desktop size=$((Get-StampData 'avd').built.vm.size), the stamp's standard size", 'Profile=personal-research')
         @((Send-Ui -Ui $ui -Path '/api/log' -NoRecord).Json.lines | Where-Object { $_ -like '--- *' })[-1] | Should -Match '^--- Making the plan, [A-Z][a-z]{2} [A-Z][a-z]{2} \d+, \d+:\d\d:\d\d( [AP]M)? ---$'
         $script:total = [int] $s.plan.total
     }

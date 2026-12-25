@@ -91,6 +91,14 @@ function Get-TerraformChangeLines {
         })
 }
 
+function Get-DesktopSizeLine {
+    # What it means when a plan changes the size of a desktop that exists (data summary.size_line), or nothing. Callers wrap in @().
+    param([AllowNull()] $Changes)
+    $rules = (Get-StampData 'terraform').summary
+    $row = @(@($Changes) | Where-Object { $null -ne $_ -and [string] (Get-ReadbackField -Object $_ -Name 'address') -ceq [string] $rules.size_address -and [string] (Get-ReadbackField -Object $_ -Name 'action') -ceq [string] $rules.action_names.update -and @(Get-ReadbackField -Object $_ -Name 'attributes') -ccontains [string] $rules.size_attribute })
+    if ($row.Count -gt 0) { [string] $rules.size_line }
+}
+
 function Get-StampVersionLine {
     # Which copy of Stamp this is, and which one built the desktop (the current record's stamp_commit).
     param([Parameter(Mandatory)][ValidateSet('version_line', 'version_apply_line')][string] $Line, [AllowNull()] $Current)

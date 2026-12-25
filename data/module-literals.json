@@ -56,6 +56,7 @@
         "modules/tenant-singletons/variables.tf | variable security_defaults_current | default | null",
         "modules/tenant-singletons/variables.tf | variable security_defaults_is_enabled | default | null",
         "variables.tf | variable intune_compliance_values | default | {}",
+        "variables.tf | variable vm_size | default | null",
         "variables.tf | variable security_defaults_current | default | null",
         "variables.tf | variable security_defaults_is_enabled | default | null",
         "variables.tf | variable vm_device_ids | default | []",

@@ -173,6 +173,7 @@ function Invoke-StampVerb {
                 $caChanges = @($(if ($plan.Contains('ca_state_changes')) { $plan.ca_state_changes } else { @() }) | Where-Object { $null -ne $_ })
                 foreach ($line in @(Get-CaStateChangeLines -Changes $caChanges)) { Write-StampLog "plan summary: $line" }
                 $Readback.counts.ca_policies_changing_state = $caChanges.Count
+                foreach ($line in @(Get-DesktopSizeLine -Changes $changes)) { Write-StampLog $line }
                 $from = if ($current) { [string] $current.mode } else { $null }
                 if ($current -and $current.profile -ne $V.profile) {
                     throw (New-Refusal 'profile-change-refused' "refused: profile '$($current.profile)' is stamped and cannot change to '$($V.profile)' without stamp undo first (design section 15.3)")
@@ -211,7 +212,7 @@ function Invoke-StampVerb {
             $summaryRules = (Get-StampData 'terraform').summary
             if ($plan.Contains('changes')) {
                 Write-StampLog "plan summary (run $($plan.run_id)): $(@($plan.changes).Count) resource change(s)"
-                foreach ($line in @(Get-TerraformChangeLines -Changes @($plan.changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
+                foreach ($line in @(Get-TerraformChangeLines -Changes @($plan.changes)) + @(Get-DesktopSizeLine -Changes @($plan.changes))) { Write-StampLog "plan summary (run $($plan.run_id)): $line" }
             } else { Write-StampLog "plan summary (run $($plan.run_id)): $([string] $summaryRules.no_change_list_line)" }
             Write-PlannedDiskNote -Plan $plan   # a desktop built without encryption at host: what turning it on does
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
