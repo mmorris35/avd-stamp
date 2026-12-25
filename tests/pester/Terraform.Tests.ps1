@@ -345,6 +345,28 @@ Describe 'check 2 (NB7, review N1): the endpoint URL and per-run token reach the
     }
 }
 
+Describe 'a size or a region that is on no list any more' {
+    It 'plan and apply refuse by name and say that the desktop goes on; undo removes it all the same: <key>' -ForEach @(
+        @{ key = 'vm_size'; value = 'Standard_Gone'; refusal = 'desktop-size-unlisted'; says = 'keeps running\. Choose another size' }
+        @{ key = 'location'; value = 'goneregion'; refusal = 'desktop-region-unlisted'; says = "keeps running\. It can't be moved" }
+    ) {
+        $w = New-TestWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
+        Set-TestValues $w @{ $key = $value }
+        foreach ($verb in 'plan', 'apply') {
+            $r = Invoke-Stamp -Verb $verb -Values $w.values -Typed @($Typed.apply)
+            $r.exit | Should -Be 2 -Because $r.output
+            (Get-LatestReadback $w).refusal | Should -Be $refusal
+            ($r.output -replace '\s+', ' ') | Should -Match $says
+        }
+        $phrases = (Get-StampData 'confirmations').phrases
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] $phrases.undo)
+        $u.exit | Should -Be 0 -Because $u.output
+        Test-Path -LiteralPath (Join-Path $w.state 'current.json') | Should -BeFalse
+    }
+}
+
 Describe 'check 3 (J7 owner N1): the plan summary names every Conditional Access policy whose state would change (unit over show -json fixtures)' {
     It 'an update from report-only to enabled is named "will re-enable"; a create and a no-op are not; the count excludes no-op' {
         $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-ca-reenable.json')

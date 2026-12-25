@@ -91,6 +91,16 @@ function Get-TerraformChangeLines {
         })
 }
 
+function Assert-SizeAndRegionListed {
+    # A size or a region of the values file that is on no list (any more): our own words, before Terraform's.
+    param([Parameter(Mandatory)][hashtable] $V)
+    $rules = (Get-StampData 'terraform').summary
+    $avd = Get-StampData 'avd'
+    $size = [string] $V['vm_size']; $region = [string] $V['location']
+    if ($size -and $size -cnotin @($avd.vm_sizes.allowed)) { throw (New-Refusal 'desktop-size-unlisted' ([string] $rules.size_unlisted).Replace('{value}', $size)) }
+    if ($region -and $region -cnotin @($avd.regions.allowed)) { throw (New-Refusal 'desktop-region-unlisted' ([string] $rules.region_unlisted).Replace('{value}', $region)) }
+}
+
 function Get-DesktopSizeLine {
     # What it means when a plan changes the size of a desktop that exists (data summary.size_line), or nothing. Callers wrap in @().
     param([AllowNull()] $Changes)

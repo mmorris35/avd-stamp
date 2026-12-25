@@ -144,6 +144,7 @@ function Invoke-StampVerb {
             # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
             $identity = Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
+            Assert-SizeAndRegionListed -V $V   # in our words, with the way out, before Terraform's
             Assert-DesktopUserPresent -V $V   # A1: the three connect keys bootstrap writes, or desktop-user-missing
             Write-RemoteSignInNote -Read (Get-RemoteSignIn -Operator $Clients.bootstrap)   # informs, never blocks
             # A6: encryption at host for this plan: the VM that exists first, then the subscription feature (lib/EncryptionAtHost.ps1).
@@ -204,6 +205,7 @@ function Invoke-StampVerb {
             } | Out-Null
         }
         'apply' {
+            Assert-SizeAndRegionListed -V $V
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null   # design 18.1 D1, before the typed confirmation
             $plan = Get-LatestPlanRecord -StateDir $stateDir
             if (-not $plan) { throw (New-Refusal 'plan-missing' 'refused: no plan on record; run stamp plan first') }
