@@ -110,7 +110,7 @@ Screenshots: Microsoft, from the Microsoft Learn documentation, [CC BY 4.0](http
 - **Conditional Access, in report-only mode:**
   - MFA through a pinned, all-multifactor authentication strength;
   - a compliant device;
-  - block legacy authentication and unknown platforms;
+  - block legacy authentication, unknown platforms and the device code sign-in (a code typed on another device, often used to trick people);
   - sign-in frequency;
   - MFA for admins on the admin portals, and terms of use if you give one;
   - sign-ins only from Autopilot Windows devices and the stamped VM.
@@ -271,7 +271,7 @@ What the desktop, the sign-in rules, the device rules and the stamp's own rights
 
 It is a gate against an accident, not against somebody who changes a setting and the review together. What you set in the values file (the compliance overrides, the size, the optional phone sign-in) is outside every review, and so is a value that is fixed in the code.
 
-**What the makers recommend and the stamp does not do today** stands in the same file under `recommended_not_done`, each with its page: Defender for Cloud and endpoint detection, time limits for idle sessions, control of which programs may run, token protection, a block of the device code sign-in, a minimum Windows version, more protection for the state account, and a way out to the internet of the desktop's own.
+**What the makers recommend and the stamp does not do today** stands in the same file under `recommended_not_done`, each with its page: Defender for Cloud and endpoint detection, time limits for idle sessions, control of which programs may run, token protection, a minimum Windows version, more protection for the state account, and a way out to the internet of the desktop's own.
 
 ### The gates, enforce, undo and the cycle (J7)
 
