@@ -275,7 +275,7 @@
   "desktop": {
     "comment": "The card stamp status wrote, row by row as the verb wrote it (label, text, time read, or no evidence and the reason). A row this page does not know shows by its own label. value_tones picks the icon and word for a row's value word; a value it does not know is shown plainly with default_tone. pass_on: the only fields of a card row the server hands to the page.",
     "about": "This is the desktop the stamp built, not the PC in front of you.",
-    "device_rules_note": "Device rules are about the stamped desktop, not the PC in front of you.",
+    "device_rules_note": "Device rules are about the stamped desktop, not the PC in front of you. If the desktop doesn't meet them, Windows on it most often needs its updates: install them there, restart it, and look again in an hour.",
     "nothing_line": "There is no desktop yet.",
     "none_yet": "The status has not been read yet.",
     "connect_web": "Open in your normal browser instead",
