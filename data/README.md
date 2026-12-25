@@ -7,8 +7,8 @@ Every file is committed, reviewed and merged like code: only a reviewed pull req
 |---|---|---|
 | profiles.json | allowed `profile` and `mode` values; `allowed_signers` per profile; `blocked_reason` on a profile that gets no signer yet | `lib/Values.ps1` (profile, mode); signer selection (`signers/Signer.ps1` `Select-Signer`) alone reads `allowed_signers` and `blocked_reason` |
 | confirmations.json | the typed confirmations (apply, undo, enforce), and the prompt texts | `lib/Confirm.ps1` |
-| freshness.json | the freshness record's maximum age in days, and the path of the committed catalog | `lib/Freshness.ps1` |
-| catalog.json | the committed catalog whose sha256 the freshness record must name | `lib/Freshness.ps1` |
+| freshness.json | the settings review's rules: which data files hold settings and which don't (with the reason), what the fingerprint leaves out, the age, the words | `lib/Freshness.ps1` |
+| settings-review.json | the settings review itself: its day, the fingerprint of each file that holds settings, and what was found for every setting | `lib/Freshness.ps1` |
 | state-firewall.json | the stamp's rule-name prefix and the between-runs network state, and how long a run waits for the data plane to answer | `lib/StateFirewall.ps1` |
 | app.json | `stamp app`: what an MSI must be, how it is packed for Intune, the parts of the Intune app that are the same for every program, the waits, the one read-only look at the desktop, every line and refusal | `lib/App.ps1`, `lib/clients/Apps.ps1`, `lib/clients/Msi.ps1`, `lib/clients/Arm.ps1` |
 | connect.json | the status card (row labels, value words, reasons), the ONE readiness rule (`connect_ready`: the three rows it uses, the accepted session host statuses, the outside-PC rule), stopping and starting (`power`: which power words mean on, off and on the way, the waits, the steps, which sessions count as open, the refusals), the remote sign-in read and its clicks, and the two address shapes `stamp connect` may open | `lib/Connect.ps1`, `lib/Power.ps1`, `lib/clients/Launcher.ps1` |

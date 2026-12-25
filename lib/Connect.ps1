@@ -210,6 +210,8 @@ function Get-StatusCard {
 
     # Stamp's own sign-in (lib/identity/Key.ps1): the certificate on this PC, no network call. It informs, and never changes connect_ready.
     $rows += , (Get-StampSignInRow -Clients $Clients -V $V -ReadUtc $clock.Now())
+    # When the settings of this copy were last checked (lib/Freshness.ps1): no network call, and it never changes connect_ready.
+    $rows += , (Get-SettingsReviewRow -Clients $Clients -V $V -ReadUtc $clock.Now())
 
     $ready = Get-ConnectReady -Rows $rows -Enforced (Test-StampEnforced -Current $Current)
     return [ordered]@{ stamped = $true; rows = @($rows); connect_ready = $ready; ids = $ids }

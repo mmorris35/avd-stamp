@@ -238,6 +238,20 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         (Get-TerraformRootVariables -Values (New-TfValues)).Contains('TF_VAR_vm_size') | Should -BeFalse
         Get-Content -LiteralPath (Join-Path $RepoRoot 'main.tf') -Raw | Should -Match '(?m)^\s*vm_size\s*=\s*var\.vm_size\s*$'
     }
+    It 'a size or a region that is on no list any more never stops a destroy: neither is passed; twin: a plan passes both' {
+        $values = New-TfValues -Changes @{ vm_size = 'Standard_Gone'; location = 'goneregion' }
+        $plan = Get-TerraformRootVariables -Values $values
+        "$($plan['TF_VAR_vm_size']) $($plan['TF_VAR_location'])" | Should -Be 'Standard_Gone goneregion'
+        $destroy = Get-TerraformRootVariables -Values $values -ForDestroy
+        $destroy.Contains('TF_VAR_vm_size') -or $destroy.Contains('TF_VAR_location') | Should -BeFalse
+        @($destroy.Keys).Count | Should -Be (@($plan.Keys).Count - 2)
+        # through the client: what the destroy's own processes get
+        $tf = New-ScriptedTerraform; $set = New-TfSet -Values $values -Terraform $tf
+        $null = $set.clients.terraform.Destroy(@([ordered]@{ name = 'all'; arguments = @('destroy', '-input=false', '-auto-approve') }))
+        @($tf.Calls | Where-Object { $_.environment.ContainsKey('TF_VAR_vm_size') -or $_.environment.ContainsKey('TF_VAR_location') }).Count | Should -Be 0
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        @($tf.Calls | Where-Object { $_.environment.ContainsKey('TF_VAR_vm_size') }).Count | Should -BeGreaterThan 0
+    }
     It 'a plan that changes the size of a desktop that exists says what that does: <case>' -ForEach @(
         @{ case = 'the size'; action = 'update'; names = @('size'); said = $true }
         @{ case = 'the size among others'; action = 'update'; names = @('encryption_at_host_enabled', 'size'); said = $true }
@@ -328,6 +342,28 @@ Describe 'check 2 (NB7, review N1): the endpoint URL and per-run token reach the
         @($lines | Where-Object { $_ -match 'terraform plan \(plan\): exit 1' }).Count | Should -Be 1
         $patterns = @((Get-StampData 'gates').bundle.forbidden_patterns)
         foreach ($p in $patterns) { @($lines | Where-Object { $_ -match $p }).Count | Should -Be 0 -Because "no log line may match the bundle pattern $p" }
+    }
+}
+
+Describe 'a size or a region that is on no list any more' {
+    It 'plan and apply refuse by name and say that the desktop goes on; undo removes it all the same: <key>' -ForEach @(
+        @{ key = 'vm_size'; value = 'Standard_Gone'; refusal = 'desktop-size-unlisted'; says = 'keeps running\. Choose another size' }
+        @{ key = 'location'; value = 'goneregion'; refusal = 'desktop-region-unlisted'; says = "keeps running\. It can't be moved" }
+    ) {
+        $w = New-TestWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
+        Set-TestValues $w @{ $key = $value }
+        foreach ($verb in 'plan', 'apply') {
+            $r = Invoke-Stamp -Verb $verb -Values $w.values -Typed @($Typed.apply)
+            $r.exit | Should -Be 2 -Because $r.output
+            (Get-LatestReadback $w).refusal | Should -Be $refusal
+            ($r.output -replace '\s+', ' ') | Should -Match $says
+        }
+        $phrases = (Get-StampData 'confirmations').phrases
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] $phrases.undo)
+        $u.exit | Should -Be 0 -Because $u.output
+        Test-Path -LiteralPath (Join-Path $w.state 'current.json') | Should -BeFalse
     }
 }
 

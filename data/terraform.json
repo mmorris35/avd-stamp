@@ -58,7 +58,7 @@
     "stage_flags_dropped": ["-auto-approve"]
   },
   "root_variables": {
-    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced, encryption_at_host_enabled, agent_registration_needed, desktop_user_takeover) arrive per call from lib/TerraformArgs.ps1, lib/Singletons.ps1, lib/EncryptionAtHost.ps1, lib/AgentRegistration.ps1 and lib/DesktopUser.ps1, not from here.",
+    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. not_for_destroy: checked against a list in data that can get shorter with an update of Stamp. Terraform checks its inputs also when it destroys, so a desktop whose size or region is no longer on the list could never be removed. A destroy goes by the state and needs neither: they are left out, and the root's own defaults stand in. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced, encryption_at_host_enabled, agent_registration_needed, desktop_user_takeover) arrive per call from lib/TerraformArgs.ps1, lib/Singletons.ps1, lib/EncryptionAtHost.ps1, lib/AgentRegistration.ps1 and lib/DesktopUser.ps1, not from here.",
     "learn": "https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_var_name",
     "variables": {
       "tenant_id": { "values_key": "tenant_id", "required": true, "kind": "string" },
@@ -70,8 +70,8 @@
       "device_group_id": { "values_key": "device_group_id", "required": true, "kind": "string" },
       "vm_device_ids": { "values_key": "vm_device_ids", "required": false, "kind": "list" },
       "resource_group_name": { "values_key": "resource_group_name", "required": true, "kind": "string" },
-      "location": { "values_key": "location", "required": false, "kind": "string" },
-      "vm_size": { "values_key": "vm_size", "required": false, "kind": "string" },
+      "location": { "values_key": "location", "required": false, "kind": "string", "not_for_destroy": true },
+      "vm_size": { "values_key": "vm_size", "required": false, "kind": "string", "not_for_destroy": true },
       "operator_user_object_id": { "values_key": "operator_user_object_id", "required": false, "kind": "string" },
       "desktop_user_object_id": { "values_key": "desktop_user_object_id", "required": true, "kind": "string" },
       "desktop_user_upn": { "values_key": "desktop_user_upn", "required": true, "kind": "string" },
@@ -105,6 +105,9 @@
     "name_left_out": "(a name that is not written here)",
     "no_name_found": "no name found: look more closely before you build",
     "attributes_line": "plan ({stage}): what changes in {address}: {names}",
+    "unlisted_comment": "stamp plan and stamp apply, before Terraform starts: a size or a region in the values file that is not on data/avd.json's lists (vm_sizes.allowed, regions.allowed). A list can get shorter with an update of Stamp, so the words say that the desktop goes on and what the ways out are. Undo and destroy never ask this (root_variables not_for_destroy).",
+    "size_unlisted": "refused: the size {value} is not on the list of sizes (data/avd.json vm_sizes.allowed). A desktop that exists keeps running. Choose another size in the values file (vm_size), or take the desktop away with stamp undo",
+    "region_unlisted": "refused: the region {value} is not on the list of regions (data/avd.json regions.allowed). A desktop that exists keeps running. It can't be moved: take it away with stamp undo and build it again in another region (location in the values file)",
     "size_comment": "A plan that changes the size of a desktop that exists says what that does. The provider turns the machine off, changes it and starts it again when it was on; it is never replaced. When Azure refuses the new size, the provider returns before it starts the machine again, and a new plan with the old size is empty, so only a start brings it back (hashicorp/azurerm v5.16.0, internal/services/compute/resources/windows_virtual_machine/r_update.go lines 399 to 440; Learn: https://learn.microsoft.com/azure/virtual-machines/sizes/resize-vm).",
     "size_address": "module.avd.azurerm_windows_virtual_machine.session_host",
     "size_attribute": "size",

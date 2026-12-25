@@ -392,7 +392,7 @@ Describe 'B2: stamp status' {
             $r.exit | Should -Be 0 -Because $r.output
             $card = Get-Card $w
             $card.stamped | Should -BeTrue
-            @($card.rows | ForEach-Object { $_.id }) | Should -Be @('power', 'desktop_ready', 'assigned', 'device_rules', 'remote_sign_in', 'redirections', 'disk', 'policies', 'stamp_sign_in')
+            @($card.rows | ForEach-Object { $_.id }) | Should -Be @('power', 'desktop_ready', 'assigned', 'device_rules', 'remote_sign_in', 'redirections', 'disk', 'policies', 'stamp_sign_in', 'settings_review')
             (Get-CardRow $w power).value | Should -Be 'running'; (Get-CardRow $w power).text | Should -Be 'Running'
             (Get-CardRow $w desktop_ready).value | Should -Be 'Available'
             (Get-CardRow $w assigned).value | Should -Be 'yours'

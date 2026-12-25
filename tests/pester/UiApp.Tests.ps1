@@ -482,8 +482,8 @@ Describe 'a sign-in is ended without the person''s browser' {
                 action = $Action; verb = [string] $a.verb; quiet = $false; view = ''; build_kind = 'build'; planned = @(); replaced = @(); process = $p; progress = (Join-Path $v.Ui 'none.jsonl')
                 out = $p.StandardOutput.ReadLineAsync(); err = $p.StandardError.ReadLineAsync(); out_done = $false; err_done = $false; answered = 0; finished = $false; clock = [System.Diagnostics.Stopwatch]::StartNew()
             }
-            $names = $(if ($IsWindows) { @{ az = 'cmd'; browser = 'PING' } } else { @{ az = 'sh'; browser = 'sleep' } })
-            $child = { param([int] $Of, [string] $Name) Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.Parent -and $_.Parent.Id -eq $Of } | Select-Object -First 1 }
+            $names = $(if ($IsWindows) { @{ az = 'cmd'; browser = 'PING' } } else { @{ az = @('sh', 'bash', 'dash'); browser = 'sleep' } })
+            $child = { param([int] $Of, [string[]] $Name) Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.Parent -and $_.Parent.Id -eq $Of } | Select-Object -First 1 }
             $until = [datetime]::UtcNow.AddSeconds(60); $az = $browser = $null
             while ([datetime]::UtcNow -lt $until -and $null -eq $browser) {
                 $az = & $child $p.Id $names.az

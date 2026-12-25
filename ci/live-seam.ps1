@@ -73,12 +73,10 @@ function Invoke-Smoke {
     $world = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-live-seam-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $world | Out-Null
     try {
-        $fresh = Join-Path $world 'freshness.json'
-        [ordered]@{ reviewed_on = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'); catalog_sha256 = (Get-FileHash -LiteralPath (Join-Path $Root 'data' 'catalog.json') -Algorithm SHA256).Hash.ToLowerInvariant(); reviewer = 'example' } | ConvertTo-Json | Set-Content -LiteralPath $fresh -Encoding utf8
         $values = Join-Path $world 'values.json'
         # Documentation values only (RFC 5737 / example ids). No client_id and no signer: the first live call must refuse at sign-in.
         [ordered]@{
-            profile = 'personal-research'; mode = 'CMMC'; prior_records_dir = (Join-Path $world 'prior'); state_dir = (Join-Path $world 'state'); state_storage_account = 'ststampexample'; freshness_record = $fresh
+            profile = 'personal-research'; mode = 'CMMC'; prior_records_dir = (Join-Path $world 'prior'); state_dir = (Join-Path $world 'state'); state_storage_account = 'ststampexample'
             tenant_id = '11111111-2222-3333-4444-555555555555'; subscription_id = '44444444-4444-4444-4444-444444444444'
             stamp_admin_group_id = '22222222-2222-2222-2222-222222222222'; operator_user_object_id = '77777777-7777-7777-7777-777777777777'
             device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'

@@ -1,0 +1,925 @@
+{
+  "comment": "The settings review that ships with the stamp (lib/Freshness.ps1, data/freshness.json). day: when it was done. files: the fingerprint of each data file that holds settings, as it was reviewed. entries: every setting falls under the longest path here that names it; settings is how many it holds, so a new value asks for its own look. kind security: compared with the makers' page of that day (learn), and what was found; LEFT DIFFERENT marks where the stamp does something else on purpose, with the reason. kind working: an id, a wait, a name or words, with its reason. One of us does it and another one reads it.",
+  "schema_version": 1,
+  "day": "2026-12-25",
+  "files": {
+    "ca-templates": "e5de8ba0011250304665e1aca792fd408ddb5071c127c2044798c45c403edbe3",
+    "auth-strength": "c5fe46327caff9874f68a0441635cc3e5c88498f59622759899f7f190841caf3",
+    "intune": "4e068d3d29860889143c243eb9be7e4a070ec3481659401d73f62ec9cb4a6c3e",
+    "avd": "355dc215363c534b95c99e544f5b8415a47935ef138f44257673d12dbc8060fa",
+    "singletons": "d2330d0c373eeef965dd73c30ce03fd580d2c11a0122bfd110fecb360be3276d",
+    "identity-permissions": "bee9741d1800aa38bda4fbc878be70a146535978baf81c8700446bfff37f7c29",
+    "bootstrap": "b03442e39b84c44b437482acc38073143625410eef66add3a6c810c7db6a1fd2",
+    "state-firewall": "21e931b9f98ddadcb42a51eef112870a74ece83e7dc990005a0d3380ce6446ff",
+    "breakglass": "f2433971034be4374435cdd2e56462bb18c0874ec6c48142e77e136417934a55",
+    "signers": "dfdaefaf4e6f573f5500d2c49d2568233619777008da4ae6515a4d7860a9ba0f",
+    "profiles": "18f49ba8e91833317ddf5d7f5dcca670089c2a93551247965fd9920589b4a39f"
+  },
+  "recommended_not_done_comment": "What the makers recommend and the stamp does not do today, with the page: said here, so that nobody takes silence for a yes.",
+  "recommended_not_done": [
+    {
+      "what": "Microsoft Defender for Cloud and an endpoint detection product on the desktop",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations"
+    },
+    {
+      "what": "Time limits for idle and disconnected sessions, beside the screen lock",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations"
+    },
+    {
+      "what": "Control of which programs may run (App Control)",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations"
+    },
+    {
+      "what": "Token protection for the sign-in session",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations"
+    },
+    {
+      "what": "A block of the device code sign-in, as wide as possible. Security Defaults have it for new tenants since 2026-07-01; after enforce only compliant-device catches it",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-authentication-flows"
+    },
+    {
+      "what": "A minimum Windows version in the compliance policy: without one, a desktop without updates stays compliant",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows"
+    },
+    {
+      "what": "A lock against deletion, a log of data requests and soft delete on the state account",
+      "learn": "https://learn.microsoft.com/en-us/azure/storage/blobs/security-recommendations"
+    },
+    {
+      "what": "A way out to the internet of the desktop's own (NAT gateway)",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/default-outbound-access"
+    }
+  ],
+  "entries": [
+    {
+      "path": "auth-strength.combinations",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-strengths",
+      "found": "Stricter than the built-in multifactor strength: that one also takes text messages, voice, a Temporary Access Pass and federated sign-ins. The six here are the page's multifactor combinations without those."
+    },
+    {
+      "path": "auth-strength.description",
+      "settings": 1,
+      "kind": "working",
+      "why": "words"
+    },
+    {
+      "path": "auth-strength.display_name",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "auth-strength.graph_url",
+      "settings": 1,
+      "kind": "working",
+      "why": "an address in Graph"
+    },
+    {
+      "path": "auth-strength.left_out_on_purpose",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-strengths",
+      "found": "What the page lists and the stamp does not take: single factors, text, voice, e-mail, federated, Temporary Access Pass, QR code with PIN."
+    },
+    {
+      "path": "auth-strength.max_description_length",
+      "settings": 1,
+      "kind": "working",
+      "why": "a limit of Graph"
+    },
+    {
+      "path": "auth-strength.multifactor_allow_list",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-strengths",
+      "found": "The list the module checks against; the same six and the optional phone sign-in."
+    },
+    {
+      "path": "auth-strength.optional_combinations",
+      "settings": 3,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-strengths",
+      "found": "Passwordless phone sign-in is multifactor on the page. Off until the operator asks for it."
+    },
+    {
+      "path": "auth-strength.schema_version",
+      "settings": 1,
+      "kind": "working",
+      "why": "the form of the file"
+    },
+    {
+      "path": "avd.agent",
+      "settings": 7,
+      "kind": "working",
+      "why": "where the agent comes from (Microsoft's own links), its token's 24 hours, and how a second token is avoided"
+    },
+    {
+      "path": "avd.agent.signer_organization",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/add-session-hosts-host-pool",
+      "found": "The stamp's own check, the page does not ask for it: the agent is run only when Microsoft signed it."
+    },
+    {
+      "path": "avd.built.host_pool",
+      "settings": 4,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/start-virtual-machine-connect",
+      "found": "A personal desktop for one person, given to them directly; started when they connect. One person, one machine is the stamp's own choice. The security page recommends a personal pool for users who need administrator rights, and multi-session for people of one organization with standard rights."
+    },
+    {
+      "path": "avd.built.logs",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-retention-configure",
+      "found": "30 days is the workspace default, and 31 are in the price. Longer is a choice for later."
+    },
+    {
+      "path": "avd.built.network",
+      "settings": 4,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/default-outbound-access",
+      "found": "No inbound rule at all: Azure Virtual Desktop needs none (reverse connect). LEFT DIFFERENT: the desktop reaches the internet through Azure's default outbound access, and the page recommends an explicit way out. Networks made with an API version after 2026-03-31 no longer get it by themselves; the provider's subnet asks for it by name (azurerm 5.16.0, default_outbound_access_enabled, default true). A NAT gateway costs money every hour, so it is a question for the owner and stands on the list for CMMC."
+    },
+    {
+      "path": "avd.built.vm.admin_password",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/windows/faq",
+      "found": "24 random characters of all four kinds (the page asks for 12 to 123), never shown and never written down. The account is off after the Intune policy arrives."
+    },
+    {
+      "path": "avd.built.vm.admin_username",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name; the account is switched off by policy"
+    },
+    {
+      "path": "avd.built.vm.image",
+      "settings": 3,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information",
+      "found": "Windows 11 24H2 Enterprise gets updates until 2027-10-12."
+    },
+    {
+      "path": "avd.built.vm.image_version",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations",
+      "found": "The newest image of the month at the time of a build, as the page recommends for new machines. A desktop that exists is updated by Windows itself."
+    },
+    {
+      "path": "avd.built.vm.license_type",
+      "settings": 1,
+      "kind": "working",
+      "why": "which licence the machine reports; no protection hangs on it"
+    },
+    {
+      "path": "avd.built.vm.os_disk",
+      "settings": 2,
+      "kind": "working",
+      "why": "speed and price; its protection is encryption at host"
+    },
+    {
+      "path": "avd.built.vm.secure_boot",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/trusted-launch",
+      "found": "On: only signed boot parts start."
+    },
+    {
+      "path": "avd.built.vm.size",
+      "settings": 1,
+      "kind": "working",
+      "why": "size and price"
+    },
+    {
+      "path": "avd.built.vm.vtpm",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/trusted-launch",
+      "found": "On: a TPM 2.0 of its own."
+    },
+    {
+      "path": "avd.connect_access.avd_service_principal",
+      "settings": 4,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/service-principal-assign-roles",
+      "found": "The app id on the page."
+    },
+    {
+      "path": "avd.connect_access.desktop_user",
+      "settings": 5,
+      "kind": "working",
+      "why": "names of keys in the values file"
+    },
+    {
+      "path": "avd.connect_access.roles",
+      "settings": 3,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles",
+      "found": "The three smallest built-in roles for the job: open the desktop, sign in without administrator rights, start the machine. The power-on role is given on the resource group; the page says a scope below the subscription works."
+    },
+    {
+      "path": "avd.connect_access.session_host",
+      "settings": 5,
+      "kind": "working",
+      "why": "one call, its type and its waits"
+    },
+    {
+      "path": "avd.connect_access.takeover",
+      "settings": 10,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/configure-host-pool-personal-desktop-assignment-type",
+      "found": "Giving the desktop to somebody else is done with the force parameter, only when nobody is signed in, and only from the person the values file names. The page says nothing about what force does to an open session."
+    },
+    {
+      "path": "avd.desktop",
+      "settings": 2,
+      "kind": "working",
+      "why": "a type and a name in Azure"
+    },
+    {
+      "path": "avd.encryption_at_host",
+      "settings": 12,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-overview",
+      "found": "On for every desktop. The page recommends encryption at host for new machines; Azure Disk Encryption is being retired."
+    },
+    {
+      "path": "avd.entra_join",
+      "settings": 4,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/devices/howto-vm-sign-in-azure-ad-windows",
+      "found": "Type, publisher and version of the page."
+    },
+    {
+      "path": "avd.entra_join.mdm_id",
+      "settings": 1,
+      "kind": "working",
+      "why": "the id of Microsoft Intune, which makes the desktop enrol itself; from Microsoft's own deployment templates (data/avd.json entra_join.source), not on the page"
+    },
+    {
+      "path": "avd.images",
+      "settings": 3,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information",
+      "found": "CHANGED in this review: 23H2 is taken off the allowed list. It is no longer among the versions that get updates. 24H2 stays; 25H2 and 26H2 get updates too and are not on the list because nobody has tried them with the stamp."
+    },
+    {
+      "path": "avd.rdp_properties",
+      "settings": 79,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/rdp-properties",
+      "found": "Every property under Device redirection is named, so no default holds. Off: microphone, cameras, MTP and PTP devices, drives, clipboard, COM ports, location, printers, smart cards, USB. ON by choice: sound on the PC in front, and security keys. Single sign-on is on."
+    },
+    {
+      "path": "avd.regions",
+      "settings": 1,
+      "kind": "working",
+      "why": "where a desktop may stand; the page lists them by geography now, so they were not compared one by one. It becomes a security setting when a profile promises where data stays"
+    },
+    {
+      "path": "avd.rehearsal",
+      "settings": 18,
+      "kind": "working",
+      "why": "only the project's own rehearsal"
+    },
+    {
+      "path": "avd.schema_version",
+      "settings": 1,
+      "kind": "working",
+      "why": "the form of the file"
+    },
+    {
+      "path": "avd.session_host",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "avd.vm_sizes",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/virtual-machines/trusted-launch",
+      "found": "General-purpose sizes of the v5 series. Whether each one can do encryption at host in a region is checked by hand (docs/first-connect.md)."
+    },
+    {
+      "path": "bootstrap.default_signer",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/security-best-practices-for-app-registration",
+      "found": "A key in this computer's TPM, never a password. LEFT DIFFERENT: the page prefers a managed identity (there is none on a PC) and then a certificate from a trusted authority. The stamp's is self-signed, which the page still prefers to a password."
+    },
+    {
+      "path": "bootstrap.display_name",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "bootstrap.groups",
+      "settings": 12,
+      "kind": "working",
+      "why": "two security groups and who is in them: the operators (the operator is a member) and the devices; no page recommends anything about it"
+    },
+    {
+      "path": "bootstrap.permission_profile",
+      "settings": 1,
+      "kind": "working",
+      "why": "which row of identity-permissions is used"
+    },
+    {
+      "path": "bootstrap.readback",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/security-best-practices-for-app-registration",
+      "found": "No password on the stamp's identity; at least one certificate. LEFT DIFFERENT: the page prefers a managed identity (there is none on a PC) and then a certificate from a trusted authority. The stamp's is self-signed, which the page still prefers to a password."
+    },
+    {
+      "path": "bootstrap.resource_providers",
+      "settings": 9,
+      "kind": "working",
+      "why": "which parts of Azure are switched on, and the waits"
+    },
+    {
+      "path": "bootstrap.state.account",
+      "settings": 11,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/storage/blobs/security-recommendations",
+      "found": "Shared keys off, no anonymous blobs, TLS 1.2 (the highest that can be asked for), network closed by default. LEFT DIFFERENT: the page also recommends a lock against deletion and logging of who asks for data; the stamp has neither yet. Trusted Azure services may pass (bypass): the default, and a candidate for None."
+    },
+    {
+      "path": "bootstrap.state.blob_service",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/storage/blobs/security-recommendations",
+      "found": "Versioning on, so an overwritten or deleted state file can be brought back. LEFT DIFFERENT: the page also recommends soft delete for blobs and for containers. Containers matter more: versioning does not help when the whole container is deleted. Both are next, in a change of their own, because they change an account that is in use."
+    },
+    {
+      "path": "bootstrap.state.containers",
+      "settings": 4,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/storage/blobs/security-recommendations",
+      "found": "No public access."
+    },
+    {
+      "path": "bootstrap.state.data_role",
+      "settings": 5,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles",
+      "found": "Read and write blobs, nothing else, for the stamp and the operator."
+    },
+    {
+      "path": "bootstrap.state.operator_roles",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles",
+      "found": "What the operator needs to hold already; the stamp gives nobody these."
+    },
+    {
+      "path": "bootstrap.state.resource_group",
+      "settings": 1,
+      "kind": "working",
+      "why": "a version of an API"
+    },
+    {
+      "path": "bootstrap.state.values_keys",
+      "settings": 3,
+      "kind": "working",
+      "why": "names of keys in the values file"
+    },
+    {
+      "path": "breakglass.account_display_name_prefix",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "breakglass.account_mail_nickname_prefix",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "breakglass.delegated_scopes",
+      "settings": 8,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference",
+      "found": "Asked of the operator only while breakglass runs."
+    },
+    {
+      "path": "breakglass.global_administrator",
+      "settings": 3,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access",
+      "found": "Permanently active, not eligible: as on the page."
+    },
+    {
+      "path": "breakglass.group_display_name",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "breakglass.group_mail_nickname",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "breakglass.method_types",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access",
+      "found": "What counts as multifactor when the stamp reads the accounts' methods. LEFT DIFFERENT: the page asks for a passkey or a certificate here; the stamp also takes the Authenticator app and codes as enough."
+    },
+    {
+      "path": "breakglass.minimum_members",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access",
+      "found": "Two or more: as on the page."
+    },
+    {
+      "path": "breakglass.operator_may_assign",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference",
+      "found": "The two roles the stamp accepts from the person who runs breakglass. The page names a third that can make a Global Administrator, Partner Tier2 Support, and says not to use it."
+    },
+    {
+      "path": "breakglass.password_length",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access",
+      "found": "48 random characters, shown once. LEFT DIFFERENT: the page wants a passkey (FIDO2) or a certificate on these accounts, and another method than the daily admins use. The stamp can't register one; it reads whether a method is there and says so."
+    },
+    {
+      "path": "breakglass.portal_fix",
+      "settings": 1,
+      "kind": "working",
+      "why": "words"
+    },
+    {
+      "path": "breakglass.schema_version",
+      "settings": 1,
+      "kind": "working",
+      "why": "the form of the file"
+    },
+    {
+      "path": "ca-templates.admin_roles.template_ids",
+      "settings": 14,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-old-require-mfa-admin-portals",
+      "found": "The 14 roles are exactly the page's list of roles that need it at a minimum. Each id was looked up on the roles page (permissions-reference): all 14 match."
+    },
+    {
+      "path": "ca-templates.applications",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-cloud-apps",
+      "found": "The names of all resources and of the Microsoft Admin Portals group."
+    },
+    {
+      "path": "ca-templates.apply",
+      "settings": 3,
+      "kind": "working",
+      "why": "the order and the speed of the writes"
+    },
+    {
+      "path": "ca-templates.device_class",
+      "settings": 5,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices",
+      "found": "enrollmentProfileName, trustType, operatingSystem and deviceId are attributes of the page; the rule stays far below its 3,072 characters."
+    },
+    {
+      "path": "ca-templates.emergency_group",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access",
+      "found": "Two or more accounts, in a group of their own, left out of every policy that blocks or limits a sign-in: as on the page."
+    },
+    {
+      "path": "ca-templates.schema_version",
+      "settings": 1,
+      "kind": "working",
+      "why": "the form of the file"
+    },
+    {
+      "path": "ca-templates.sign_in_frequency",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-session-lifetime",
+      "found": "Microsoft's default is 90 days and it warns that asking too often teaches people to type without thinking. 12 hours, once a working day, is stricter on purpose."
+    },
+    {
+      "path": "ca-templates.state",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication",
+      "found": "Every template on these pages starts in report-only; so does the stamp until enforce."
+    },
+    {
+      "path": "ca-templates.strength_id_prefix",
+      "settings": 1,
+      "kind": "working",
+      "why": "the start of an id in Graph"
+    },
+    {
+      "path": "ca-templates.templates.admin-portals-mfa",
+      "settings": 8,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-old-require-mfa-admin-portals",
+      "found": "Same users, same resource (Microsoft Admin Portals). LEFT DIFFERENT: the page recommends phishing-resistant MFA for these roles; the stamp asks for its own multifactor strength, which also takes the Authenticator app and codes, because a new tenant has no security keys yet."
+    },
+    {
+      "path": "ca-templates.templates.block-legacy-auth",
+      "settings": 8,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication",
+      "found": "As on the page: all users, all resources, only the client apps Exchange ActiveSync and Other clients, block."
+    },
+    {
+      "path": "ca-templates.templates.block-unknown-platforms",
+      "settings": 10,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
+      "found": "All users, any platform, block, as on the page. LEFT DIFFERENT: the page leaves out four platforms (Android, iOS, Windows, macOS); the stamp leaves out Linux too, so this rule does not block Linux. compliant-device and device-class-platforms do. The page warns that the platform comes from the browser's own words and needs a second rule beside it: compliant-device is that rule."
+    },
+    {
+      "path": "ca-templates.templates.compliant-device",
+      "settings": 8,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
+      "found": "As on the page: all users, all resources, a compliant device. The page asks for at least one compliant device first. The stamp has no check of its own for that: enforce looks whether the operator's own sign-ins would have passed every rule, this one included, and a typed phrase gets past that when the logs can't be read."
+    },
+    {
+      "path": "ca-templates.templates.device-class-block-all",
+      "settings": 13,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-condition-filters-for-devices",
+      "found": "The stamp's own: block everything, leave out devices that match the filter. An unregistered device has no attributes, so a filter with positive operators does not match it and the block holds, as the page's table says."
+    },
+    {
+      "path": "ca-templates.templates.device-class-platforms",
+      "settings": 13,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
+      "found": "The stamp's own, stricter than the page's template: only Windows is let through. Same warning about the browser's words, same second rule. The operator is left out, or they could lock themselves out."
+    },
+    {
+      "path": "ca-templates.templates.mfa-all-users",
+      "settings": 9,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-mfa-strength",
+      "found": "As on the page: all users, all resources, no app left out, an authentication strength. The strength is the stamp's own (see auth-strength). Microsoft's overview recommends phishing-resistant methods for everybody; the steps of this page take the multifactor strength."
+    },
+    {
+      "path": "ca-templates.templates.sign-in-frequency",
+      "settings": 7,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-session-lifetime",
+      "found": "A policy with a time in hours is a normal use of the control. The hours stand in sign_in_frequency."
+    },
+    {
+      "path": "ca-templates.templates.terms-of-use",
+      "settings": 9,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-require-terms-of-use",
+      "found": "As on the page: accept the terms before the Microsoft Admin Portals. Only made when a terms-of-use id is given."
+    },
+    {
+      "path": "identity-permissions.azure_roles",
+      "settings": 9,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles",
+      "found": "Contributor and the role to assign roles, both on the stamp's own resource group only. Ids match the page."
+    },
+    {
+      "path": "identity-permissions.constrained_roles",
+      "settings": 9,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles",
+      "found": "The only three roles the stamp may hand out. Ids match the page."
+    },
+    {
+      "path": "identity-permissions.custom_roles",
+      "settings": 5,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/custom-roles",
+      "found": "The page's form for a role with read actions; only for the project's own test identity."
+    },
+    {
+      "path": "identity-permissions.graph_application_permissions",
+      "settings": 32,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference",
+      "found": "All eight ids match the page, name by name. Three can write: Conditional Access, Intune policies and Intune programs. All three hold for the whole tenant: a Conditional Access rule can lock everybody out, and an Intune program can be sent to every managed device. What keeps them small is the stamp itself (its own group, its own prefix), not the permission. None can write users, groups, roles or applications."
+    },
+    {
+      "path": "identity-permissions.graph_resource_app_id",
+      "settings": 1,
+      "kind": "working",
+      "why": "the id of Microsoft Graph"
+    },
+    {
+      "path": "identity-permissions.profiles",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/security-best-practices-for-app-registration",
+      "found": "product gets what the stamp uses; fleet-test only reads."
+    },
+    {
+      "path": "identity-permissions.rbac_condition",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/role-based-access-control/delegate-role-assignments-examples",
+      "found": "The page's form \"constrain roles\", for assigning and for removing. The page also has a tighter form with the kinds of principals: for later."
+    },
+    {
+      "path": "identity-permissions.readwrite_all_allow_list",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/graph/permissions-reference",
+      "found": "The only two permissions named ReadWrite.All: Intune policies and Intune programs."
+    },
+    {
+      "path": "intune.assignment",
+      "settings": 5,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/graph/api/resources/intune-shared-groupassignmenttarget?view=graph-rest-beta",
+      "found": "Only the stamp's own device group; all devices and all users are refused by name."
+    },
+    {
+      "path": "intune.compliance.description",
+      "settings": 1,
+      "kind": "working",
+      "why": "words"
+    },
+    {
+      "path": "intune.compliance.display_name",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
+    },
+    {
+      "path": "intune.compliance.left_out",
+      "settings": 12,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/fundamentals/windows-10-virtual-machines",
+      "found": "LEFT DIFFERENT for personal-research: the password rules, because a changed rule makes everybody in the group change their password, and BitLocker, because Intune does not support it on virtual machines. The disk is protected by encryption at host instead. Intune's page on virtual machines excludes every configuration that uses a TPM. The stamp keeps three checks that only read it (TPM, Secure Boot, code integrity); a live desktop was compliant with all three on 2026-12-24."
+    },
+    {
+      "path": "intune.compliance.scheduled_action",
+      "settings": 5,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/actions-for-noncompliance",
+      "found": "Not compliant at once, zero days of grace: the built-in default."
+    },
+    {
+      "path": "intune.compliance.settings.activeFirewallRequired",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require: turns the firewall on and keeps people from turning it off."
+    },
+    {
+      "path": "intune.compliance.settings.antiSpywareRequired",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require."
+    },
+    {
+      "path": "intune.compliance.settings.antivirusRequired",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require: off or out of date means not compliant."
+    },
+    {
+      "path": "intune.compliance.settings.bitLockerEnabled",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require. Left out for personal-research (see left_out)."
+    },
+    {
+      "path": "intune.compliance.settings.codeIntegrityEnabled",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require: sees unsigned drivers and changed system files."
+    },
+    {
+      "path": "intune.compliance.settings.defenderEnabled",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require."
+    },
+    {
+      "path": "intune.compliance.settings.passwordBlockSimple",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Block."
+    },
+    {
+      "path": "intune.compliance.settings.passwordExpirationDays",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "365. The page recommends no value; a yearly change is the stamp's choice."
+    },
+    {
+      "path": "intune.compliance.settings.passwordMinimumCharacterSetCount",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Three kinds of characters. The page names no number: the stamp's own judgement."
+    },
+    {
+      "path": "intune.compliance.settings.passwordMinimumLength",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "14. The page names no number: the stamp's own judgement."
+    },
+    {
+      "path": "intune.compliance.settings.passwordMinutesOfInactivityBeforeLock",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "15 minutes, as in the screen lock policy. The page names no number: the stamp's own judgement."
+    },
+    {
+      "path": "intune.compliance.settings.passwordPreviousPasswordBlockCount",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "24. The page names no number: the stamp's own judgement."
+    },
+    {
+      "path": "intune.compliance.settings.passwordRequired",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require."
+    },
+    {
+      "path": "intune.compliance.settings.passwordRequiredToUnlockFromIdle",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require. The page has it under Mobile and Holographic: so it is not meant for a Windows desktop. The screen lock policy covers that."
+    },
+    {
+      "path": "intune.compliance.settings.passwordRequiredType",
+      "settings": 3,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Alphanumeric."
+    },
+    {
+      "path": "intune.compliance.settings.rtpEnabled",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require."
+    },
+    {
+      "path": "intune.compliance.settings.secureBootEnabled",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require. The page: without TPM 2.0 the status shows Not Compliant; the desktop has a virtual TPM 2.0."
+    },
+    {
+      "path": "intune.compliance.settings.signatureOutOfDate",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require."
+    },
+    {
+      "path": "intune.compliance.settings.storageRequireEncryption",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require. Left out for personal-research (see left_out)."
+    },
+    {
+      "path": "intune.compliance.settings.tpmRequired",
+      "settings": 2,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows",
+      "found": "Require: a TPM version above 0."
+    },
+    {
+      "path": "intune.graph",
+      "settings": 14,
+      "kind": "working",
+      "why": "addresses, versions and types in Graph"
+    },
+    {
+      "path": "intune.settings_catalog.policies.block-microsoft-accounts",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#accounts_blockmicrosoftaccounts",
+      "found": "The value for \"Users can't add or log on with Microsoft accounts\", the strictest one on the page."
+    },
+    {
+      "path": "intune.settings_catalog.policies.local-administrator-disabled",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#accounts_enableadministratoraccountstatus",
+      "found": "The built-in administrator is off."
+    },
+    {
+      "path": "intune.settings_catalog.policies.screen-lock-inactivity",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#interactivelogon_machineinactivitylimit",
+      "found": "900 seconds. The Azure Virtual Desktop security page recommends a screen lock without a number. With single sign-on a lock ends the connection by default (page configure-single-sign-on); whether coming back asks for MFA depends on the sign-in rules."
+    },
+    {
+      "path": "profiles.modes",
+      "settings": 1,
+      "kind": "working",
+      "why": "the two modes the wrapper knows"
+    },
+    {
+      "path": "profiles.profiles",
+      "settings": 7,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials",
+      "found": "customer-enclave takes a TPM key only and is closed until the location fence exists; personal-research also takes a software key."
+    },
+    {
+      "path": "signers.assertion",
+      "settings": 7,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials",
+      "found": "Five minutes; the page asks for five to ten at most. The endpoint's own token has 32 random bytes."
+    },
+    {
+      "path": "signers.software",
+      "settings": 7,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials",
+      "found": "RSA 2048, 30 days, in the person's own store. For personal-research only. The page prefers PS256, and it stands first. LEFT DIFFERENT: self-signed; the page on app registrations prefers a trusted authority."
+    },
+    {
+      "path": "signers.tpm",
+      "settings": 11,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/security/hardware-security/tpm/how-windows-uses-the-tpm",
+      "found": "RSA 2048 in the TPM, not exportable, 360 days. LEFT DIFFERENT: RS256 stands before PS256, although the page on certificates says PS256, because TPMs were seen to refuse it (2026-12-20). Entra takes both. Self-signed as well."
+    },
+    {
+      "path": "signers.tpm.ui_protection",
+      "settings": 6,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/windows/security/hardware-security/tpm/how-windows-uses-the-tpm",
+      "found": "No question from Windows at each signature: not decided yet, and it blocks the customer profile until it is."
+    },
+    {
+      "path": "singletons.record",
+      "settings": 5,
+      "kind": "working",
+      "why": "how the old value is kept"
+    },
+    {
+      "path": "singletons.singletons.securityDefaults",
+      "settings": 9,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/fundamentals/security-defaults",
+      "found": "Security defaults and Conditional Access do not go together. The stamp leaves them on until enforce, and turns them off only when its own MFA rule is live."
+    },
+    {
+      "path": "state-firewall.probe",
+      "settings": 2,
+      "kind": "working",
+      "why": "waits"
+    },
+    {
+      "path": "state-firewall.public_network_access_between_runs",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security-set-default-access",
+      "found": "Disabled: nothing gets in from outside, only through a private endpoint, and the stamp has none. Opened for one address during a run and closed again."
+    },
+    {
+      "path": "state-firewall.public_network_access_during_run",
+      "settings": 1,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security-set-default-access",
+      "found": "Open with deny by default and one rule for this computer's address."
+    }
+  ]
+}

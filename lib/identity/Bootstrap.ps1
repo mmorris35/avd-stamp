@@ -304,6 +304,7 @@ function Invoke-StampBootstrap {
     $resourceGroup = Get-BootstrapRequiredValue -V $V -Key 'resource_group_name'
     $stateGroup = Get-BootstrapRequiredValue -V $V -Key ([string] $rules.state.values_keys.resource_group)
     Assert-StateOutsideStamp -V $V | Out-Null                                                     # 1b, a values check: before anything
+    Assert-SettingsReviewed -V $V -Now $Clients.clock.Today() -NoQuestion | Out-Null                # it gives the stamp its rights: a changed setting refuses
 
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $client) -V $V | Out-Null   # design 18.1 D1, under the operator's sign-in
     $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $client) -TenantId ([string] $V['tenant_id'])   # before any write (and before any key is made)
