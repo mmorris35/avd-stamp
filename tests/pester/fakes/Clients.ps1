@@ -115,6 +115,7 @@ function New-FakeState {
         stale_polls_left    = 0
         # the fake clock (verify-clean polling and the sign-in window): a fixed base plus these seconds.
         clock_seconds       = 0
+        review_age_days     = 0
         # J10 stamp bootstrap, under the operator's delegated sign-in. apps: /applications rows (id, appId, displayName,
         # passwordCredentials, keyCredentials[].customKeyIdentifier = the SHA-1 thumbprint as 40 hex characters, as Graph returns them, never the key).
         # sps: /servicePrincipals rows (id, appId, displayName). app_role_assignments: {id, principalId, resourceId, appRoleId}.
@@ -618,6 +619,9 @@ function New-FakeClients {
     # The clock: a fixed base plus clock_seconds, so polls and windows are deterministic. Sleep advances it and records the call.
     $clock = [pscustomobject]@{ kind = 'fake'; name = 'Clock' }
     $clock | Add-Member ScriptMethod Now { return (Get-FakeClockBase).AddSeconds([int] (Read-FakeState).clock_seconds) }
+    # The day the settings review's age is counted from: the shipped review's own day, so no test turns red on a calendar day;
+    # review_age_days moves it.
+    $clock | Add-Member ScriptMethod Today { return ([datetime]::ParseExact([string] (Get-Content -LiteralPath (Join-Path (Get-RepoRoot) 'data' 'settings-review.json') -Raw | ConvertFrom-Json -AsHashtable).day, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, 'AssumeUniversal, AdjustToUniversal')).AddDays([double] (Read-FakeState).review_age_days) }
     $clock | Add-Member ScriptMethod Sleep { param([int] $Seconds) $s = Read-FakeState; $s.calls += @("sleep $Seconds"); $s.clock_seconds = [int] $s.clock_seconds + $Seconds; Save-FakeState $s
         $delay = 0; $null = [int]::TryParse([string] $env:STAMP_FAKE_EVENT_DELAY_MS, [ref] $delay); if ($delay -gt 0) { Start-Sleep -Milliseconds $delay } }   # practice mode: a wait that can be watched
 

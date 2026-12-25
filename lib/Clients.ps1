@@ -23,6 +23,7 @@ function New-WallClock {
     # The live clock. Tests use the fake clock (tests/pester/fakes/Clients.ps1), which advances on Sleep without waiting.
     $clock = [pscustomobject]@{ kind = 'live'; name = 'Clock' }
     $clock | Add-Member -MemberType ScriptMethod -Name Now -Value { return [datetime]::UtcNow }
+    $clock | Add-Member -MemberType ScriptMethod -Name Today -Value { return [datetime]::UtcNow }   # what the settings review's age is counted from
     $clock | Add-Member -MemberType ScriptMethod -Name Sleep -Value { param([int] $Seconds) Start-Sleep -Seconds $Seconds }
     return $clock
 }

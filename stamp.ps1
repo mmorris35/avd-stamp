@@ -194,6 +194,11 @@ function Invoke-StampVerb {
                 # What a person should know before the "yes", in whole sentences: the page shows them with the plan and in the question.
                 $record['notes'] = @(@(Get-DesktopUserNote -Changes $changes) + @(Get-DesktopSizeLine -Changes $changes) + @($(if ($encryption.Contains('note')) { [string] $encryption.note })) | Where-Object { $_ })
                 $record['stamp_commit'] = Get-StampCommit
+                # The settings this plan was made from; apply compares them with the ones it would build. What the review says is
+                # said here already, and never stops a plan: it changes nothing.
+                $review = Get-SettingsReviewStatus -ValuesPath ([string] $V.values_path) -Now $Clients.clock.Today()
+                $record['settings'] = $review.fingerprints
+                foreach ($line in @(Get-SettingsReviewLines -Status $review)) { Write-StampLog $line; $record['notes'] += $line }
                 Write-StampLog (Get-StampVersionLine -Line 'version_line' -Current $current)
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
@@ -221,9 +226,11 @@ function Invoke-StampVerb {
             $Readback.tenant_id = $tenant.tenant_id
             $plannedChanges = @($(if ($plan.Contains('changes')) { $plan.changes } else { @() }) | Where-Object { $null -ne $_ })
             # A plan that deletes or replaces the desktop has its own phrase, before the usual word.
+            # The settings review, before the usual questions: changed settings refuse, an old review asks for its own words.
+            Write-UnusedReviewKey -V $V
+            $reviewed = Assert-SettingsReviewed -V $V -Now $Clients.clock.Today() -Planned $(if ($plan.Contains('settings')) { $plan.settings } else { @{} })
             if (Test-DesktopLost -Changes $plannedChanges) { Confirm-TypedPhrase -Name ([string] $summaryRules.desktop_phrase) | Out-Null }
             Confirm-TypedPhrase -Name 'apply' | Out-Null
-            Test-FreshnessRecord -RecordPath ([string] $V['freshness_record']) | Out-Null
             if ($plan.profile -ne $V.profile -or $plan.mode -ne $V.mode) {
                 throw (New-Refusal 'plan-stale' "refused: the last plan was for profile '$($plan.profile)' mode '$($plan.mode)' but the values file now says '$($V.profile)' '$($V.mode)'; run stamp plan again (a mode switch is never applied without a plan)")
             }
@@ -260,6 +267,7 @@ function Invoke-StampVerb {
                 # undo and a new plan can work from; it becomes 'applied' only when every stage has returned.
                 $record = [ordered]@{ state = 'applying'; profile = $V.profile; mode = $V.mode; applied_run_id = $RunId; changed_singletons = @($singletonIds); applied_at = (Get-Date).ToUniversalTime().ToString('o'); enforced = $enforced }
                 $record[[string] (Get-TakeoverRules).record_key] = $plannedTakeover
+                $record['settings_review'] = $reviewed
                 $record['stamp_commit'] = Get-StampCommit   # the next plan says which version built this desktop
                 Write-StampLog (Get-StampVersionLine -Line 'version_apply_line' -Current $current)
                 if ($enforced) { foreach ($k in 'enforced_run_id', 'enforced_at') { if ($current.ContainsKey($k)) { $record[$k] = $current[$k] } } }
@@ -376,10 +384,12 @@ function Invoke-StampVerb {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
+            $enforceReviewed = Assert-SettingsReviewed -V $V -Now $Clients.clock.Today()   # it builds the sign-in rules from today's files
             Confirm-TypedPhrase -Name 'enforce' | Out-Null
             if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record); run stamp plan and stamp apply first') }
             if ($current.ContainsKey('state') -and $current.state -ne 'applied') { throw (New-Refusal 'apply-incomplete' "refused: the last apply did not finish (current record state '$($current.state)'); run stamp plan and stamp apply to finish it before enforcing") }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
+                $current['settings_review'] = $enforceReviewed
                 Invoke-Enforce -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
             } | Out-Null
         }
