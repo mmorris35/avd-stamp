@@ -415,10 +415,11 @@ Terraform's output is read line by line as it comes; the patterns that turn a li
 | an empty line | prints a new one-time address (the old page stops working) |
 | `close`, and nothing is running | stops, exit code 0 |
 | `close`, and a run waits for a person's answer | answers "no" (an empty line, as if nothing was typed), waits for the run's end and stops, exit code 0 |
+| `close`, and a sign-in is waiting | ends the sign-in, which changes nothing, and stops, exit code 0 |
 | `close`, and something is running | writes one line, `running {...}`, with the sentence and the two button texts to show, and goes on |
-| nothing more: standard input ends (the program was closed, crashed or was killed) | finishes the run in progress and never kills it, answers every question the run asks with "no" at once, starts nothing new, and stops |
+| nothing more: standard input ends (the program was closed, crashed or was killed) | finishes the run in progress and never kills it (a sign-in is ended instead), answers every question the run asks with "no" at once, starts nothing new, and stops |
 
-The server writes `front` before an action that opens another program's window (the sign-in, Connect), `ended {...}` when a run has ended and nothing follows it, and `refused {...}` with the refusal's name when it could not start. After its owner was killed its output leads nowhere; no write to it ends the server or a run. Under `-App` a sign-in that nobody finishes is ended after the time in `data/ui.json` (`actions.signin.limit_seconds`): it writes nothing, so nothing is left behind. No other run is ever ended.
+The server writes `front` before an action that opens another program's window (the sign-in, Connect, the download page), `question {...}` with a sentence when a run asks something, `ended {...}` when a run has ended and nothing follows it, and `refused {...}` with the refusal's name when it could not start. After its owner was killed its output leads nowhere; no write to it ends the server or a run. Under `-App` a sign-in that nobody finishes is ended after the time in `data/ui.json` (`actions.signin.limit_seconds`): it writes nothing, so nothing is left behind. Only the run's own PowerShell and the Azure CLI below it are ended (the names in `app.end_with_run`); the browser stays open, with the person's other tabs. No other run is ever ended.
 
 ## Who can connect
 

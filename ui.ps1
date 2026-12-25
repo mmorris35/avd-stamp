@@ -19,9 +19,10 @@
   ui.ps1 -App (-Values <path> | -Offline)
   For a program that owns the server and shows the page itself: standard input and output are pipes, no window is opened and
   the address is printed. An empty line on standard input: a new one-time address. The line `close`: nothing is running, so
-  the server stops; a run waits for a person's answer, so the answer is "no" and the server stops when the run has ended; or
+  the server stops; a run waits for a person's answer, so the answer is "no" and the server stops when the run has ended; a sign-in is
+  waiting, so it is ended and the server stops; or
   something is running, so the server answers with one line and goes on. When standard input ends the owner is gone: the run
-  in progress is finished, every question it asks is answered with "no", nothing new starts, and the server stops. The lines
+  in progress is finished (a sign-in is ended instead: it changes nothing, and nobody is left to finish it), every question it asks is answered with "no", nothing new starts, and the server stops. The lines
   the server writes for its owner are data/ui.json app.
   One server for each state folder: a second start is refused (ui-already-running).
   Exit codes: 0 stopped; 2 refused (by name).

@@ -380,7 +380,7 @@ function Invoke-StampVerb {
 }
 
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
-$timedRead = ($Timed -and $Verb -eq 'status')
+$timedRead = (($Timed -and $Verb -eq 'status') -or $Verb -eq 'new-version')   # new-version: the page's daily look, which nobody asked for
 $clients = $null
 $readback = $null
 $readbackDir = $null

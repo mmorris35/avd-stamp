@@ -318,11 +318,14 @@ Describe 'A1 (end-to-end, a real ui.ps1 -App -Offline): close' {
         (Start-AppAction -Ui $ui -Action 'apply').Status | Should -Be 202
         $null = Wait-AppState -Ui $ui -State 'confirm', 'problem'
         $ui.Process.HasExited | Should -BeFalse -Because 'twin: a question alone ends nothing'
+        $asked = Wait-AppLine -Ui $ui -Pattern '^question \{' -Seconds 10
+        ($asked.Substring('question '.Length) | ConvertFrom-Json -AsHashtable).sentence | Should -Be ([string] $Data.app.question)
         $ui.Process.StandardInput.WriteLine('close'); $ui.Process.StandardInput.Flush()
         $ui.Process.WaitForExit(60000) | Should -BeTrue
         $ui.Process.ExitCode | Should -Be 0
         Read-AppLines -Ui $ui
         @($ui.Lines | Where-Object { $_ -match '^running ' }) | Should -BeNullOrEmpty
+        @($ui.Lines | Where-Object { $_ -match '^question ' }).Count | Should -Be 1 -Because 'said once for each question'
         $after = Get-AppRecords -World $world -Verb 'apply'
         $after.Readbacks.Count | Should -Be 1
         $after.Readbacks[0].result | Should -Be 'refused'
@@ -460,6 +463,84 @@ Describe 'A1: Sign in left alone ends after its limit (data actions.signin.limit
     }
 }
 
+Describe 'a sign-in is ended without the person''s browser' {
+    BeforeAll {
+        # A run as the server holds it: PowerShell > a shell (the stand-in for the Azure CLI, a name data lists) > another
+        # program (the stand-in for the browser). All three hold the run's output open, as a browser may.
+        function New-WaitingRun {
+            param([string] $Action = 'signin', [bool] $App = $true)
+            $v = New-AppValues -Name ('wait-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+            $s = New-UiSession -ValuesPath $v.Path
+            $s.app = $App
+            $si = [System.Diagnostics.ProcessStartInfo]::new($Pwsh)
+            $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true
+            $inner = $(if ($IsWindows) { 'cmd.exe /c "ping -n 300 127.0.0.1 & rem"' } else { "sh -c 'sleep 300; true'" })
+            foreach ($a in '-NoProfile', '-NonInteractive', '-Command', $inner) { $si.ArgumentList.Add($a) }
+            $p = [System.Diagnostics.Process]::Start($si)
+            $a = (Get-UiActions)[$Action]
+            $s.run = @{
+                action = $Action; verb = [string] $a.verb; quiet = $false; view = ''; build_kind = 'build'; planned = @(); replaced = @(); process = $p; progress = (Join-Path $v.Ui 'none.jsonl')
+                out = $p.StandardOutput.ReadLineAsync(); err = $p.StandardError.ReadLineAsync(); out_done = $false; err_done = $false; answered = 0; finished = $false; clock = [System.Diagnostics.Stopwatch]::StartNew()
+            }
+            $names = $(if ($IsWindows) { @{ az = 'cmd'; browser = 'PING' } } else { @{ az = 'sh'; browser = 'sleep' } })
+            $child = { param([int] $Of, [string] $Name) Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.Parent -and $_.Parent.Id -eq $Of } | Select-Object -First 1 }
+            $until = [datetime]::UtcNow.AddSeconds(60); $az = $browser = $null
+            while ([datetime]::UtcNow -lt $until -and $null -eq $browser) {
+                $az = & $child $p.Id $names.az
+                if ($null -ne $az) { $browser = & $child $az.Id $names.browser }
+                if ($null -eq $browser) { Start-Sleep -Milliseconds 100 }
+            }
+            $browser | Should -Not -BeNullOrEmpty -Because 'the stand-in for the browser has to run before the test says anything'
+            $made = [pscustomobject]@{ Session = $s; Run = $p.Id; Az = $az.Id; Browser = $browser.Id }
+            $script:made.Add($made)
+            return $made
+        }
+        function Test-Alive { param([int] $Id) $x = Get-Process -Id $Id -ErrorAction SilentlyContinue; return ($null -ne $x -and -not $x.HasExited) }
+        function Wait-RunFinished { param($Session) $until = [datetime]::UtcNow.AddSeconds(20); $run = $Session.run; while ([datetime]::UtcNow -lt $until -and -not $run.finished) { Update-UiRun -Session $Session; Start-Sleep -Milliseconds 50 }; return $run.finished }
+    }
+    BeforeEach { $script:made = [System.Collections.Generic.List[object]]::new() }
+    AfterEach { foreach ($m in $made) { foreach ($id in $m.Browser, $m.Az, $m.Run) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } } }
+    It 'after the limit the run and the Azure CLI are gone, the other program lives, and the run counts as ended although that program holds its output' {
+        $m = New-WaitingRun
+        $m.Session.run.clock = [pscustomobject]@{ Elapsed = [timespan]::FromHours(1) }
+        Wait-RunFinished $m.Session | Should -BeTrue
+        $m.Session.last.result | Should -Be 'refused'
+        $m.Session.last.refusal | Should -Be 'signin-not-finished'
+        Test-Alive $m.Run | Should -BeFalse
+        Test-Alive $m.Az | Should -BeFalse
+        Test-Alive $m.Browser | Should -BeTrue
+    }
+    It 'twin: ending the run with everything below it ends the other program too' {
+        $m = New-WaitingRun
+        (Get-Process -Id $m.Run).Kill($true)
+        Start-Sleep -Milliseconds 500
+        Test-Alive $m.Browser | Should -BeFalse
+    }
+    It 'close, or an owner that is gone, ends a sign-in at once and lets the server stop: <by>' -ForEach @(@{ by = 'close' }, @{ by = 'gone' }) {
+        $m = New-WaitingRun
+        $heard = [System.IO.StringWriter]::new()
+        if ($by -eq 'close') { Invoke-UiOwnerLine -Session $m.Session -Line 'close' -Writer $heard | Should -Be '' } else { Set-UiOwnerGone -Session $m.Session }
+        Wait-RunFinished $m.Session | Should -BeTrue
+        ($m.Session.closing -or $m.Session.owner_gone) | Should -BeTrue -Because 'the server stops with the run'
+        $heard.ToString() | Should -BeNullOrEmpty -Because 'no "the work goes on" about a sign-in nobody will finish'
+        Test-Alive $m.Az | Should -BeFalse
+        Test-Alive $m.Browser | Should -BeTrue
+    }
+    It 'twin: any other run is never ended by them: <by>' -ForEach @(@{ by = 'close' }, @{ by = 'gone' }) {
+        $m = New-WaitingRun -Action 'apply'
+        $heard = [System.IO.StringWriter]::new()
+        if ($by -eq 'close') { $null = Invoke-UiOwnerLine -Session $m.Session -Line 'close' -Writer $heard; $heard.ToString() | Should -Match '^running \{' } else { Set-UiOwnerGone -Session $m.Session }
+        Start-Sleep -Milliseconds 800
+        Update-UiRun -Session $m.Session
+        $m.Session.run.finished | Should -BeFalse
+        foreach ($id in $m.Run, $m.Az, $m.Browser) { Test-Alive $id | Should -BeTrue }
+    }
+    It 'the names data lists hold no browser' {
+        foreach ($n in 'msedge', 'chrome', 'firefox', 'brave', 'opera', 'iexplore', 'explorer', 'xdg-open', 'open', 'Safari') { $n | Should -Not -Match ([string] $Data.app.end_with_run) }
+        foreach ($n in 'pwsh', 'python', 'python3.12', 'cmd') { $n | Should -Match ([string] $Data.app.end_with_run) }
+    }
+}
+
 Describe 'A2: one server for each state folder' {
     AfterEach { foreach ($u in @($script:first, $script:second, $script:third)) { Stop-AppUi -Ui $u }; $script:first = $script:second = $script:third = $null }
     It 'a second start on the same state folder is refused by name and the first goes on; twin: once the first has stopped, a start works' {
@@ -573,6 +654,8 @@ Describe 'A3: the look for a new version' {
             $second.exit | Should -Be 0 -Because $second.output
             @((Read-FakeState).calls | Where-Object { $_ -ceq 'GET latest release' }).Count | Should -Be 1
             @((Read-FakeState).calls | Where-Object { $_ -match '^az ' }) | Should -BeNullOrEmpty -Because 'the look needs no sign-in'
+            Test-Path -LiteralPath (Join-Path $w.state 'bundles') | Should -BeFalse -Because 'nobody asked for this run, so it leaves no bundle'
+            @(Get-ChildItem -LiteralPath (Join-Path $w.state 'readback') -Filter 'readback-new-version-*.json').Count | Should -Be 1 -Because 'only the newest is kept'
         }
     }
     Context 'what the page shows (unit)' {
@@ -663,16 +746,19 @@ Describe 'A3: the look for a new version' {
             $s = New-UiSession -ValuesPath $v.Path
             $started = [System.Collections.Generic.List[object]]::new()
             $starter = { param($StartInfo) $started.Add($StartInfo) }.GetNewClosure()
-            (Open-UiReleasePage -Session $s -Starter $starter).status | Should -Be 200
+            $s.app = $true; $heard = [System.IO.StringWriter]::new()
+            (Open-UiReleasePage -Session $s -Starter $starter -Writer $heard).status | Should -Be 200
             $started.Count | Should -Be 1
+            $heard.ToString().Trim() | Should -Be 'front' -Because 'the owner hands on the right to come to the front'
             $opened = $(if ($IsWindows) { [string] $started[0].FileName } else { [string] @($started[0].ArgumentList)[0] })
             $opened | Should -Be "https://github.com/$($rules.repository)/releases/latest"
             if (-not $IsWindows) { @($started[0].ArgumentList).Count | Should -Be 1; $started[0].UseShellExecute | Should -BeFalse }
             Set-SeenVersion -StateDir $v.State -Tag "v$ours"
-            $r = Open-UiReleasePage -Session $s -Starter $starter
+            $r = Open-UiReleasePage -Session $s -Starter $starter -Writer $heard
             $r.status | Should -Be 409
             $r.body.name | Should -Be 'no-new-version'
             $started.Count | Should -Be 1
+            $heard.ToString().Trim() | Should -Be 'front' -Because 'nothing was opened, so nothing more was said'
         }
         It 'the window and the release page are opened by ONE function' {
             $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'ui' 'Server.ps1') -Raw
