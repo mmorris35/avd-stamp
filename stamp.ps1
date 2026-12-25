@@ -192,7 +192,7 @@ function Invoke-StampVerb {
                 $record[[string] (Get-TakeoverRules).record_key] = [bool] $takeover
                 if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
                 # What a person should know before the "yes", in whole sentences: the page shows them with the plan and in the question.
-                $record['notes'] = @(@(Get-DesktopSizeLine -Changes $changes) + @($(if ($encryption.Contains('note')) { [string] $encryption.note })) | Where-Object { $_ })
+                $record['notes'] = @(@(Get-DesktopUserNote -Changes $changes) + @(Get-DesktopSizeLine -Changes $changes) + @($(if ($encryption.Contains('note')) { [string] $encryption.note })) | Where-Object { $_ })
                 $record['stamp_commit'] = Get-StampCommit
                 Write-StampLog (Get-StampVersionLine -Line 'version_line' -Current $current)
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record

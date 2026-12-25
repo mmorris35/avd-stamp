@@ -14,6 +14,7 @@ BeforeAll {
     function Get-V { Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json -AsHashtable }
     function Get-Calls { @((Read-FakeState).calls) }
     function Get-Why { [string] (Get-LatestReadback $w).refusal }
+    function Get-PlanNotes { $f = @(Get-ChildItem (Join-Path (Get-V).state_dir 'plans') -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc)[-1]; @((Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).notes) }
     function Get-PlanRows { $f = @(Get-ChildItem (Join-Path (Get-V).state_dir 'plans') -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc)[-1]; @((Get-Content -LiteralPath $f -Raw | ConvertFrom-Json).changes | ForEach-Object { "$($_.action) $($_.address)" }) }
 }
 
@@ -27,7 +28,9 @@ Describe 'the move, from end to end' {
         $v = Get-V
         "$($v.desktop_user_upn) $($v.desktop_user_object_id) $($v.desktop_user_previous_upn) $($v.desktop_user_previous_object_id)" | Should -Be "$New $NewId $Old $OldId"
         (Read-FakeState).session_host.assigned_user | Should -Be $Old -Because 'move-user itself changes nothing in Azure'
+        (Get-PlanNotes) | Should -BeNullOrEmpty -Because 'twin: a first desktop is given to nobody else'
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        Get-PlanNotes | Should -Be @([string] (Get-TakeoverRules).lines.plan_note) -Because 'the page shows it before the yes'
         @(Get-PlanRows | Sort-Object) | Should -Be (@("update $Assign", 'replace module.avd.azurerm_role_assignment.desktop_user_application_group[0]', 'replace module.avd.azurerm_role_assignment.desktop_user_vm_login[0]') | Sort-Object)
         $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
         $r.exit | Should -Be 0 -Because $r.output

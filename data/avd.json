@@ -310,6 +310,7 @@
       "facts": { "licence": "whether this person has a licence for the desktop", "mfa": "whether this person has a second factor", "roles": "whether this person has an admin role" },
       "lines": {
         "plan": "plan: the desktop changes hands: two role assignments are deleted and made again, and the assigned user changes. Nothing on the desktop is deleted",
+        "plan_note": "The desktop changes hands: it will belong to the person the values file names now, and the one who has it can't open it any more. Nothing on the desktop is deleted.",
         "not_known": "move-user: not known: {fact}. Look yourself before you go on",
         "eligible_not_read": "move-user: admin roles that are only eligible are not read here",
         "same": "move-user: the desktop belongs to this person already; nothing to do",
