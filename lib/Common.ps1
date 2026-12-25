@@ -41,11 +41,13 @@ function Read-JsonFile {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw (New-Refusal 'file-missing' "file not found: $Path")
     }
-    try {
-        return Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 32
-    } catch [StampRefusal] { throw } catch {
-        throw (New-Refusal 'file-invalid' "not valid JSON: $Path ($($_.Exception.Message))")
-    }
+    $value = $null
+    try { $value = Get-Content -LiteralPath $Path -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 32 }
+    catch { throw (New-Refusal 'file-invalid' "not valid JSON: $Path ($($_.Exception.Message))") }
+    # An empty file, and one full of zero bytes (what a power cut can leave), read as $null without an error. That is a
+    # damaged file, never "there is nothing".
+    if ($null -eq $value) { throw (New-Refusal 'file-invalid' "not valid JSON: $Path (the file is there and holds nothing)") }
+    return $value
 }
 
 function Copy-FileAccessRights {
@@ -70,6 +72,13 @@ function Copy-FileAccessRights {
 }
 
 $script:KeptRecords = @{}   # path of a record -> the files this run kept beside it because it could not be replaced
+$script:RecordBase = @{}    # path of a record -> the fingerprint it had when this run last read or wrote it (Get-TextMark)
+
+function Get-TextMark {
+    # Twelve characters that name a text: which record a kept file was meant to replace.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]] $Bytes)
+    return [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($Bytes)).Substring(0, 12).ToLowerInvariant()
+}
 
 function Write-WholeFile {
     # The text into the file, whole or not at all: beside it first, then in its place. A run that is killed in between leaves
@@ -79,8 +88,12 @@ function Write-WholeFile {
     # the same record that works removes what this run kept, and only that: another run's file may hold what no record has.
     # The rights of a file that is there go over to the new one: somebody may have closed it further than its folder.
     # What a killed run left beside it is removed by the next write, when it is only half.
+    # The name beside it says which record it was meant to replace: the one this run last read or wrote, not the one that
+    # lies there when the write fails. Read-StampRecord goes by that, and by no clock.
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][AllowEmptyString()][string] $Text, [AllowNull()][int[]] $Waits)
-    $new = "$Path.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
+    $base = $(if ($script:RecordBase.ContainsKey($Path)) { [string] $script:RecordBase[$Path] } else { 'new' })
+    $new = "$Path.$PID.$base.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
+    $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Text)
     foreach ($old in @(Get-ChildItem -Path "$([WildcardPattern]::Escape($Path)).*.tmp" -File -ErrorAction SilentlyContinue)) {
         if ($old.LastWriteTimeUtc -ge [datetime]::UtcNow.AddHours(-1)) { continue }
         $whole = $true
@@ -90,7 +103,8 @@ function Write-WholeFile {
     $kept = $null
     try {
         if (Test-Path -LiteralPath $Path -PathType Leaf) { [System.IO.File]::WriteAllText($new, ''); Copy-FileAccessRights -From $Path -To $new }   # the rights first, then the text
-        [System.IO.File]::WriteAllText($new, $Text, [System.Text.UTF8Encoding]::new($false))
+        $file = [System.IO.File]::Open($new, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
+        try { $file.Write($bytes, 0, $bytes.Length); $file.Flush($true) } finally { $file.Dispose() }   # on the disk, not only on its way: a power cut after the move would leave zeros
         for ($try = 0; ; $try++) {
             try { [System.IO.File]::Move($new, $Path, $true); break }
             catch {
@@ -101,7 +115,7 @@ function Write-WholeFile {
                 if ($try -lt $Waits.Count) { Start-Sleep -Milliseconds $Waits[$try]; continue }
                 $kept = $new   # from here on nothing removes it, whatever fails next
                 $rules = Get-StampData 'files'
-                $name = "$Path.$PID$([string] $rules.kept_ending)"
+                $name = "$Path.$PID.$base$([string] $rules.kept_ending)"
                 try { [System.IO.File]::Move($new, $name, $true); $kept = $name } catch { $null = $_ }   # that name is blocked too: it stays where it is
                 $script:KeptRecords[$Path] = @(@($script:KeptRecords[$Path]) + $kept | Where-Object { $_ } | Select-Object -Unique)
                 throw (New-Refusal 'record-not-written' ([string] $rules.not_written).Replace('{path}', $Path).Replace('{kept}', $kept).Replace('{name}', (Split-Path -Leaf $Path)).Replace('{error}', $ex.Message.TrimEnd('.')))
@@ -109,6 +123,7 @@ function Write-WholeFile {
         }
         foreach ($mine in @($script:KeptRecords[$Path] | Where-Object { $_ })) { Remove-Item -LiteralPath $mine -Force -ErrorAction SilentlyContinue }
         $script:KeptRecords.Remove($Path)
+        $script:RecordBase[$Path] = Get-TextMark -Bytes $bytes
     } finally { if ($null -eq $kept -and (Test-Path -LiteralPath $new)) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue } }
 }
 
@@ -118,6 +133,98 @@ function Write-JsonFile {
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $json = $Value | ConvertTo-Json -Depth 32
     Write-WholeFile -Path $Path -Text ($json + "`n")
+}
+
+function Read-RecordFile {
+    # One file as @{ path; whole; record; mark; bytes }: a record is whole when it reads as an object. $null when it can't be read now.
+    param([Parameter(Mandatory)][string] $Path)
+    $bytes = $null
+    foreach ($wait in 50, 100, 200, 0) { try { $bytes = [System.IO.File]::ReadAllBytes($Path); break } catch { if (-not (Test-Path -LiteralPath $Path)) { break }; Start-Sleep -Milliseconds $wait } }   # somebody may be putting it in place right now
+    if ($null -eq $bytes) { return $null }
+    $value = $null
+    try { $value = [System.Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -Depth 32 -ErrorAction Stop } catch { Write-Debug 'not whole' }
+    return @{ path = $Path; whole = ($value -is [System.Collections.IDictionary]); record = $value; mark = (Get-TextMark -Bytes $bytes); bytes = $bytes }
+}
+
+function Get-KeptRecordFiles {
+    # The files that lie beside a record because a run could not put them in its place, or was killed before it did:
+    # <record>.<run>.<the record it was meant to replace><kept_ending>, or the same with .tmp. Callers wrap in @().
+    param([Parameter(Mandatory)][string] $Path)
+    $ending = [regex]::Escape([string] (Get-StampData 'files').kept_ending)
+    $shape = '^' + [regex]::Escape((Split-Path -Leaf $Path)) + '\.\d+(\.(?<base>[0-9a-f]{12}|new))?(' + $ending + '|\.[0-9a-f]{8}\.tmp)$'
+    foreach ($f in @(Get-ChildItem -LiteralPath (Split-Path -Parent $Path) -File -ErrorAction SilentlyContinue)) {
+        if ($f.Name -cmatch $shape) { @{ path = $f.FullName; base = $(if ($Matches.ContainsKey('base')) { [string] $Matches['base'] } else { '' }); half_is_nothing = $f.Name.EndsWith('.tmp', [System.StringComparison]::Ordinal) } }
+    }
+}
+
+function Read-StampRecord {
+    <#
+      .SYNOPSIS
+      The stamp's current record (state_dir/current.json), and whether it is the latest. The ONE reader: every verb and the page.
+      @{ state; record; path; kept }. state:
+        none      there is no record and nothing beside it: nothing is stamped
+        good      the record is whole and nothing newer lies beside it
+        newer     a run could not put its record in place, and what it meant to replace is what lies there: record is the newer one
+        unclear   files lie beside it and nothing says which is the latest; record is the one in its place, or $null
+        damaged   the record is there and can't be read; record is $null
+      Changes nothing. Move-NewerRecord puts a newer one in its place.
+    #>
+    param([Parameter(Mandatory)][string] $StateDir)
+    $path = Join-Path $StateDir 'current.json'
+    $out = [ordered]@{ state = 'none'; record = $null; path = $path; kept = @() }
+    if (-not (Test-Path -LiteralPath $StateDir -PathType Container)) { return $out }
+    $there = Test-Path -LiteralPath $path -PathType Leaf
+    $now = $(if ($there) { Read-RecordFile -Path $path } else { $null })
+    $mark = $(if ($null -ne $now) { [string] $now.mark } else { 'new' })
+    $script:RecordBase[$path] = $mark
+    $kept = @(foreach ($k in @(Get-KeptRecordFiles -Path $path)) {
+            $file = Read-RecordFile -Path $k.path
+            if ($null -eq $file -or ($k.half_is_nothing -and -not $file.whole)) { continue }   # another run is writing it, or was killed in the middle
+            if ($file.mark -ceq $mark) { continue }   # what it holds is in its place already
+            $file['base'] = $k.base; $file
+        })
+    $out.kept = @($kept | ForEach-Object { [string] $_.path })
+    if ($there -and ($null -eq $now -or -not $now.whole)) { $out.state = 'damaged'; return $out }
+    if ($there) { $out.record = $now.record }
+    if ($kept.Count -eq 0) { if ($there) { $out.state = 'good' }; return $out }
+    $texts = @($kept | ForEach-Object { [string] $_.mark } | Select-Object -Unique)
+    if ($there -and $texts.Count -eq 1 -and $kept[0].whole -and @($kept | Where-Object { $_.base -cne $mark }).Count -eq 0) { $out.state = 'newer'; $out.record = $kept[0].record; return $out }
+    $out.state = 'unclear'
+    return $out
+}
+
+function Move-NewerRecord {
+    # Puts the record of a run that could not write it in its place. The caller holds the run lock. Nothing newer: nothing happens.
+    # From here on the kept files are this run's own: when this write fails too, the next one that works removes them.
+    param([Parameter(Mandatory)][string] $StateDir)
+    $read = Read-StampRecord -StateDir $StateDir   # again, now that no other run can change it
+    if ($read.state -cne 'newer') { return $false }
+    $text = [System.IO.File]::ReadAllText([string] $read.kept[0])
+    $script:KeptRecords[$read.path] = @(@($script:KeptRecords[$read.path]) + @($read.kept) | Where-Object { $_ } | Select-Object -Unique)
+    Write-WholeFile -Path $read.path -Text $text
+    return $true
+}
+
+function Remove-StampRecord {
+    # Nothing is stamped any more. What lies beside the record goes first: left alone, it would speak of a desktop that is gone.
+    param([Parameter(Mandatory)][string] $StateDir)
+    $path = Join-Path $StateDir 'current.json'
+    foreach ($k in @(Get-KeptRecordFiles -Path $path)) { Remove-Item -LiteralPath $k.path -Force }
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+}
+
+function New-StandInRecord {
+    # For the verbs that have to work without a record that can be read (undo first of all): it says what an apply always says,
+    # that every setting of the tenant in data/singletons.json was recorded, and it takes the sign-in rules for enforced, so
+    # that undo looks at them. Terraform's own state says what is destroyed, not this.
+    param([Parameter(Mandatory)][string] $RunId)
+    return @{ state = 'applied'; applied_run_id = $RunId; enforced = $true; changed_singletons = @((Get-StampData 'singletons').singletons.Values | ForEach-Object { [string] $_.object_id }) }
+}
+
+function Get-RecordLine {
+    # What data says about a record that is not simply good: a line of the log, or a refusal's words.
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Read)
+    return ([string] (Get-StampData 'files').record.lines[$Name]).Replace('{path}', [string] $Read.path).Replace('{kept}', (@($Read.kept) -join ', ')).Replace('{name}', (Split-Path -Leaf ([string] $Read.path)))
 }
 
 function Read-NewVersionRecord {

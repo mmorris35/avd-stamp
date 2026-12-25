@@ -99,7 +99,7 @@ function Invoke-Undo {
     try { $destroyed = $Clients.terraform.Destroy($stages) }
     catch { Write-StampLog ([string] $gates.undo.destroy_stage_failed_line).Replace('{stage}', (Get-FailedStageName -Exception $_.Exception)); throw }
     $Readback.counts.resources_changed += [int] $destroyed.resources_changed
-    Remove-Item -LiteralPath (Join-Path $StateDir 'current.json') -Force
+    Remove-StampRecord -StateDir $StateDir
     Write-StampLog "undo: destroy ran in $($stages.Count) stage(s): $(@($stages | ForEach-Object { $_.name }) -join ', ')"
 
     # Check 6: the print again, after undo, from the read-back.

@@ -173,6 +173,15 @@ flowchart LR
 
 The stamp's management calls run as its own app identity. A new install makes that identity's key in the PC's TPM (the Microsoft Platform Crypto Provider) and asks for it as not exportable. An install made before has a software key in the operator's Windows profile, marked as not exportable; `stamp key` moves it into the TPM. Where the PC has no TPM, the stamp refuses and says how to choose the software key. A copy of the tool alone has no key, so it can't sign in.
 
+## When a record can't be written or read
+
+The stamp keeps what it has built in `current.json` in the state folder.
+
+- Another program can hold that file (a virus scanner, a sync program). The stamp tries for about half a minute, then ends with `record-not-written` and leaves the whole record beside it. The next verb puts it in place by itself and says so.
+- When another run has written a record since, the stamp can't know which is the latest. `stamp apply` and `stamp enforce` refuse `record-unclear` and name the files; the others go on and say it.
+- A record that is empty or damaged is never read as "nothing is built". Put a good copy back. Without one, `stamp status`, `stamp stop`, `stamp signout` and `stamp undo` still work; everything else refuses `record-damaged`.
+- `stamp undo` works in each of these cases. When there is no `current.json` at all, it says where it looked.
+
 ## The stamp's own key: `stamp key`
 
 Each computer that runs the stamp has a key of its own, with a certificate on the stamp's app registration. `stamp key` gives this computer a new key in its TPM and a certificate for 360 days. The status card's row "Stamp's own sign-in" shows where the key is and until when; from 14 days before the end it says to run `stamp key`. Both numbers are data (`data/signers.json`, `data/connect.json`).

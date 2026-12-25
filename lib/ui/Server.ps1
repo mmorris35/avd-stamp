@@ -548,15 +548,16 @@ function Get-UiState {
     $active = ($null -ne $run -and -not $run.finished -and -not $run.quiet)
     $pending = Get-UiPendingConfirm -Session $Session
     $actions = Get-UiActions
-    $current = $null
-    $currentPath = Join-Path $Session.state_dir 'current.json'
-    if (Test-Path -LiteralPath $currentPath -PathType Leaf) { try { $current = Read-JsonFile $currentPath } catch { $current = $null } }
+    $read = Read-StampRecord -StateDir $Session.state_dir
+    $current = $read.record
+    $unread = ($null -eq $current -and [string] $read.state -cne 'none')   # something is there and can't be used: never "nothing is built"
 
     # A person who said no at a confirmation has no problem: the page stays where it was, with one line.
     $calm = ($null -ne $Session.last -and [string] $Session.last.result -eq 'refused' -and $d.refusals.known.ContainsKey([string] $Session.last.refusal) -and $d.refusals.known[[string] $Session.last.refusal].ContainsKey('calm'))
     $key = 'nothing_built'
     if ($active) { $key = $(if ($pending) { 'confirm' } else { [string] $actions[[string] $run.action].state_while }) }
     elseif ($null -ne $Session.last -and [string] $Session.last.result -ne 'ok' -and -not $calm) { $key = 'problem' }
+    elseif ($unread) { $key = 'record_unread' }
     elseif ($null -ne $current) {
         if ($current.ContainsKey('state') -and [string] $current.state -ne 'applied') { $key = 'built_unfinished' }
         elseif ($null -ne $Session.plan -and @($Session.plan.changes).Count -gt 0) { $key = 'planned_change' }   # a desktop is there, and a plan to change it
@@ -632,7 +633,7 @@ function Get-UiState {
         read_seconds = (Get-UiReadSeconds -Session $Session)
         read_first = [bool] (-not $Session.read_once -and $null -eq $Session.account -and $Session.signin -eq 'unknown')
         account   = (Get-UiAccountView -Session $Session)
-        built     = [bool] ($null -ne $current)
+        built     = [bool] ($null -ne $current -or $unread)
         remove    = [ordered]@{ about = [string] $c.prompts.undo; verify = $Session.verify }
         screens   = @($d.screens)
         tones     = $d.tones

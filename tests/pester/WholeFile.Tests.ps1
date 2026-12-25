@@ -41,15 +41,15 @@ Describe 'Write-WholeFile' {
         $e = { Write-WholeFile -Path $dir -Text 'new' -Waits @(1, 1) } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'record-not-written'
         Get-Content -LiteralPath (Join-Path $dir 'x') | Should -Be 'x'
-        $kept = "$dir.$PID.not-written"
+        $kept = "$dir.$PID.new.not-written"
         Get-Content -LiteralPath $kept | Should -Be 'new' -Because 'the work it records is done: the text is kept'
         $e.Exception.Message | Should -Match ([regex]::Escape($kept))
         $e.Exception.Message | Should -Not -Match '\{\w+\}'
         @(Get-ChildItem -LiteralPath $TestDrive -Filter '*.tmp').Count | Should -Be 0
     }
     It 'when the other name is blocked too, the text stays where it is, and the refusal names that file' {
-        $dir = "$f.d"; $null = New-Item -ItemType Directory -Path $dir, "$dir.$PID.not-written"
-        foreach ($d in $dir, "$dir.$PID.not-written") { Set-Content -LiteralPath (Join-Path $d 'x') -Value 'x' }
+        $dir = "$f.d"; $null = New-Item -ItemType Directory -Path $dir, "$dir.$PID.new.not-written"
+        foreach ($d in $dir, "$dir.$PID.new.not-written") { Set-Content -LiteralPath (Join-Path $d 'x') -Value 'x' }
         $e = { Write-WholeFile -Path $dir -Text '{ "a": 7 }' -Waits @(1) } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'record-not-written'
         $left = @(Get-ChildItem -LiteralPath $TestDrive -Filter "$(Split-Path -Leaf $dir).*.tmp")
@@ -65,11 +65,16 @@ Describe 'Write-WholeFile' {
         $null = New-Item -ItemType Directory -Path $f; Set-Content -LiteralPath (Join-Path $f 'x') -Value 'x'
         { Write-WholeFile -Path $f -Text '{ "a": 1 }' -Waits @(1) } | Should -Throw
         Set-Content -LiteralPath "$f.1.not-written" -Value '{ "a": 0 }'
-        Test-Path -LiteralPath "$f.$PID.not-written" | Should -BeTrue -Because 'or the test proves nothing'
+        Test-Path -LiteralPath "$f.$PID.new.not-written" | Should -BeTrue -Because 'or the test proves nothing'
         Remove-Item -LiteralPath $f -Recurse
         Write-JsonFile -Path $f -Value @{ a = 2 }
-        Test-Path -LiteralPath "$f.$PID.not-written" | Should -BeFalse
+        Test-Path -LiteralPath "$f.$PID.new.not-written" | Should -BeFalse
         Test-Path -LiteralPath "$f.1.not-written" | Should -BeTrue
+    }
+    It 'the text is on the disk before it takes its place (a power cut would leave zeros otherwise)' {
+        $code = [regex]::Match((Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'Common.ps1') -Raw), '(?s)function Write-WholeFile \{.*?\n\}').Value
+        $code.IndexOf('.Flush($true)') | Should -BeGreaterThan 0
+        $code.IndexOf('.Flush($true)') | Should -BeLessThan $code.IndexOf('::Move($new, $Path')
     }
     It 'the refusal carries what the system said' {
         $null = New-Item -ItemType Directory -Path $f; Set-Content -LiteralPath (Join-Path $f 'x') -Value 'x'
@@ -89,7 +94,7 @@ Describe 'Write-WholeFile' {
             } finally { $null = $ps.EndInvoke($h); $ps.Dispose() }
         }
         (Read-JsonFile $f).a | Should -Be 2 -Because 'the old record is whole'
-        (Read-JsonFile "$f.$PID.not-written").a | Should -Be 3
+        (Read-JsonFile "$f.$PID.$(Get-TextMark -Bytes ([System.IO.File]::ReadAllBytes($f))).not-written").a | Should -Be 3
     }
     It 'the patience in data is about half a minute, with short pauses first' {
         $all = @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries })

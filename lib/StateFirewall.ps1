@@ -22,7 +22,8 @@ function Remove-LeftoverStampRules {
     $removed = [System.Collections.Generic.List[string]]::new()
     if (-not (Test-Path -LiteralPath $dir)) { return @() }
     foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File)) {
-        $rec = Read-JsonFile $file.FullName
+        $rec = $null
+        try { $rec = Read-JsonFile $file.FullName } catch { Write-StampLog ([string] (Get-StampData 'files').record.lines.address_unread).Replace('{path}', $file.FullName); continue }   # undo has to go on
         if ([string] $rec.account -ne $Account) { continue }
         $ip = [string] $rec.ip
         if (-not $rec.preexisting -and ((Get-RuleAddresses -Storage $Storage -Account $Account) -ccontains $ip)) {
