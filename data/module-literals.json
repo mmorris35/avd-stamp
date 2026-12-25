@@ -1,5 +1,5 @@
 {
-  "comment": "Every fixed value that stands in a module or in the root's variables instead of data, and why it may. tests/pester/ModuleLiterals.Tests.ps1 compares this list with the .tf files in both directions, value included: a new or changed fixed value fails until it is moved to data or listed here. A line is: file | block | attribute | value.",
+  "comment": "Every fixed value that stands in a module or in the root's variables instead of data, and why it may. tests/pester/ModuleLiterals.Tests.ps1 compares this list with the .tf files in both directions, value included: a new or changed fixed value fails until it is moved to data or listed here. It sees an attribute whose whole value is fixed; a fixed value inside an expression, such as coalesce(x, false), is not seen, so look for those in a review. A line is: file | block | attribute | value.",
   "schema_version": 1,
   "allowed": [
     {
