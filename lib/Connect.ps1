@@ -208,6 +208,9 @@ function Get-StatusCard {
     # Redirections, Disk and Policies (lib/Workstation.ps1): they inform, and never change connect_ready.
     $rows += @(Get-WorkstationRows -Clients $Clients -V $V -Ids $ids -ListFailure $listFailure)
 
+    # Stamp's own sign-in (lib/identity/Key.ps1): the certificate on this PC, no network call. It informs, and never changes connect_ready.
+    $rows += , (Get-StampSignInRow -Clients $Clients -V $V -ReadUtc $clock.Now())
+
     $ready = Get-ConnectReady -Rows $rows -Enforced (Test-StampEnforced -Current $Current)
     return [ordered]@{ stamped = $true; rows = @($rows); connect_ready = $ready; ids = $ids }
 }

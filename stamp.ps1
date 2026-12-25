@@ -3,8 +3,16 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | new-version
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key | new-version
+  key gives THIS computer a new key in its TPM for the stamp's own sign-in: it moves a software key into the TPM, renews a
+  key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
+  names this computer (default: its own name). When this computer's key is in the TPM already and far from its end, key
+  says so and stops; key -Renew makes a new one all the same, after a typed phrase. A word without its switch ('key list')
+  is refused, on every verb. key -List shows every computer on the identity: name, until when, which one
+  is this one. key -Remove <name or thumbprint> takes one off, after a typed word; never the one in use here, never the last
+  valid one. The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the
+  same time; only Terraform's own lock holds between PCs.
   workstation puts the desktop's Entra device into the stamp's device group (the operator's sign-in) and assigns the stamp's
   Intune policies to that group; stamp apply runs it as its last step (lib/Workstation.ps1). Safe to run again.
   signin starts the ONE sign-in the stamp ever starts: az login for the values file's tenant, in the browser, then the values
@@ -38,6 +46,12 @@ param(
     [string] $Msi,
     [string] $Sha256,
     [switch] $Remove,
+    # stamp key -Remove <name or thumbprint>: which row. Exact value as stamp key -List shows it; never a guess.
+    [Parameter(Position = 1)][string] $Target,
+    [switch] $List,
+    [string] $Name,
+    # stamp key -Renew: a new key although this computer's TPM key is far from its end; asks for its own typed phrase.
+    [switch] $Renew,
     [string] $Progress,
     [string] $ExpectPlan,
     [switch] $Timed
@@ -71,7 +85,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'new-version')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key', 'new-version')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -82,6 +96,24 @@ if ($Verbs -cnotcontains $Verb) {
     exit 64
 }
 
+# A word or a switch that belongs to another line is refused by name BEFORE the values file is read and the clients are
+# made: nothing is read, made or sent. Without this, 'stamp key list' (a forgotten hyphen) ran as 'stamp key' and made a
+# new key, and every verb swallowed a stray word. The word itself is not repeated: it may be the name of a computer.
+$argumentRefusal = $null
+if (-not [string]::IsNullOrEmpty($Target) -and -not ($Verb -ceq 'key' -and $Remove)) {
+    $argumentRefusal = "refused: stray-word: a word after 'stamp $Verb' is not understood$(if ($Verb -ceq 'key') { '. The forms are: stamp key, stamp key -List, stamp key -Name <name>, stamp key -Renew, stamp key -Remove <name or thumbprint>' } else { '; only stamp key -Remove takes one' }). Nothing was read, made or sent"
+}
+elseif ($Verb -cne 'key' -and ($List -or $Renew -or $PSBoundParameters.ContainsKey('Name'))) {
+    $argumentRefusal = "refused: switch-of-another-verb: -List, -Name and -Renew belong to stamp key, not to stamp $Verb. Nothing was read, made or sent"
+}
+elseif (@($List, $Remove, $Renew | Where-Object { $_ }).Count -gt 1 -or (($List -or $Remove) -and $PSBoundParameters.ContainsKey('Name'))) {
+    $argumentRefusal = 'refused: key-switches: stamp key takes ONE of -List, -Remove <name or thumbprint>, -Renew; -Name goes with stamp key alone or with -Renew. Nothing was read, made or sent'
+}
+if ($argumentRefusal) {
+    Write-Error -Message $argumentRefusal -ErrorAction Continue
+    exit 2
+}
+
 function Get-CurrentStampRecord {
     param([Parameter(Mandatory)][string] $StateDir)
     $path = Join-Path $StateDir 'current.json'
@@ -89,17 +121,8 @@ function Get-CurrentStampRecord {
     return $null
 }
 
-function Get-LatestPlanRecord {
-    param([Parameter(Mandatory)][string] $StateDir)
-    $dir = Join-Path $StateDir 'plans'
-    if (-not (Test-Path -LiteralPath $dir)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $dir -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc, Name | Select-Object -Last 1
-    if ($latest) { return Read-JsonFile $latest.FullName }
-    return $null
-}
-
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{})
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $KeyArgs = @{})
     # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
     # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
@@ -112,7 +135,7 @@ function Invoke-StampVerb {
             # J10 check 2: client_id resolves to exactly one app registration carrying the data display name and this signer's
             # certificate (lib/identity/Bootstrap.ps1), read under the operator's sign-in; then J7 check 1: the plan-time
             # preconditions, each a named refusal, before anything else (design 3.2(c), 3.3, 9, 18.1 D1).
-            Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback | Out-Null
+            $identity = Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
             Assert-DesktopUserPresent -V $V   # A1: the three connect keys bootstrap writes, or desktop-user-missing
             Write-RemoteSignInNote -Read (Get-RemoteSignIn -Operator $Clients.bootstrap)   # informs, never blocks
@@ -154,6 +177,9 @@ function Invoke-StampVerb {
                 # E2: the plan's encryption-at-host value is recorded; stamp apply passes this one and reads nothing again.
                 $record[[string] (Get-EncryptionAtHostRules).plan_record_key] = [bool] $encryption.enabled
                 $record[[string] (Get-AgentRegistrationRules).plan_record_key] = [bool] $agent
+                # The key this plan was made with: Terraform's own sign-in used it too. stamp key -Remove takes this computer's OLD key
+                # off only when the newest plan on file was made with the new one (lib/identity/Key.ps1).
+                $record['signer_thumbprint'] = [string] $identity.thumbprint
                 if ($encryption.Contains('note')) { $record[[string] (Get-EncryptionAtHostRules).plan_record_note_key] = [string] $encryption.note }
                 Write-JsonFile -Path (Join-Path $stateDir 'plans' "plan-$RunId.json") -Value $record
             } | Out-Null
@@ -306,6 +332,13 @@ function Invoke-StampVerb {
         'app' {
             $Readback.tenant_id = Invoke-StampApp -Clients $Clients -V $V -Current $current -MsiPath ([string] $App['msi']) -Sha256 ([string] $App['sha256']) -Remove:([bool] $App['remove']) -Account $account -StateDir $stateDir
         }
+        'key' {
+            # lib/identity/Key.ps1: under the operator's sign-in only. -List reads; the other two hold the run lock, so neither
+            # overlaps a plan, an apply or a stop on this PC (a plan that is running holds the old key).
+            if ([bool] $KeyArgs['list']) { Invoke-StampKeyList -Clients $Clients -V $V -Readback $Readback | Out-Null }
+            elseif ([bool] $KeyArgs['remove']) { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Remove-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Target ([string] $KeyArgs['target']) } | Out-Null }
+            else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $KeyArgs['name']) -Renew:([bool] $KeyArgs['renew']) } | Out-Null }
+        }
         'new-version' {
             # The page's daily look (data/ui.json update): one GET with no token and no sign-in, once a day at most.
             Invoke-NewVersionLook -Releases $Clients.releases -StateDir $stateDir | Out-Null
@@ -346,7 +379,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove }
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name; renew = [bool] $Renew }
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     if ($timedRead) {

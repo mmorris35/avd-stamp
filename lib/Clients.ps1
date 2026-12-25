@@ -64,7 +64,7 @@ function New-StampClients {
         terraform = New-LiveTerraformClient -Values $Values -Runner $TerraformRunner -SignerSource $SignerSource
         arm       = New-LiveArmClient -Transport $stamp -Values $Values
         bootstrap = $bootstrap
-        signer    = New-StampSignerSource -SignerSource $SignerSource
+        signer    = New-StampSignerSource -SignerSource $SignerSource -Transport $Transport
         clock     = New-WallClock
         launcher  = New-LiveLauncher
         apps      = New-LiveAppsClient -Transport $stamp

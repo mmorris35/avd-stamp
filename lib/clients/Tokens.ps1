@@ -54,7 +54,9 @@ function Get-StampSignerPair {
       signer finds the one whose key is on this machine, and never makes another. -Create (bootstrap only, with neither) asks
       the signer to make the key. Returns @{ Signer; Info }.
     #>
-    param([Parameter(Mandatory)][hashtable] $Values, [string] $DefaultSignerName, [string[]] $HeldThumbprints, [switch] $Create)
+    param([Parameter(Mandatory)][hashtable] $Values, [string] $DefaultSignerName, [string[]] $HeldThumbprints, [switch] $Create,
+        # The status card and stamp key -List read the certificate on this PC also after it has ended: no refusal for its dates.
+        [switch] $AnyDates)
     $profileName = Get-LiveRequiredValue -Values $Values -Key 'profile'
     $signerName = $DefaultSignerName
     if ($Values.ContainsKey('signer') -and -not [string]::IsNullOrWhiteSpace([string] $Values['signer'])) { $signerName = [string] $Values['signer'] }
@@ -67,22 +69,95 @@ function Get-StampSignerPair {
     elseif ($Create) { $options['Create'] = $true }
     $info = Get-SignerInfo -Signer $signer -Options $options
     $problem = Get-SignerCertificateDateProblem -Certificate $info.Certificate
-    if ($problem) { throw (New-Refusal 'signer-certificate-dates' "refused: $problem") }
+    if ($problem -and -not $AnyDates) {
+        # A certificate that has ended is renewed with stamp key (it runs under the operator's sign-in, so it still works); one
+        # that is not valid YET works by itself later, and its text says so.
+        $ended = ($info.Certificate.NotAfter.ToUniversalTime() -le [datetime]::UtcNow)
+        throw (New-Refusal 'signer-certificate-dates' "refused: $problem$(if ($ended) { '. The stamp''s own sign-in has ended: run stamp key to give this computer a new key' })")
+    }
     return [pscustomobject]@{ Signer = $signer; Info = $info }
 }
 
 function New-StampSignerSource {
     # The signer entry of the client set (lib/Clients.ps1): Pair($values, $create, $held) -> @{ Signer; Info } through
     # Get-StampSignerPair ($held: the thumbprints an existing app carries, bootstrap only); -SignerSource (tests) answers instead. The fake set has the same method (tests/pester/fakes/Clients.ps1).
-    param([scriptblock] $SignerSource)
-    $source = [pscustomobject]@{ kind = 'live'; name = 'Signer'; Override = $SignerSource }
+    # For stamp key and the status card (lib/identity/Key.ps1), every one through the same Get-StampSignerPair:
+    #   Find($values)                   the key the values file names, also when its certificate has ended; $null when it is not on this PC
+    #   Open($values, $name, $thumb)    one named key of one signer on this PC
+    #   New($values, $name)             a NEW key with the signer $name (data/key.json signer), whatever the values file names
+    #   Local($values)                  the stamp's own certificates on this PC (signers/Signer.ps1 Get-LocalSignerCertificates)
+    #   Token($values, $pair, $resource) one token for one resource with THAT key alone; nothing is cached or kept
+    #   Remove($values, $thumb)         deletes that certificate from this PC with its private key
+    param([scriptblock] $SignerSource, [scriptblock] $Transport)
+    $source = [pscustomobject]@{ kind = 'live'; name = 'Signer'; Override = $SignerSource; Transport = $Transport }
     $source | Add-Member -MemberType ScriptMethod -Name Pair -Value {
         param([hashtable] $values, [bool] $create, [string[]] $held)
         if ($null -ne $this.Override) { return (& $this.Override) }
         if ($create -or $held) { return (Get-StampSignerPair -Values $values -DefaultSignerName ([string] (Get-StampData 'bootstrap').default_signer) -HeldThumbprints $held -Create:$create) }
         return (Get-StampSignerPair -Values $values)
     }
+    $source | Add-Member -MemberType ScriptMethod -Name Find -Value {
+        param([hashtable] $values)
+        if ($null -ne $this.Override) { return (& $this.Override 'find' $values) }
+        if (-not $values.ContainsKey('signer_thumbprint') -or [string]::IsNullOrWhiteSpace([string] $values['signer_thumbprint'])) { return $null }
+        try { return (Get-StampSignerPair -Values $values -AnyDates) } catch { return $null }
+    }
+    $source | Add-Member -MemberType ScriptMethod -Name Open -Value {
+        param([hashtable] $values, [string] $name, [string] $thumbprint)
+        if ($null -ne $this.Override) { return (& $this.Override 'open' $values $name $thumbprint) }
+        return (Get-StampSignerPair -Values (Get-KeyValuesFor -Values $values -SignerName $name -Thumbprint $thumbprint))
+    }
+    $source | Add-Member -MemberType ScriptMethod -Name New -Value {
+        param([hashtable] $values, [string] $name)
+        if ($null -ne $this.Override) { return (& $this.Override 'new' $values $name) }
+        return (Get-StampSignerPair -Values (Get-KeyValuesFor -Values $values -SignerName $name -Thumbprint '') -Create)
+    }
+    $source | Add-Member -MemberType ScriptMethod -Name Local -Value {
+        param([hashtable] $values)
+        if ($null -ne $this.Override) { return @(& $this.Override 'local' $values) }
+        return @(Get-LocalSignerCertificates -ClientId (Get-LiveRequiredValue -Values $values -Key 'client_id'))
+    }
+    $source | Add-Member -MemberType ScriptMethod -Name Token -Value {
+        param([hashtable] $values, $pair, [string] $resource)
+        return (Request-StampKeyToken -Values $values -Pair $pair -Resource $resource -Transport $this.Transport)
+    }
+    $source | Add-Member -MemberType ScriptMethod -Name Remove -Value {
+        param([hashtable] $values, [string] $thumbprint)
+        if ($null -ne $this.Override) { return (& $this.Override 'remove' $values $thumbprint) }
+        return (Remove-LocalSignerCertificate -ClientId (Get-LiveRequiredValue -Values $values -Key 'client_id') -Thumbprint $thumbprint)
+    }
     return $source
+}
+
+function Get-KeyValuesFor {
+    # A copy of the values with another signer and key named, for Get-StampSignerPair: the ONE lookup stays the one lookup.
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $SignerName, [AllowEmptyString()][string] $Thumbprint)
+    $copy = @{}
+    foreach ($k in @($Values.Keys)) { $copy[$k] = $Values[$k] }
+    $copy['signer'] = $SignerName
+    $copy['signer_thumbprint'] = $Thumbprint
+    return $copy
+}
+
+function Request-StampKeyToken {
+    <#
+      .SYNOPSIS
+      stamp key, steps 3 and the proof after a removal: ONE token for ONE resource (data/live-clients.json token.scopes) with
+      the given key alone, through the same request the token provider makes (Request-StampAccessToken). The token is dropped
+      at once; only that it came is the result. A refusal is the token request's own (token-request-failed, with Microsoft's text).
+    #>
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)] $Pair, [Parameter(Mandatory)][string] $Resource, [scriptblock] $Transport)
+    if (-not $Transport) { $Transport = { param($Request) Invoke-LiveHttpTransport -Request $Request } }
+    $scope = [string] (Get-LiveField (Get-LiveClientRules).token.scopes $Resource)
+    if (-not $scope) { throw (New-Refusal 'token-resource' "refused: no token scope named '$Resource' in data/live-clients.json") }
+    $source = [pscustomobject]@{ Values = $Values; Signer = $Pair.Signer; Info = $Pair.Info }
+    $source | Add-Member -MemberType ScriptMethod -Name Mint -Value {
+        $tenant = Get-LiveRequiredValue -Values $this.Values -Key 'tenant_id'
+        $clientId = Get-LiveRequiredValue -Values $this.Values -Key 'client_id'
+        return (New-Assertion -Signer $this.Signer -SignerInfo $this.Info -ClientId $clientId -Audience (Get-AssertionAudience -TenantId $tenant))
+    }
+    $null = Request-StampAccessToken -Values $Values -Scope $scope -AssertionSource $source -Transport $Transport
+    return $true
 }
 
 function Get-MintedAssertion {
