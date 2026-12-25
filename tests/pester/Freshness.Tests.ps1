@@ -143,7 +143,13 @@ Describe 'CI asks how old it is (ci/settings_review.ps1)' {
             (Invoke-ReviewAge -For $for -Now $Day.AddDays(-3)).code | Should -Be 1
         }
     }
-    It 'the weekly job goes red before a build asks, with time for a new review' {
+    It 'the days are counted in UTC, whatever zone the PC is in (a time with an offset, late in the evening)' {
+        $late = [datetimeoffset]::new($Day.AddDays(20).AddHours(3), [timespan]::Zero).ToOffset([timespan]::FromHours(-8))   # still the 19th day on the west coast
+        $out = & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $RepoRoot 'ci' 'settings_review.ps1') -For watch -Now $late.ToString('o') 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 1 -Because $out
+        $out | Should -Match '20 day\(s\) ago'
+    }
+    It 'the daily job goes red before a build asks, with time for a new review' {
         [int] $Rules.watch_days | Should -BeLessOrEqual ([int] $Rules.max_age_days - 10)
     }
 }

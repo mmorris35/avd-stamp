@@ -1,10 +1,10 @@
 name: settings-review
-# Mondays: is the settings review that ships still young enough? It goes red ten days before a build asks about an old review
+# Every day: is the settings review that ships still young enough? It goes red ten days before a build asks about an old review
 # (data/freshness.json watch_days). It changes nothing. GitHub stops schedules in a public repository after 60 days without a
 # commit; the release workflow asks the same question again.
 on:
   schedule:
-    - cron: '17 15 * * 1'
+    - cron: '17 15 * * *'
   workflow_dispatch:
 permissions:
   contents: read

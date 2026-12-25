@@ -137,14 +137,14 @@ jobs:
       - name: Moves and targeted stages - real terraform through the live client's stage; without the settling step it must fail as the live run did
         shell: pwsh
         run: pwsh -NoProfile -File ci/staged_moves.ps1
-      - name: The test that needs a terraform and was skipped above (a size or an image in data that is not on its list refuses)
-        if: matrix.os == 'ubuntu-latest'
-        shell: pwsh
-        run: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 -SkipAnalyzer -NothingSkipped -Path tests/pester/AvdModule.Tests.ps1
       - name: Pester results
         if: always()
         shell: pwsh
         run: if (Test-Path tools/pester-results.xml) { Get-Content tools/pester-results.xml | Select-Object -First 3 }
+      - name: The test that needs a terraform and was skipped above (a size or an image in data that is not on its list refuses)
+        if: matrix.os == 'ubuntu-latest'
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/pester/Invoke-Tests.ps1 -SkipAnalyzer -NothingSkipped -Path tests/pester/AvdModule.Tests.ps1
       # The app's tests (tests/pester/AppShell.Tests.ps1) take pictures of its window: practice mode and stand-in pages only,
       # never a tenant. They are written outside the checkout. An uploaded picture is public. No folder (no app yet): no upload.
       - name: Pictures of the app's window (practice mode only)

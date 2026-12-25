@@ -4,7 +4,7 @@
   Is the settings review that ships (data/settings-review.json) fresh enough? The same reader as the stamp's own gate
   (lib/Freshness.ps1); the days stand in data/freshness.json.
 .DESCRIPTION
-  ci/settings_review.ps1 -For watch     the weekly job (.github/workflows/settings-review.yml): fails from watch_days on, so that
+  ci/settings_review.ps1 -For watch     the daily job (.github/workflows/settings-review.yml): fails from watch_days on, so that
                                         there is time to look at the settings again before anybody is asked about an old review
   ci/settings_review.ps1 -For release   the release workflow: fails when the review is older than max_age_days. A version that
                                         asks for old words on its first day is not released
@@ -20,6 +20,7 @@ foreach ($f in 'Common', 'Freshness') { . (Join-Path $repo 'lib' "$f.ps1") }
 if (-not $Root) { $Root = $repo }
 
 $rules = Get-ReviewRules
+$Now = $Now.ToUniversalTime()   # a time read from the command line comes back in this PC's zone, and a day is counted in UTC
 $status = Get-SettingsReviewStatus -Now $Now -Root $Root
 if ($status.state -cin 'missing', 'changed', 'future') {
     foreach ($line in @(Get-SettingsReviewLines -Status $status)) { Write-Host "FAIL $line" }
