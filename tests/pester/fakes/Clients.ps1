@@ -253,6 +253,7 @@ function New-FakeClients {
     # GET <item url> for a tenant singleton (for example /policies/identitySecurityDefaultsEnforcementPolicy): the object.
     $graph | Add-Member ScriptMethod GetSingleton { param($url)
         $s = Read-FakeState
+        if ($s.Contains('singleton_read_throws') -and $s.singleton_read_throws) { throw 'fake: 503 ServiceUnavailable' }
         if (-not $s.singletons.Contains($url)) { throw "fake: no singleton at $url" }
         $s.singletons[$url] }
     # PATCH <item url> with a body: 204, no content. update_singleton_ignored models a write that did not take (the restore read-back twin).
@@ -263,7 +264,14 @@ function New-FakeClients {
         if (-not $s.update_singleton_ignored) { foreach ($k in @($body.Keys)) { $s.singletons[$url][$k] = $body[$k] } }
         Save-FakeState $s }
     # GET /deviceManagement/deviceCompliancePolicies?$expand=assignments : the value array.
-    $graph | Add-Member ScriptMethod ListCompliancePolicies { @((Read-FakeState).compliance_policies) }
+    $graph | Add-Member ScriptMethod ListCompliancePolicies {
+        # compliance_hidden: @{ name; reads }: a policy that was just made is missing from the list for that many reads.
+        $s = Read-FakeState
+        if ($s.Contains('compliance_hidden') -and $null -ne $s.compliance_hidden -and [int] $s.compliance_hidden.reads -gt 0) {
+            $s.compliance_hidden.reads = [int] $s.compliance_hidden.reads - 1; Save-FakeState $s
+            return @($s.compliance_policies | Where-Object { [string] $_.displayName -cne [string] $s.compliance_hidden.name })
+        }
+        @($s.compliance_policies) }
     # GET /deviceManagement/configurationPolicies?$expand=assignments,settings : the value array.
     $graph | Add-Member ScriptMethod ListConfigurationPolicies { @((Read-FakeState).configuration_policies) }
     # The stamp's Graph objects (by name prefix), as a listing that is eventually consistent after destroy (listing_lag_polls).

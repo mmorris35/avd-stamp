@@ -170,7 +170,7 @@ resource "msgraph_resource" "updates" {
   lifecycle {
     precondition {
       condition     = can(regex("^10\\.0\\.[0-9]{5}\\.[0-9]{1,5}$", local.updates.os_minimum_version))
-      error_message = "update rule refused: os_minimum_version '${local.updates.os_minimum_version}' is not a full Windows version like 10.0.26100.9974 (data/intune.json updates)"
+      error_message = "update rule refused: os_minimum_version '${local.updates.os_minimum_version}' is not a full Windows version like 10.0.26100.9911 (data/intune.json updates)"
     }
     precondition {
       condition     = local.updates.grace_period_hours >= 24

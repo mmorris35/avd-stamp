@@ -255,6 +255,22 @@ Describe 'A: the VM in its group, and its policies on it' {
         Get-AssignedCount | Should -Be $PolicyCount
         (Get-Record $w)[[string] $Rules.record_key] | Should -BeTrue
     }
+    It 'a policy that Intune does not list: refused by name, nothing assigned or recorded; twin: one that is only late is waited for' {
+        $w = New-StampedWorld
+        $rule = "stamp: $($Intune.updates.display_name)"
+        foreach ($c in @(@{ reads = 1000; exit = 2 }, @{ reads = 2; exit = 0 })) {
+            Edit-FakeState { param($s) $s['compliance_hidden'] = @{ name = $rule; reads = $c.reads }; foreach ($p in @($s.compliance_policies) + @($s.configuration_policies)) { $p.assignments = @() } }
+            $rec = Get-Record $w; $rec.Remove([string] $Rules.record_key); $rec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $w.state 'current.json') -Encoding utf8
+            $r = Invoke-Stamp -Verb workstation -Values $w.values
+            $r.exit | Should -Be $c.exit -Because $r.output
+            if ($c.exit -eq 2) {
+                (Get-LatestReadback $w).refusal | Should -Be 'workstation-policies-missing'
+                ($r.output -replace '\s+', ' ') | Should -Match ([regex]::Escape($rule))
+                Get-AssignedCount | Should -Be 0
+                (Get-Record $w).Contains([string] $Rules.record_key) | Should -BeFalse
+            } else { Get-AssignedCount | Should -Be $PolicyCount; (Get-Record $w)[[string] $Rules.record_key] | Should -BeTrue }
+        }
+    }
     It 'A2: a leftover device with the same name: workstation-device-ambiguous, says how many, writes nothing' {
         $w = New-StampedWorld
         Edit-FakeState { param($s)

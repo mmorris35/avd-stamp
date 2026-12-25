@@ -1,7 +1,6 @@
 {
-  "comment": "TWIN fixture (must make the plan fail by name): the update rule without a day of grace and with half a version",
+  "comment": "TWIN fixture (must make the plan fail by name): the update rule without a day of grace",
   "updates": {
-    "grace_period_hours": 0,
-    "os_minimum_version": "10.0.26100"
+    "grace_period_hours": 0
   }
 }

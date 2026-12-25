@@ -102,12 +102,12 @@
     }
   },
   "updates": {
-    "comment": "A second compliance policy that holds one rule: Windows must not be older than os_minimum_version. It is a policy of its own because the days of grace belong to a whole policy: a desktop that has just missed an update gets grace_period_hours to put it in, while everything in the policy above counts at once. os_minimum_version is the security update (the B release, second Tuesday) of the month BEFORE the settings review, so that nobody is late who updates within a month; every settings review raises it. The three newer versions of Windows 11 have higher build numbers and pass. In the grace period Intune does not call the desktop non-compliant.",
+    "comment": "A second compliance policy that holds one rule: Windows must not be older than os_minimum_version. It is a policy of its own because the days of grace belong to a whole policy: a desktop that has just missed an update gets grace_period_hours to put it in, while everything in the policy above counts at once. os_minimum_version is the security update (the B release, second Tuesday) of the month BEFORE the settings review, and of its builds the LOWEST one: in the two months of a quarter that have a hotpatch, a desktop that takes it stands at a lower build than one with the full update, and both are up to date (the hotpatch calendar on the releases page), so that nobody is late who updates within a month; every settings review raises it. The three newer versions of Windows 11 have higher build numbers and pass. In the grace period Intune does not call the desktop non-compliant.",
     "display_name": "Windows updates",
     "description": "Stamped Windows update rule: Windows must not be older than the version named here. A desktop that is too old has some days to update.",
     "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-properties",
     "releases": "https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information",
-    "os_minimum_version": "10.0.26100.9974",
+    "os_minimum_version": "10.0.26100.9911",
     "os_minimum_released": "2026-11-10",
     "grace_period_hours": 336
   },

@@ -193,7 +193,8 @@ function Get-StatusCard {
     $assignments = $null; $policyFailure = $null
     try {
         $policy = @($Clients.graph.ListCompliancePolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'intune-compliance' -Name ([string] (Get-ReadbackField -Object $_ -Name 'displayName'))) })
-        # Assigned only when every one of the stamp's compliance policies is: the fewest assignments any of them has.
+        # The fewest assignments any of the listed ones has: one that is there and not assigned shows. One that is not there
+        # yet does not: a copy newer than the last build must not turn red. stamp workstation is what refuses that.
         if ($policy.Count -ge 1) { $assignments = [int] (@($policy | ForEach-Object { @(Get-ReadbackField -Object $_ -Name 'assignments' | Where-Object { $null -ne $_ }).Count }) | Measure-Object -Minimum).Minimum }
     } catch { $policyFailure = Get-ReadFailure -ErrorRecord $_ }
     $deviceFailure = if ($policyFailure) { $policyFailure } elseif ($null -ne $assignments -and $assignments -ge 1 -and $null -eq $device) { $deviceReason } else { $null }

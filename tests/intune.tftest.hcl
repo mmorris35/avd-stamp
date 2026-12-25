@@ -47,7 +47,7 @@ run "intune_plans_compliance_and_catalog_unassigned" {
   }
   # The update rule: a policy of its own with one setting, and days of grace; the other policy still counts at once.
   assert {
-    condition = (msgraph_resource.updates.body.displayName == "stamp: Windows updates" && msgraph_resource.updates.body.osMinimumVersion == "10.0.26100.9974"
+    condition = (msgraph_resource.updates.body.displayName == "stamp: Windows updates" && msgraph_resource.updates.body.osMinimumVersion == "10.0.26100.9911"
       && sort(keys(msgraph_resource.updates.body)) == tolist(["@odata.type", "description", "displayName", "osMinimumVersion", "scheduledActionsForRule"])
       && msgraph_resource.updates.body.scheduledActionsForRule[0].scheduledActionConfigurations[0].gracePeriodHours == 336
     && msgraph_resource.compliance["full"].body.scheduledActionsForRule[0].scheduledActionConfigurations[0].gracePeriodHours == 0)
@@ -133,7 +133,7 @@ run "intune_compliance_override_is_an_input" {
 }
 
 # Twin (check 2): an override key that is not a data setting is refused by name.
-run "twin_update_rule_without_grace_or_with_half_a_version_is_refused" {
+run "twin_update_rule_without_grace_is_refused" {
   command = plan
 
   module {
@@ -142,6 +142,20 @@ run "twin_update_rule_without_grace_or_with_half_a_version_is_refused" {
 
   variables {
     twins_file = "tests/fixtures/intune-twins/updates-no-grace.json"
+  }
+
+  expect_failures = [msgraph_resource.updates]
+}
+
+run "twin_update_rule_with_half_a_version_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/intune"
+  }
+
+  variables {
+    twins_file = "tests/fixtures/intune-twins/updates-half-version.json"
   }
 
   expect_failures = [msgraph_resource.updates]
