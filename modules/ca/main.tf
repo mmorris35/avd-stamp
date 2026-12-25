@@ -4,7 +4,7 @@
 # hashicorp/azuread 3.10.0 docs/resources/conditional_access_policy.md (state; conditions.users.excluded_groups,
 # excluded_users, excluded_roles, excluded_guests_or_external_users; applications.excluded_applications;
 # locations.excluded_locations; platforms.excluded_platforms; devices.filter {mode, rule};
-# grant_controls.authentication_strength_policy_id, built_in_controls, terms_of_use; session_controls.sign_in_frequency)
+# conditions.authentication_flow_transfer_methods; grant_controls.authentication_strength_policy_id, built_in_controls, terms_of_use; session_controls.sign_in_frequency)
 # and docs/data-sources/group.md (object_id; exported members).
 #
 # Guards are lifecycle preconditions, not `check` blocks: a check block only WARNS on plan and apply, a precondition
@@ -68,6 +68,7 @@ locals {
     client_app_types    = t.client_app_types
     sign_in_risk_levels = lookup(t, "sign_in_risk_levels", [])
     user_risk_levels    = lookup(t, "user_risk_levels", [])
+    auth_flows          = lookup(t, "authentication_flows", [])
     platforms           = lookup(t, "platforms", null)
     locations           = lookup(t, "locations", null)
     device_filter = lookup(t, "device_filter", null) == null ? null : {
@@ -112,6 +113,7 @@ locals {
     length(p.user_risk_levels) > 0 ? ["user_risk_levels is set"] : [],
     p.locations != null ? ["locations are set"] : [],
     p.platforms != null ? ["platforms are set"] : [],
+    length(p.auth_flows) > 0 ? ["authentication_flows are set"] : [],
     p.device_filter != null ? ["a device filter is set"] : [],
     length(p.exclude_roles) > 0 ? ["exclude_roles is set"] : [],
     p.exclude_guests != null ? ["exclude_guests_or_external_users is set"] : [],
@@ -145,6 +147,8 @@ resource "azuread_conditional_access_policy" "this" {
     client_app_types    = each.value.client_app_types
     sign_in_risk_levels = each.value.sign_in_risk_levels
     user_risk_levels    = each.value.user_risk_levels
+    # deviceCodeFlow, authenticationTransfer: the policy holds only for a sign-in that comes this way. Left out: for every sign-in.
+    authentication_flow_transfer_methods = length(each.value.auth_flows) > 0 ? each.value.auth_flows : null
 
     applications {
       included_applications = each.value.include_applications

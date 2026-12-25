@@ -110,7 +110,7 @@ Screenshots: Microsoft, from the Microsoft Learn documentation, [CC BY 4.0](http
 - **Conditional Access, in report-only mode:**
   - MFA through a pinned, all-multifactor authentication strength;
   - a compliant device;
-  - block legacy authentication and unknown platforms;
+  - block legacy authentication, unknown platforms and the device code sign-in (a code typed on another device, often used to trick people);
   - sign-in frequency;
   - MFA for admins on the admin portals, and terms of use if you give one;
   - sign-ins only from Autopilot Windows devices and the stamped VM.

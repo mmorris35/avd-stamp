@@ -3,7 +3,7 @@
   "schema_version": 1,
   "day": "2026-12-25",
   "files": {
-    "ca-templates": "e5de8ba0011250304665e1aca792fd408ddb5071c127c2044798c45c403edbe3",
+    "ca-templates": "1425f5ae0fe6cb7bd6af31f7239f5110e9ea70f080e0c26bfa6bae617a1e5739",
     "auth-strength": "c5fe46327caff9874f68a0441635cc3e5c88498f59622759899f7f190841caf3",
     "intune": "4e068d3d29860889143c243eb9be7e4a070ec3481659401d73f62ec9cb4a6c3e",
     "avd": "355dc215363c534b95c99e544f5b8415a47935ef138f44257673d12dbc8060fa",
@@ -32,10 +32,6 @@
     {
       "what": "Token protection for the sign-in session",
       "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations"
-    },
-    {
-      "what": "A block of the device code sign-in, as wide as possible. Security Defaults have it for new tenants since 2026-07-01; after enforce only compliant-device catches it",
-      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-authentication-flows"
     },
     {
       "what": "A minimum Windows version in the compliance policy: without one, a desktop without updates stays compliant",
@@ -535,6 +531,13 @@
       "kind": "security",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-old-require-mfa-admin-portals",
       "found": "Same users, same resource (Microsoft Admin Portals). LEFT DIFFERENT: the page recommends phishing-resistant MFA for these roles; the stamp asks for its own multifactor strength, which also takes the Authenticator app and codes, because a new tenant has no security keys yet."
+    },
+    {
+      "path": "ca-templates.templates.block-device-code",
+      "settings": 9,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-authentication-flows",
+      "found": "As on the page: all users, all resources, device code flow, block, only the emergency group left out, report-only first. The page recommends to 'get as close as possible to a unilateral block'. LEFT DIFFERENT: the page also shows a block of authentication transfer (from a PC to a phone) for those who don't want it; the stamp has none."
     },
     {
       "path": "ca-templates.templates.block-legacy-auth",
