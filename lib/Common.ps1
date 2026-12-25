@@ -72,17 +72,28 @@ function Copy-FileAccessRights {
 function Write-WholeFile {
     # The text into the file, whole or not at all: beside it first, then in its place. A run that is killed in between leaves
     # the old file as it was, and nobody ever reads half of a record. On Windows a file somebody is reading can't be replaced
-    # for that moment, so it is tried again for a second. The rights of a file that is there go over to the new one: somebody
+    # for that moment, so it is tried again (data/files.json waits). When that doesn't help, the text is kept beside it under
+    # another name and the refusal says where: the work it records is done and can't be done again. The rights of a file that is there go over to the new one: somebody
     # may have closed it further than its folder. What a killed run left beside it is removed by the next write.
-    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][AllowEmptyString()][string] $Text)
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][AllowEmptyString()][string] $Text, [AllowNull()][int[]] $Waits)
     $new = "$Path.$PID.tmp"
     foreach ($old in @(Get-ChildItem -Path "$([WildcardPattern]::Escape($Path)).*.tmp" -File -ErrorAction SilentlyContinue)) { if ($old.LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-1)) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue } }
     try {
         if (Test-Path -LiteralPath $Path -PathType Leaf) { [System.IO.File]::WriteAllText($new, ''); Copy-FileAccessRights -From $Path -To $new }   # the rights first, then the text
         [System.IO.File]::WriteAllText($new, $Text, [System.Text.UTF8Encoding]::new($false))
-        for ($try = 1; ; $try++) {
+        for ($try = 0; ; $try++) {
             try { [System.IO.File]::Move($new, $Path, $true); return }
-            catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 50 }
+            catch {
+                $ex = $_.Exception
+                while ($null -ne $ex.InnerException) { $ex = $ex.InnerException }
+                if ($ex -isnot [System.IO.IOException] -and $ex -isnot [System.UnauthorizedAccessException]) { throw }
+                if ($null -eq $Waits) { $Waits = @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries }) }   # read only when it is needed
+                if ($try -lt $Waits.Count) { Start-Sleep -Milliseconds $Waits[$try]; continue }
+                $rules = Get-StampData 'files'
+                $kept = "$Path$([string] $rules.kept_ending)"
+                [System.IO.File]::Move($new, $kept, $true)
+                throw (New-Refusal 'record-not-written' ([string] $rules.not_written).Replace('{path}', $Path).Replace('{kept}', $kept).Replace('{ending}', [string] $rules.kept_ending))
+            }
         }
     } finally { if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue } }
 }

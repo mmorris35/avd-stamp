@@ -38,9 +38,34 @@ Describe 'Write-WholeFile' {
     }
     It 'when it can''t be put in place, the old record is whole and the error is not swallowed' {
         $dir = "$f.d"; $null = New-Item -ItemType Directory -Path $dir; Set-Content -LiteralPath (Join-Path $dir 'x') -Value 'x'
-        { Write-WholeFile -Path $dir -Text 'new' } | Should -Throw
+        $e = { Write-WholeFile -Path $dir -Text 'new' -Waits @(1, 1) } | Should -Throw -PassThru
+        $e.Exception.Reason | Should -Be 'record-not-written'
         Get-Content -LiteralPath (Join-Path $dir 'x') | Should -Be 'x'
+        Get-Content -LiteralPath "$dir.not-written" | Should -Be 'new' -Because 'the work it records is done: the text is kept'
+        $e.Exception.Message | Should -Match ([regex]::Escape("$dir.not-written"))
         @(Get-ChildItem -LiteralPath $TestDrive -Filter '*.tmp').Count | Should -Be 0
+        Write-JsonFile -Path "$dir.other" -Value @{ a = 1 }
+        Test-Path -LiteralPath "$dir.not-written" | Should -BeTrue
+    }
+    It 'a program that holds the file for two seconds is waited for; twin: with one second of patience it is not (Windows; elsewhere nobody can hold it)' -Skip:(-not $IsWindows) {
+        Write-JsonFile -Path $f -Value @{ a = 1 }
+        foreach ($c in @(@{ waits = $null; ok = $true }, @{ waits = [int[]] (@(50) * 10); ok = $false })) {
+            $held = [System.IO.File]::Open($f, 'Open', 'Read', 'Read')
+            $ps = [powershell]::Create().AddScript({ param($File) Start-Sleep -Seconds 2; $File.Dispose() }).AddArgument($held)
+            $h = $ps.BeginInvoke()
+            try {
+                if ($c.ok) { Write-WholeFile -Path $f -Text '{ "a": 2 }'; (Read-JsonFile $f).a | Should -Be 2 }
+                else { ({ Write-WholeFile -Path $f -Text '{ "a": 3 }' -Waits $c.waits } | Should -Throw -PassThru).Exception.Reason | Should -Be 'record-not-written' }
+            } finally { $null = $ps.EndInvoke($h); $ps.Dispose() }
+        }
+        (Read-JsonFile $f).a | Should -Be 2 -Because 'the old record is whole'
+        (Read-JsonFile "$f.not-written").a | Should -Be 3
+    }
+    It 'the patience in data is about half a minute, with short pauses first' {
+        $all = @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries })
+        ($all | Measure-Object -Sum).Sum | Should -BeGreaterThan 20000
+        ($all | Measure-Object -Sum).Sum | Should -BeLessThan 60000
+        ($all -join ',') | Should -Be (@($all | Sort-Object) -join ',')
     }
     It 'a reader beside a writer never sees half a record; twin: written in place, it does' {
         $big = @{ rows = @(1..4000 | ForEach-Object { "row $_ " + ('x' * 60) }) }
@@ -50,6 +75,7 @@ Describe 'Write-WholeFile' {
             $bad = 0; $n = 0
             while (-not (Test-Path -LiteralPath $Stop)) {
                 try { $s = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite,Delete'); try { $t = [System.IO.StreamReader]::new($s).ReadToEnd() } finally { $s.Dispose() }; $n++; if (-not $t.TrimEnd().EndsWith('}')) { $bad++ } } catch { $null = $_ }
+                [Threading.Thread]::Sleep(1)   # a reader, not a wall: a real one leaves gaps
             }
             return @{ bad = $bad; read = $n }
         }

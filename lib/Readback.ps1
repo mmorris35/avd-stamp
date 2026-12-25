@@ -66,7 +66,7 @@ function Write-Readback {
     Test-ReadbackDocument -Json $json | Out-Null
     if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
     $path = Join-Path $Dir "readback-$($Readback.verb)-$($Readback.run_id).json"
-    [System.IO.File]::WriteAllText($path, $json + "`n", [System.Text.UTF8Encoding]::new($false))
+    Write-WholeFile -Path $path -Text ($json + "`n")
     Copy-Item -LiteralPath $path -Destination (Join-Path $Dir 'readback-latest.json') -Force
     return $path
 }
