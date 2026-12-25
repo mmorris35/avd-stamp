@@ -132,13 +132,46 @@ function ConvertTo-TerraformStageArguments {
     return @($base + $extra + @($PlanFile))
 }
 
+function Test-UnknownAnywhere {
+    # Whether an after_unknown value marks anything in it as not known yet.
+    param([AllowNull()] $Value)
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $Value.PSObject.Properties) { if (Test-UnknownAnywhere -Value $p.Value) { return $true } } }
+    elseif ($Value -is [array]) { foreach ($v in $Value) { if (Test-UnknownAnywhere -Value $v) { return $true } } }
+    return $false
+}
+
+function Get-ChangedAttributeNames {
+    # The NAMES of what differs between before and after (data/terraform.json summary.attributes_comment). Values are compared
+    # here and go nowhere else. Callers wrap in @().
+    param([AllowNull()] $Before, [AllowNull()] $After, [AllowNull()] $Unknown, [int] $Depth = 0, [string] $Prefix = '')
+    $rules = (Get-TerraformRules).summary
+    $refused = @((Get-StampData 'gates').bundle.forbidden_patterns)
+    $keys = @(@($Before, $After, $Unknown) | Where-Object { $_ -is [System.Management.Automation.PSCustomObject] } | ForEach-Object { foreach ($p in $_.PSObject.Properties) { $p.Name } } | Sort-Object -Unique -CaseSensitive)
+    foreach ($key in $keys) {
+        # Assigned, never returned by a function: that would turn a list of one into its item and an empty list into nothing.
+        $was = $will = $null
+        if (Test-LiveField $Before $key) { $was = $Before.PSObject.Properties[$key].Value }
+        if (Test-LiveField $After $key) { $will = $After.PSObject.Properties[$key].Value }
+        $open = Test-UnknownAnywhere -Value (Get-LiveField $Unknown $key)
+        if (-not $open -and (Test-LiveField $Before $key) -eq (Test-LiveField $After $key) -and (ConvertTo-Json -InputObject $was -Depth 64 -Compress) -ceq (ConvertTo-Json -InputObject $will -Depth 64 -Compress)) { continue }
+        $name = "$Prefix$key"
+        if ($key -cnotmatch [string] $rules.name_pattern -or @($refused | Where-Object { $name -match $_ }).Count -gt 0) { [string] $rules.name_left_out; continue }
+        $inside = ($Depth -gt 0 -or $key -cin @($rules.nested_attributes)) -and $Depth -lt [int] $rules.nested_depth -and $was -is [System.Management.Automation.PSCustomObject] -and $will -is [System.Management.Automation.PSCustomObject]
+        if ($inside) { Get-ChangedAttributeNames -Before $was -After $will -Unknown (Get-LiveField $Unknown $key) -Depth ($Depth + 1) -Prefix "$name." }
+        elseif ($open) { "$name $([string] $rules.unknown_state_label)" }
+        else { $name }
+    }
+}
+
 function Get-TerraformPlanSummary {
     <#
       .SYNOPSIS
       The plan summary from `terraform show -json <planfile>` (JSON output format, plan representation): resources_planned
       (rows whose actions are not exactly [no-op]) and ca_state_changes, one row per Conditional Access policy whose state
       differs between before and after (id, display_name, from, to), and changes, one row per counted resource (address,
-      action: create, update, delete or replace, data summary.action_names). Callers wrap the two lists in @().
+      action: create, update, delete or replace, data summary.action_names; an update or a replace also has attributes, the
+      names of what changes, never a value). Callers wrap the two lists in @().
     #>
     param([Parameter(Mandatory)][AllowEmptyString()][string] $ShowJson)
     $rules = (Get-TerraformRules).summary
@@ -154,10 +187,12 @@ function Get-TerraformPlanSummary {
         if ($actions.Count -eq 0 -or ($actions.Count -eq 1 -and $actions[0] -eq $noOp)) { continue }
         if ($actions.Count -eq 1 -and $actions[0] -eq [string] $rules.read_action) { continue }
         $count++
-        # D2: the address and the action only. change.before and change.after are never copied into a row, so no attribute
-        # value (and so no secret) can reach a log line or the plan record through this list.
+        # D2: the address, the action and the names of what changes. change.before and change.after are never copied into a
+        # row, so no attribute value (and so no secret) can reach a log line or the plan record through this list.
         $actionKey = $actions -join ','
-        $changes.Add([ordered]@{ address = [string] (Get-LiveField $rc 'address'); action = $(if ($rules.action_names.ContainsKey($actionKey)) { [string] $rules.action_names[$actionKey] } else { [string] $rules.action_names.other }) })
+        $row = [ordered]@{ address = [string] (Get-LiveField $rc 'address'); action = $(if ($rules.action_names.ContainsKey($actionKey)) { [string] $rules.action_names[$actionKey] } else { [string] $rules.action_names.other }) }
+        if ($null -ne (Get-LiveField $change 'before') -and $null -ne (Get-LiveField $change 'after')) { $row['attributes'] = @(Get-ChangedAttributeNames -Before (Get-LiveField $change 'before') -After (Get-LiveField $change 'after') -Unknown (Get-LiveField $change 'after_unknown')) }
+        $changes.Add($row)
         if ([string] (Get-LiveField $rc 'type') -ne [string] $rules.ca_policy_resource_type) { continue }
         $before = Get-LiveField $change 'before'
         $after = Get-LiveField $change 'after'
@@ -452,7 +487,7 @@ function Invoke-TerraformStage {
         $shown = Invoke-TerraformRun -Client $Client -Arguments (@($c.show_arguments | ForEach-Object { [string] $_ }) + @($planFile)) -Environment $Environment -What "show ($StageName)" -Secrets $Secrets
         $summary = Get-TerraformPlanSummary -ShowJson ([string] $shown.stdout)
         Write-StampLog "terraform plan ($StageName): $($summary.resources_planned) resource change(s); $(@(Get-CaStateChangeLines -Changes @($summary.ca_state_changes)) -join '; ')"
-        $summary.changes = @(foreach ($c in @($summary.changes)) { [ordered]@{ stage = $StageName; address = [string] $c.address; action = [string] $c.action } })
+        $summary.changes = @(foreach ($c in @($summary.changes)) { New-ChangeRow -Stage $StageName -Change $c })
         foreach ($line in @(Get-TerraformChangeLines -Changes @($summary.changes))) { Write-StampLog $line }
         if ($ApplyIt) {
             if (-not $Destroying) { Assert-DestructionPlanned -Stage $StageName -Changes $summary.changes -Planned $Planned }
@@ -467,7 +502,7 @@ function New-LiveTerraformClient {
       .SYNOPSIS
       The live Terraform client. Plan($values, $variables) -> @{ resources_planned; ca_state_changes; changes }; Apply($planId, $stages,
       $variables, $plannedChanges) -> @{ resources_changed; changes }; Destroy($stages) -> @{ resources_changed; changes }: the fake's surface. changes
-      is one row @{ stage; address; action } per resource a stage changes. Construction touches
+      is one row @{ stage; address; action; attributes (names, on an update or a replace) } per resource a stage changes. Construction touches
       nothing (no binary lookup, no process), so the harness can inspect the surface offline.
     #>
     param([hashtable] $Values, [scriptblock] $Runner, [scriptblock] $SignerSource, [string] $RootDir)

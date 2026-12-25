@@ -432,7 +432,27 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
             'module.tenant_singletons.msgraph_update_resource.security_defaults[0] update',
             'module.intune.msgraph_resource.compliance delete',
             'module.avd.azurerm_windows_virtual_machine.session_host replace')
-        @($s.changes | ForEach-Object { @($_.Keys | Sort-Object) -join ',' } | Sort-Object -Unique) | Should -Be @('action,address')
+        @($s.changes | ForEach-Object { @($_.Keys | Sort-Object) -join ',' } | Sort-Object -Unique) | Should -Be @('action,address', 'action,address,attributes')
+        @($s.changes[1].attributes) | Should -Be @('body.isEnabled')   # the planted note is the same before and after
+    }
+    It 'unit: the names of what changes, never a value: <case>' -ForEach @(
+        @{ case = 'one attribute of many'; before = @{ size = 'a'; rdp = 'SECRET-1' }; after = @{ size = 'a'; rdp = 'SECRET-2' }; unknown = @{}; names = @('rdp') }
+        @{ case = 'gone and new'; before = @{ old = 1 }; after = @{ new = 1 }; unknown = @{}; names = @('new', 'old') }
+        @{ case = 'not known yet'; before = @{ id = 'SECRET-1' }; after = @{}; unknown = @{ id = $true }; names = @('id (unknown until apply)') }
+        @{ case = 'inside the body'; before = @{ body = @{ properties = @{ assignedUser = 'SECRET-1'; other = 1 } } }; after = @{ body = @{ properties = @{ assignedUser = 'SECRET-2'; other = 1 } } }; unknown = @{}; names = @('body.properties.assignedUser') }
+        @{ case = 'a list in the body is named, not opened'; before = @{ body = @{ settings = @(@{ v = 'SECRET-1' }) } }; after = @{ body = @{ settings = @(@{ v = 'SECRET-2' }) } }; unknown = @{}; names = @('body.settings') }
+        @{ case = 'an empty list is not nothing'; before = @{ rules = @() }; after = @{ rules = $null }; unknown = @{}; names = @('rules') }
+        @{ case = 'a map that is not a body is not opened: its keys are not ours'; before = @{ tags = @{ 'SECRET-1' = 'x' } }; after = @{ tags = @{ 'SECRET-2' = 'x' } }; unknown = @{}; names = @('tags') }
+        @{ case = 'a name the bundle scan refuses'; before = @{ admin_password = 'SECRET-1' }; after = @{ admin_password = 'SECRET-2' }; unknown = @{}; names = @('(a name that is not written here)') }
+        @{ case = 'a key that is no name'; before = @{ body = @{ 'SECRET 1!' = 1 } }; after = @{ body = @{ 'SECRET 1!' = 2 } }; unknown = @{}; names = @('(a name that is not written here)') }
+        @{ case = 'deep: named where the depth ends'; before = @{ body = @{ a = @{ b = @{ c = @{ d = 1 } } } } }; after = @{ body = @{ a = @{ b = @{ c = @{ d = 2 } } } } }; unknown = @{}; names = @('body.a.b.c') }
+    ) {
+        $json = @{ resource_changes = @(@{ address = 'module.avd.x.y'; type = 'x'; change = @{ actions = @('update'); before = $before; after = $after; after_unknown = $unknown } }) } | ConvertTo-Json -Depth 20
+        $s = Get-TerraformPlanSummary -ShowJson $json
+        @($s.changes[0].attributes) | Should -Be $names
+        $lines = @(Get-TerraformChangeLines -Changes @(New-ChangeRow -Stage 'plan' -Change $s.changes[0]))
+        $lines | Should -Be @('plan (plan): module.avd.x.y: update', "plan (plan): what changes in module.avd.x.y: $($names -join ', ')")
+        (($s | ConvertTo-Json -Depth 9) + ($lines -join '')) | Should -Not -Match 'SECRET'
     }
     It 'unit: the address list holds no attribute values: a value planted in before and after is nowhere in the summary or its lines (owner''s check)' {
         $s = Get-TerraformPlanSummary -ShowJson (Get-TfFixture 'plan-all-actions.json')

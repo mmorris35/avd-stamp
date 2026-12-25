@@ -1276,7 +1276,7 @@ function Get-FakeTerraformStageChanges {
     # assignment is replaced when the VM's unique id is not the one it last ran for (a VM rebuilt under the same name).
     if ($Stage -eq 'all' -and $a.vm -in $have -and $null -ne $State.vm) {
         $wantEncryption = $Vars.ContainsKey('TF_VAR_encryption_at_host_enabled') -and [string] $Vars['TF_VAR_encryption_at_host_enabled'] -eq 'true'
-        if ([bool] $State.vm.encryption_at_host -ne $wantEncryption) { $rows += [ordered]@{ stage = $Label; address = [string] $a.vm; action = 'update' } }
+        if ([bool] $State.vm.encryption_at_host -ne $wantEncryption) { $rows += [ordered]@{ stage = $Label; address = [string] $a.vm; action = 'update'; attributes = @('encryption_at_host_enabled') } }
         if ($a.assign -in $have -and [string] $State.assigned_vm_id -ne [string] $State.vm.vm_id) { $rows += [ordered]@{ stage = $Label; address = [string] $a.assign; action = 'replace' } }
     }
     # The desktop's user (modules/avd): another person in the values file replaces the two role assignments and updates the
