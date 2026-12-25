@@ -29,8 +29,8 @@ run "ca_plans_every_template_report_only" {
   }
 
   assert {
-    condition     = length(azuread_conditional_access_policy.this) == 9 && length(output.skipped_templates) == 1 && contains(output.skipped_templates, "terms-of-use")
-    error_message = "nine templates plan without a terms-of-use id, and the skipped one is named"
+    condition     = length(azuread_conditional_access_policy.this) == length(keys(jsondecode(file("data/ca-templates.json")).templates)) - 1 && length(output.skipped_templates) == 1 && contains(output.skipped_templates, "terms-of-use")
+    error_message = "every template but one plans without a terms-of-use id, and the one that is skipped is named"
   }
 
   # Check 3: every policy is report-only.
@@ -132,7 +132,7 @@ run "ca_plans_terms_of_use_when_given" {
   }
 
   assert {
-    condition     = length(azuread_conditional_access_policy.this) == 10 && length(output.skipped_templates) == 0 && azuread_conditional_access_policy.this["terms-of-use"].grant_controls[0].terms_of_use == tolist(["99999999-9999-9999-9999-999999999999"])
+    condition     = length(azuread_conditional_access_policy.this) == length(keys(jsondecode(file("data/ca-templates.json")).templates)) && length(output.skipped_templates) == 0 && azuread_conditional_access_policy.this["terms-of-use"].grant_controls[0].terms_of_use == tolist(["99999999-9999-9999-9999-999999999999"])
     error_message = "with a terms-of-use id the template is stamped with that agreement"
   }
 }
@@ -150,7 +150,7 @@ run "ca_plans_every_policy_enabled_when_enforced" {
   }
 
   assert {
-    condition     = length(azuread_conditional_access_policy.this) == 9 && alltrue([for k, p in azuread_conditional_access_policy.this : p.state == "enabled"])
+    condition     = length(azuread_conditional_access_policy.this) == length(keys(jsondecode(file("data/ca-templates.json")).templates)) - 1 && alltrue([for k, p in azuread_conditional_access_policy.this : p.state == "enabled"])
     error_message = "with enforced = true every stamped policy plans enabled"
   }
   assert {
@@ -558,7 +558,7 @@ run "ca_policy_ids_are_object_ids_not_the_providers_path_ids" {
   }
 
   assert {
-    condition     = length(output.policy_ids) == 9 && alltrue([for k, id in output.policy_ids : id == "cccccccc-0000-0000-0000-000000000001"])
+    condition     = length(output.policy_ids) == length(keys(jsondecode(file("data/ca-templates.json")).templates)) - 1 && alltrue([for k, id in output.policy_ids : id == "cccccccc-0000-0000-0000-000000000001"])
     error_message = "policy_ids must carry object_id (the GUID), never the provider's path-shaped id"
   }
 }

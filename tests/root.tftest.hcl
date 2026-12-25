@@ -129,8 +129,8 @@ run "root_enforced_flag_holds_every_policy_enabled" {
   }
 
   assert {
-    condition     = alltrue([for k, st in module.ca.policy_states : st == "enabled"]) && length(module.ca.policy_states) == 8
-    error_message = "with ca_enforced every stamped policy is held enabled"
+    condition     = alltrue([for k, st in module.ca.policy_states : st == "enabled"]) && sort(keys(module.ca.policy_states)) == sort([for k in keys(jsondecode(file("data/ca-templates.json")).templates) : k if k != "terms-of-use"]) && contains(keys(module.ca.policy_states), "block-device-code")
+    error_message = "with ca_enforced every policy of the data file is held enabled (terms-of-use needs its id), the block of the device code sign-in with them"
   }
   assert {
     condition     = module.tenant_singletons.security_defaults_is_enabled == false
