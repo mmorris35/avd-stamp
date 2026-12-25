@@ -80,3 +80,8 @@ output "agent_run_token_sha256" {
   description = "sha256 of the registration token that run used: it changes only when the agent is set up again. A hash, never the token."
   value       = nonsensitive(sha256([for p in azurerm_virtual_machine_run_command.register_session_host.protected_parameter : p.value][0]))
 }
+
+output "session_host_size" {
+  description = "Size of the session host VM: what the caller named, else data's standard size."
+  value       = local.vm_size
+}

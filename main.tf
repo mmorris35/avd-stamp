@@ -46,6 +46,7 @@ module "avd" {
   resource_group_name   = var.resource_group_name
   create_resource_group = false
   location              = var.location
+  vm_size               = var.vm_size
   vm_name               = jsondecode(file("${path.module}/data/avd.json")).session_host.vm_name
 
   # What a connection needs: the desktop's user and the Azure Virtual Desktop service principal, found by stamp bootstrap.

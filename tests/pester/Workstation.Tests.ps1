@@ -467,6 +467,7 @@ Describe 'C: the disk' {
         $p.exit | Should -Be 0 -Because $p.output
         $p.output | Should -Match ([regex]::Escape($line))
         (Get-Content -LiteralPath (Get-PlanRecordPath $w) -Raw | ConvertFrom-Json -AsHashtable).disk_note | Should -Be $line
+        @((Get-Content -LiteralPath (Get-PlanRecordPath $w) -Raw | ConvertFrom-Json -AsHashtable).notes) | Should -Be @($line)   # what the page shows
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
         $a.exit | Should -Be 0 -Because $a.output
         $lines = @($a.lines | ForEach-Object { [string] $_ })

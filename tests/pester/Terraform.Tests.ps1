@@ -233,6 +233,21 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         $one = Get-TerraformRootVariables -Values (New-TfValues)
         $one['TF_VAR_vm_device_ids'] | Should -Be '["66666666-6666-6666-6666-666666666666"]'
     }
+    It 'the desktop''s size: a size in the values file reaches Terraform; without one nothing is passed and data''s standard size holds' {
+        (Get-TerraformRootVariables -Values (New-TfValues -Changes @{ vm_size = 'Standard_D8as_v5' }))['TF_VAR_vm_size'] | Should -Be 'Standard_D8as_v5'
+        (Get-TerraformRootVariables -Values (New-TfValues)).Contains('TF_VAR_vm_size') | Should -BeFalse
+        Get-Content -LiteralPath (Join-Path $RepoRoot 'main.tf') -Raw | Should -Match '(?m)^\s*vm_size\s*=\s*var\.vm_size\s*$'
+    }
+    It 'a plan that changes the size of a desktop that exists says what that does: <case>' -ForEach @(
+        @{ case = 'the size'; action = 'update'; names = @('size'); said = $true }
+        @{ case = 'the size among others'; action = 'update'; names = @('encryption_at_host_enabled', 'size'); said = $true }
+        @{ case = 'another attribute'; action = 'update'; names = @('tags'); said = $false }
+        @{ case = 'a new desktop'; action = 'create'; names = @(); said = $false }
+        @{ case = 'a replaced one has a warning of its own'; action = 'replace'; names = @('size'); said = $false }
+    ) {
+        $row = New-ChangeRow -Stage 'plan' -Change @{ address = 'module.avd.azurerm_windows_virtual_machine.session_host'; action = $action; attributes = $names }
+        @(Get-DesktopSizeLine -Changes @($row)).Count | Should -Be ([int] $said)
+    }
     It 'a values terraform_path that names no file refuses by name (terraform-missing) with no process started; the resolved binary is what the start info runs' {
         $tf = New-ScriptedTerraform
         $set = New-TfSet -Values (New-TfValues -Changes @{ terraform_path = (Join-Path ([System.IO.Path]::GetTempPath()) 'no-such-terraform') }) -Terraform $tf

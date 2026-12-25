@@ -189,6 +189,7 @@
   function planTop(m) {
     if (S.plan.warning) { m.appendChild(el('p', 'count lost', S.plan.warning)); }
     if (S.plan.line) { m.appendChild(el('p', 'count', S.plan.line)); }
+    (S.plan.notes || []).forEach(function (line) { m.appendChild(el('p', '', line)); });
   }
 
   function buildView(m, b) {

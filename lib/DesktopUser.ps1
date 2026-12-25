@@ -84,6 +84,13 @@ function Test-DesktopUserPlanned {
     return ((& $has ([string] $rules.assign_address) @('create', 'update', 'replace')) -and -not (& $has ([string] $rules.machine_address) @('create', 'replace')))
 }
 
+function Get-DesktopUserNote {
+    # The sentence for the plan record's notes when a plan gives a desktop that exists to somebody else. Callers wrap in @().
+    param([AllowNull()][AllowEmptyCollection()] $Changes)
+    $rules = Get-TakeoverRules
+    if (@(@($Changes) | Where-Object { $null -ne $_ -and [string] $_.address -ceq [string] $rules.assign_address -and [string] $_.action -ceq 'update' }).Count -gt 0) { [string] $rules.lines.plan_note }
+}
+
 function Assert-DesktopUserMayChange {
     # Directly before the apply, not only at plan: who has the desktop, and nobody is on it.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [AllowNull()][AllowEmptyCollection()] $Changes)
