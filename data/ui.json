@@ -399,7 +399,7 @@
     },
     "tray": { "working": "Stamp is working. Click to open the window." },
     "notice_seconds": 8,
-    "shutdown_wait_ms": 3000,
+    "shutdown_wait_ms": 4500,
     "size": [1180, 940],
     "keep_lines": 400
   },

@@ -34,7 +34,7 @@ internal sealed class MainForm : Form
     private readonly Button other = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 6, 10, 6) };
     private readonly Label third = new() { AutoSize = true, Name = "third", Margin = new Padding(0, 0, 0, 4) };
     private readonly Label fourth = new() { AutoSize = true, Name = "fourth", Margin = new Padding(0, 0, 0, 12) };
-    private readonly TextBox detailsBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Visible = false, Name = "detailsbox" };
+    private readonly TextBox detailsBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, MinimumSize = new Size(480, 280), Visible = false, Name = "detailsbox" };
     private readonly ToolStripMenuItem leavePractice = new() { Name = "leavepractice" };
 
     private Server? server;
@@ -46,6 +46,7 @@ internal sealed class MainForm : Form
     private bool exiting;
     private bool stoppedForShutdown;
     private bool blocksShutdown;
+    private bool shutdownAnswerLate;
     private string? shutdownSentence;
     private string? chosenValues;
     private string refusedName = "";
@@ -171,6 +172,7 @@ internal sealed class MainForm : Form
                     Later(() => Choice.Ask(this, Text, words.Text("messages", "busy"), [words.Text("shell", "menu", "ok")], icon));
                 }
                 else if (why == Asked.Shutdown) { shutdownSentence = ServerLines.Field(e.Json, "sentence"); }
+                shutdownAnswerLate = false;   // something does run: asking Windows to wait was right
                 break;
             case LineKind.Question:
                 // With the window open the page shows the question. With it closed: its sentence once, and a click brings the window back.
@@ -204,6 +206,13 @@ internal sealed class MainForm : Form
         Log.Write("server ended");
         Unblock();
         if (exiting) { return; }
+        if (shutdownAnswerLate)
+        {
+            // Windows was asked to wait because the server had not answered in time, and nothing ran after all: the
+            // server stopped at our close. It starts again, as after a cancelled shutdown.
+            shutdownAnswerLate = false;
+            if (why == Asked.Nothing) { Log.Write("shutdown: the answer came late, the server starts again"); StartServer(true); return; }
+        }
         if (why == Asked.Nothing && refusedName == "ui-already-running")
         {
             // B6, the crash: an earlier server is still finishing a run. Say so, and try again until it is free.
@@ -447,7 +456,7 @@ internal sealed class MainForm : Form
         var until = Environment.TickCount64 + Math.Max(500, words.Number(3000, "shell", "shutdown_wait_ms"));
         while (Environment.TickCount64 < until && shutdownSentence == null && server != null) { Drain(); Thread.Sleep(20); }
         if (server == null) { Log.Write("shutdown: nothing runs, allowed"); return true; }
-        if (asked == Asked.Shutdown) { asked = Asked.Nothing; }
+        if (asked == Asked.Shutdown) { asked = Asked.Nothing; shutdownAnswerLate = true; }
         // Something runs (or the server did not say in time): ask Windows to wait, with the server's sentence as the reason.
         var reason = shutdownSentence is { Length: > 0 } s ? s : words.Text("app", "close", "sentence");
         blocksShutdown = Native.ShutdownBlockReasonCreate(Handle, reason);
