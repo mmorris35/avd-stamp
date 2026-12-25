@@ -212,6 +212,23 @@ function New-DeviceGroupTarget {
     return @{ '@odata.type' = [string] (Get-StampData 'intune').assignment.target_type; groupId = $GroupId }
 }
 
+function Assert-StampIntunePoliciesThere {
+    # Every Intune policy that data names is in Intune's lists, before anything is assigned or recorded. A new policy can be
+    # missing from the list for a moment after it was made, so the lists are read again (data policies_wait). Still missing:
+    # refused by name. What was found is never taken for all there is.
+    param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Clock)
+    $rules = Get-WorkstationRules
+    $want = @(Get-StampDisplayNames | Where-Object { $_.kind -cin 'intune-compliance', 'intune-catalog' })
+    for ($read = 1; ; $read++) {
+        $have = Get-StampIntunePolicies -Graph $Graph
+        $names = @{ 'intune-compliance' = @($have.compliance | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'displayName') }); 'intune-catalog' = @($have.catalog | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'name') }) }
+        $missing = @($want | Where-Object { $names[[string] $_.kind] -cnotcontains [string] $_.name } | ForEach-Object { [string] $_.name })
+        if ($missing.Count -eq 0) { return }
+        if ($read -ge [int] $rules.policies_wait.attempts) { throw (New-Refusal 'workstation-policies-missing' ([string] $rules.refusals.policies_missing).Replace('{names}', ($missing -join ', '))) }
+        $Clock.Sleep([int] $rules.policies_wait.wait_seconds)
+    }
+}
+
 function Set-StampIntuneAssignments {
     # The ONE place the stamp's Intune policies are assigned to the device group (the one body, target type from data):
     # stamp workstation and stamp enforce both call it. -SkipAssigned leaves a policy that already reads assigned to exactly
@@ -260,6 +277,7 @@ function Invoke-StampWorkstation {
     if ($null -eq $Current) { throw (New-Refusal 'nothing-stamped' ([string] $rules.refusals.nothing_stamped)) }
     if ($Current.Contains('state') -and [string] $Current.state -ne 'applied') { throw (New-Refusal 'apply-incomplete' ([string] $rules.refusals.not_applied).Replace('{state}', [string] $Current.state)) }
     $groupId = Get-RequiredValue -V $V -Key 'device_group_id'
+    Assert-StampIntunePoliciesThere -Graph $Clients.graph -Clock $Clients.clock
     $device = Wait-WorkstationDevice -Graph $Clients.graph -Clock $Clients.clock
     $null = Add-WorkstationDeviceToGroup -Clients $Clients -GroupId $groupId -DeviceObjectId ([string] (Get-ReadbackField -Object $device -Name 'id'))
     $set = Set-StampIntuneAssignments -Graph $Clients.graph -GroupId $groupId -SkipAssigned

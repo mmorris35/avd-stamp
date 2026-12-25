@@ -111,6 +111,18 @@ Describe 'the fingerprint' {
     }
 }
 
+Describe 'the oldest Windows version that is let through' {
+    It 'is the security update of the month before the review: each review raises it' {
+        $u = (Get-StampData 'intune').updates
+        $released = ConvertTo-ReviewDay $u.os_minimum_released
+        $released.DayOfWeek | Should -Be 'Tuesday'
+        $released.Day | Should -BeGreaterThan 7; $released.Day | Should -BeLessThan 15 -Because 'the second Tuesday'
+        $before = $Day.AddMonths(-1)
+        "$($released.Year)-$($released.Month)" | Should -Be "$($before.Year)-$($before.Month)"
+        [string] $u.os_minimum_version | Should -Match '^10\.0\.\d{5}\.\d{1,5}$'
+    }
+}
+
 Describe 'how old it is' {
     It '<days> day(s) after the review it is <state>' -ForEach @(@{ days = 0; state = 'good' }, @{ days = 30; state = 'good' }, @{ days = 31; state = 'old' }, @{ days = -1; state = 'good' }, @{ days = -3; state = 'future' }) {
         (Get-SettingsReviewStatus -Now $Day.AddDays($days)).state | Should -Be $state

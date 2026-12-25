@@ -414,6 +414,9 @@ function Invoke-StampVerb {
             Invoke-VerifyClean -Clients $Clients -V $V -Readback $Readback
         }
         'enforce' {
+            # On hold on a real tenant, before any read. It asks which clients are in use and nothing else: no setting switches it
+            # off (data/gates.json enforce.on_hold holds the words only). On the fakes enforce runs: there is no tenant behind them.
+            if ([string] $Clients.kind -cne 'fake') { throw (New-Refusal 'enforce-on-hold' ([string] (Get-StampData 'gates').enforce.on_hold)) }
             # J7 check 3 (lib/gates/Enforce.ps1): the only verb that turns the Conditional Access flag on (Terraform applies
             # it and records it) and the only place Security Defaults goes off. Account guard, tenant check and the phrase first.
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null

@@ -47,7 +47,7 @@ function New-UiSession {
     $port = Get-FreeLoopbackPort
     $u = (Get-UiData).update
     return @{
-        values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; run_dir = (Join-Path $stateDir 'ui')
+        values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; state_dir_given = [string] $values['state_dir']; run_dir = (Join-Path $stateDir 'ui')
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
         signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
@@ -282,7 +282,7 @@ function Get-UiReadSeconds {
 }
 
 function Get-UiAccountView {
-    # The top line about the sign-in, from the newest account event. The one answer that holds a name.
+    # The top line about the sign-in, from the newest account event. With Get-UiOpensAs the only answers that hold a name.
     param([Parameter(Mandatory)] $Session)
     $d = (Get-UiData).signin
     $a = $Session.account
@@ -296,6 +296,17 @@ function Get-UiAccountView {
     $tone = [string] $d.account[$state].tone
     if ($state -eq 'in' -and $a.desktop_user) { $line += ". $(([string] $d.desktop_user).Replace('{user}', [string] $a.desktop_user))" }
     return [ordered]@{ line = $line; tone = $tone }
+}
+
+function Get-UiOpensAs {
+    # The line under Connect: whose desktop it is, and that the page's sign-in is another matter. '' when the values file names nobody.
+    param([Parameter(Mandatory)] $Session)
+    $d = (Get-UiData).desktop
+    $values = @{}
+    try { $values = Read-JsonFile $Session.values_path } catch { $values = @{} }
+    $key = [string] $d.user_values_key
+    if (-not $values.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string] $values[$key])) { return '' }
+    return ([string] $d.opens_as).Replace('{user}', [string] $values[$key])
 }
 
 function Read-UiEvents {
@@ -641,7 +652,7 @@ function Get-UiState {
         tones     = $d.tones
         texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button; signout = $d.signin.signout }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
             build = [ordered]@{ about = $d.build.about; need_plan = $d.build.need_plan; button = $d.build.button }; check = [ordered]@{ about = $d.check.about; button = $d.check.button; none_yet = $d.check.none_yet }
-            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.power.default.connect; connect_web = $d.desktop.connect_web; stop = $d.desktop.stop; stop_about = $d.desktop.stop_about; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; no_evidence_word = $d.desktop.no_evidence_word }
+            desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.power.default.connect; connect_web = $d.desktop.connect_web; opens_as = (Get-UiOpensAs -Session $Session); stop = $d.desktop.stop; stop_about = $d.desktop.stop_about; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; no_evidence_word = $d.desktop.no_evidence_word }
             remove = [ordered]@{ button = $d.remove.button; nothing_line = $d.remove.nothing_line; after_line = $d.remove.after_line; verify_ok = $d.remove.verify_ok; verify_title = $d.remove.verify_title }
             confirm = [ordered]@{ title = $d.confirm.title; type_line = $d.confirm.type_line; send = $d.confirm.send; must_be_typed = $d.confirm.must_be_typed }
             log = [ordered]@{ show = $d.log.show; caution = $d.log.caution; empty = $d.log.empty; copy = $d.log.copy; copied = $d.log.copied }; see_log = $d.messages.see_log }
@@ -1023,6 +1034,9 @@ function Start-UiServer {
     param([Parameter(Mandatory)] $Session, [switch] $NoBrowser, [switch] $App)
     $d = Get-UiData
     $Session.app = [bool] $App
+    # A program that owns the server starts it in a folder of its own, and the verbs run in the repository's folder: a
+    # state_dir that is no whole path would be two different folders. So it is refused before any folder is made.
+    if ($App -and -not [System.IO.Path]::IsPathFullyQualified([string] $Session.state_dir_given)) { throw (New-Refusal 'state-dir-not-full' 'refused: the values file names state_dir without its whole path; under -App it must be a full path') }
     Lock-UiServer -Session $Session
     $opened = Open-LoopbackListener -First $Session.port
     $listener = $opened.listener

@@ -25,6 +25,103 @@ BeforeAll {
     function Get-StampPolicyIds { @((Read-FakeState).ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') } | ForEach-Object { [string] $_.id }) }
 }
 
+Describe 'enforce is on hold on a real tenant' {
+    It 'the live clients are refused by name before anything is read; twin: the fakes are not held' {
+        $w = New-TestWorld
+        $saved = $env:STAMP_FAKE_CLIENTS
+        try { $env:STAMP_FAKE_CLIENTS = $null; $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+        $r.exit | Should -Be 2 -Because $r.output
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-on-hold'
+        @((Read-FakeState).calls).Count | Should -Be 0
+        $f = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        (Get-LatestReadback $w).refusal | Should -Not -Be 'enforce-on-hold' -Because $f.output
+    }
+    It 'the hold stands exactly as long as an enforce that stopped can''t be finished: the change that lets it go on takes the hold out' {
+        # The mark: enforce writes $Current['enforcing'] into the record before its first write, and may run again when it finds it.
+        $marked = (Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'gates' 'Enforce.ps1') -Raw) -match "\`$Current\['enforcing'\]"
+        (Get-Content -LiteralPath $StampScript -Raw) -match "'enforce-on-hold'" | Should -Be (-not $marked)
+        (Get-StampData 'gates').enforce.ContainsKey('on_hold') | Should -Be (-not $marked)
+        (Get-Content -LiteralPath (Join-Path $RepoRoot 'README.md') -Raw) -match 'enforce-on-hold' | Should -Be (-not $marked) -Because 'the README says the same'
+    }
+}
+
+Describe 'enforce with a sign-in rule that is missing' {
+    It 'refuses by name before anything changes: no Terraform, every other rule still in test mode, and the next plan and build go on' {
+        $w = Initialize-StampedWorld
+        $gone = "stamp: $((Get-StampData 'ca-templates').templates['block-device-code'].display_name)"
+        Edit-FakeState { param($s) $s.ca_policies = @($s.ca_policies | Where-Object { [string] $_.displayName -cne $gone }); $s.tf_state = @($s.tf_state | Where-Object { [string] $_ -notlike '*"block-device-code"*' }) }
+        $before = @((Read-FakeState).calls).Count
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2 -Because $r.output
+        (Get-LatestReadback $w).refusal | Should -Be 'enforce-rules-missing'
+        ($r.output -replace '\s+', ' ') | Should -Match ([regex]::Escape($gone))
+        $s = Read-FakeState
+        @($s.calls | Select-Object -Skip $before | Where-Object { $_ -like 'terraform *' -or $_ -match '^(POST|PATCH|DELETE) ' }).Count | Should -Be 0
+        @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') -and $_.state -ne 'enabledForReportingButNotEnforced' }).Count | Should -Be 0
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        @((Read-FakeState).ca_policies | Where-Object { [string] $_.displayName -ceq $gone }).Count | Should -Be 1
+    }
+    It 'an enforce that stopped half way (<on> rules on, the record says not enforced): apply and enforce refuse and name the way back; that way works, and so does undo' -ForEach @(@{ on = 5; way = 'by hand' }, @{ on = 9; way = 'undo' }) {
+        $w = Initialize-StampedWorld
+        $count = $on
+        Edit-FakeState { param($s) $i = 0; foreach ($p in $s.ca_policies) { if ([string] $p.displayName -like 'stamp: *' -and $i -lt $count) { $p.state = 'enabled'; $i++ } } }
+        $back = ([string] (Get-StampData 'gates').enforce.way_back.defaults_on) -replace '\s+', ''
+        foreach ($c in @(@{ verb = 'apply'; typed = $ApplyTyped; refusal = 'apply-would-revert-ca' }, @{ verb = 'enforce'; typed = $EnforceTyped; refusal = 'enforce-not-report-only' })) {
+            $r = Invoke-Stamp -Verb $c.verb -Values $w.values -Typed $c.typed
+            $r.exit | Should -Be 2
+            (Get-LatestReadback $w).refusal | Should -Be $c.refusal
+            ($r.output -replace '\s+|\|', '') | Should -Match ([regex]::Escape($back))
+        }
+        if ($way -ceq 'undo') {
+            $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] (Get-StampData 'confirmations').phrases.undo)
+            $u.exit | Should -Be 0 -Because $u.output
+            @((Read-FakeState).stamp_objects).Count | Should -Be 0
+            (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
+        } else {
+            Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ([string] $p.displayName -like 'stamp: *') { $p.state = 'enabledForReportingButNotEnforced' } } }
+            foreach ($c in @(@{ verb = 'apply'; typed = $ApplyTyped }, @{ verb = 'enforce'; typed = $EnforceTyped })) {   # "then run this command again"
+                $r = Invoke-Stamp -Verb $c.verb -Values $w.values -Typed $c.typed
+                $r.exit | Should -Be 0 -Because $r.output
+            }
+            (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeFalse
+        }
+    }
+    It 'an enforce that ran to its end and whose record is lost: nobody is told to take the only MFA back; undo puts Security Defaults on again (Security Defaults <sd>)' -ForEach @(@{ sd = 'off' }, @{ sd = 'not readable' }) {
+        $w = Initialize-StampedWorld
+        (Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped).exit | Should -Be 0
+        $path = Join-Path $w.state 'current.json'
+        $rec = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable; $rec.enforced = $false; $rec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding utf8
+        if ($sd -ceq 'not readable') { Edit-FakeState { param($s) $s['singleton_read_throws'] = $true } }
+        $words = (Get-StampData 'gates').enforce.way_back
+        foreach ($c in @(@{ verb = 'apply'; typed = $ApplyTyped; refusal = 'apply-would-revert-ca' }, @{ verb = 'enforce'; typed = $EnforceTyped; refusal = 'enforce-not-report-only' })) {
+            if ($c.verb -ceq 'apply' -and $sd -ceq 'not readable') {   # the refusal itself: whether apply reads the setting before it is another matter
+                $e = { Assert-ApplyKeepsCaState -Graph (New-FakeClients).graph -Enforced $false } | Should -Throw -PassThru
+                $e.Exception.Reason | Should -Be $c.refusal
+                $e.Exception.Message | Should -Match ([regex]::Escape([string] $words.defaults_off))
+                continue
+            }
+            $r = Invoke-Stamp -Verb $c.verb -Values $w.values -Typed $c.typed
+            $r.exit | Should -Be 2
+            (Get-LatestReadback $w).refusal | Should -Be $c.refusal
+            $said = $r.output -replace '\s+|\|', ''
+            $said | Should -Match ([regex]::Escape((([string] $words.defaults_off) -replace '\s+', '')))
+            $said | Should -Not -Match ([regex]::Escape((([string] $words.defaults_on).Substring(0, 60) -replace '\s+', '')))
+        }
+        Edit-FakeState { param($s) $s['singleton_read_throws'] = $false }
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeFalse -Because 'the refusals changed nothing'
+        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] (Get-StampData 'confirmations').phrases.undo)
+        $u.exit | Should -Be 0 -Because $u.output
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
+        @((Read-FakeState).stamp_objects).Count | Should -Be 0
+    }
+    It 'terms of use count only with their id in the values file' {
+        $all = @((Get-StampData 'ca-templates').templates.Values | Where-Object { -not ($_.ContainsKey('requires_terms_of_use_id') -and $_.requires_terms_of_use_id) } | ForEach-Object { [ordered]@{ displayName = "stamp: $($_.display_name)" } })
+        { Assert-StampCaPoliciesThere -Policies $all -V @{} } | Should -Not -Throw
+        ({ Assert-StampCaPoliciesThere -Policies $all -V @{ terms_of_use_id = '99999999-9999-9999-9999-999999999999' } } | Should -Throw -PassThru).Exception.Reason | Should -Be 'enforce-rules-missing'
+    }
+}
+
 Describe 'enforce: the passing path and its order (end-to-end)' {
     BeforeAll { $script:w = Initialize-StampedWorld }
     It 'enforce passes: CA enabled through Terraform and read back, Intune assigned, THEN Security Defaults off and read back; the Prefer header was sent' {

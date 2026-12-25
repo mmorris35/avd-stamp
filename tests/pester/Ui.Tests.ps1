@@ -518,6 +518,18 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         (& $view 'not-on').text | Should -Be 'Not on this desktop yet' -Because 'the button is there, so the command is not'
         (& $view 'on').Contains('button') | Should -BeFalse
     }
+    It 'under Connect stands who opens the desktop, and that the page''s sign-in is only for changes; twin: a values file without a name has no such line' {
+        $dir = Join-Path $TestDrive 'opens'; $null = New-Item -ItemType Directory -Path (Join-Path $dir 'state' 'ui') -Force
+        $values = Join-Path $dir 'values.json'
+        @{ state_dir = (Join-Path $dir 'state'); desktop_user_upn = 'c@b.example' } | ConvertTo-Json | Set-Content -LiteralPath $values
+        (Get-UiState -Session (New-UiSession -ValuesPath $values)).texts.desktop.opens_as | Should -Be "The desktop always opens for c@b.example, with the account Windows App remembers. If Windows App asks, use that account. The sign-in on this page doesn't change that: it is only for changes to the desktop."
+        # Seen on a real PC: signed in on the page as somebody else, and the desktop still opened for its own user.
+        $other = New-UiSession -ValuesPath $values; $other.signin = 'in'; $other.account = @{ user = 'a@b.example'; tenant = 'B'; desktop_user = ''; shared_folder = $false }
+        (Get-UiState -Session $other).texts.desktop.opens_as | Should -Match 'always opens for c@b\.example'
+        @{ state_dir = (Join-Path $dir 'state') } | ConvertTo-Json | Set-Content -LiteralPath $values
+        (Get-UiState -Session (New-UiSession -ValuesPath $values)).texts.desktop.opens_as | Should -Be ''
+        Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' 'ui.js') -Raw | Should -Match 'if \(d\.opens_as\)'
+    }
     It 'a row that waits for the sign-in is calm on the page, with its words and no reason; twin: a failed read is "not known"' {
         $view = { param($Row) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @($Row) } }).rows[0] }
         $r = & $view ([ordered]@{ id = 'remote_sign_in'; label = 'x'; value = 'sign-in'; text = 'Sign in to see this'; read_utc = $null; reason = $null })
@@ -857,7 +869,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($s.desktop.rows | Where-Object { $_.id -eq 'policies' })[0].value | Should -Be 'on'   # stamp apply's last step put them on
         @($s.desktop.rows | Where-Object { $_.label -match 'about the desktop, not the PC in front of you' }).Count | Should -Be 1
         @($s.desktop.rows | Where-Object { $_.id -eq 'device_rules' })[0].tone | Should -Be 'unknown'   # the fake device holds no answer; the policies are assigned, so it is not 'not checked yet'
-        $s.texts.desktop.device_rules_note | Should -Be 'Device rules are about the stamped desktop, not the PC in front of you.'
+        $s.texts.desktop.device_rules_note | Should -Match '^Device rules are about the stamped desktop, not the PC in front of you\. If the desktop doesn''t meet them, Windows on it most often needs its updates'
     }
     It 'a plan that replaces the desktop: nothing has changed yet, the groups add up to the number, and the desktop has its own line' {
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.tf_replace = @('module.avd.azurerm_windows_virtual_machine.session_host') }
