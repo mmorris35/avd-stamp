@@ -135,6 +135,27 @@ BeforeAll {
         return $false
     }
     function Get-ChildIds { param([int] $Id) return @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId = $Id" | ForEach-Object { [int] $_.ProcessId }) }
+    function Get-Children {
+        # The processes right below one, each held open: Windows gives a number away again only after the last handle on it
+        # is closed, so what is waited for later is this process and no other one with its number.
+        param([int] $Id)
+        foreach ($c in @(Get-ChildIds -Id $Id)) {
+            try { $p = [System.Diagnostics.Process]::GetProcessById($c); $null = $p.Handle; [pscustomobject]@{ Id = $c; Name = $p.ProcessName; Process = $p } }
+            catch [System.ArgumentException], [System.InvalidOperationException] { Write-Debug 'ended while it was looked at' }
+        }
+    }
+    function Get-Outliving {
+        # One sentence for each of these processes that is still there -Seconds after the app was ended; it is then watched
+        # for two minutes more, so that the sentence says whether it ended at all. The times of the others go to the output.
+        param([object[]] $Children, [datetime] $Ended, [int] $Seconds = 30)
+        foreach ($c in $Children) {
+            $left = [int] [Math]::Max(0, ($Ended.AddSeconds($Seconds) - [datetime]::Now).TotalMilliseconds)
+            $inTime = $c.Process.WaitForExit($left)
+            $gone = $inTime -or $c.Process.WaitForExit(120000)
+            $took = $(if ($gone) { 'ended {0:0.0} s after the app' -f ($c.Process.ExitTime - $Ended).TotalSeconds } else { "was still there $($Seconds + 120) s after the app" })
+            if ($inTime) { Write-Host "B6: $($c.Name) $took" } else { "$($c.Name) ($($c.Id)) $took" }
+        }
+    }
     function Stop-Apps {
         foreach ($a in @($Apps.ToArray())) {
             $ids = @($a.Id) + @(Get-AppLog -App $a | ForEach-Object { if ($_ -match '^server started pid=(\d+)') { [int] $Matches[1] } })
@@ -781,12 +802,13 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
         Step-PageToBuild -App $app
         $server = Get-ServerId -App $app
-        $below = @(Get-ChildIds -Id $app.Id)
+        $below = @(Get-Children -Id $app.Id | Where-Object Id -NE $server)
+        @($below | ForEach-Object Name) | Should -Contain 'msedgewebview2'
         Stop-Process -Id $app.Id -Force   # the app alone, never its tree
         Wait-Gone -Id $app.Id | Should -BeTrue
         Test-Alive -Id $server | Should -BeTrue -Because 'the server is in no job object that ends it with the app'
         Wait-Gone -Id $server -Seconds 420 | Should -BeTrue
-        foreach ($id in $below) { Wait-Gone -Id $id -Seconds 30 | Should -BeTrue }
+        @(Get-Outliving -Children $below -Ended $app.Process.ExitTime) | Should -BeNullOrEmpty -Because 'the app is gone: nothing of it stays'
         $world = @(Get-ChildItem -LiteralPath $app.Temp -Directory -Filter 'stamp-practice-*')
         $world.Count | Should -Be 1
         $state = Join-Path $world[0].FullName 'state'
@@ -794,6 +816,21 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $records.Count | Should -Be 1
         (Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json -AsHashtable -Depth 32).result | Should -Be 'ok'
         foreach ($f in @(Get-ChildItem -LiteralPath $state -Recurse -File -Filter '*.lock')) { { ([System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)).Dispose() } | Should -Not -Throw }
+    }
+
+    It 'B6: WebView2 ends with an app that is ended from outside, eight times in a row (the output says after how long)' {
+        $outliving = @(foreach ($n in 1..8) {
+                $standin = New-StandIn -Name "ended-$n"
+                $app = Start-App -Stamp $standin.Dir
+                Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+                $null = Wait-AppLog -App $app -Pattern '^page loaded'
+                $view = @(Get-Children -Id $app.Id | Where-Object Name -CEQ 'msedgewebview2')
+                $view.Count | Should -Be 1
+                Stop-Process -Id $app.Id -Force
+                $app.Process.WaitForExit(30000) | Should -BeTrue
+                Get-Outliving -Children $view -Ended $app.Process.ExitTime
+            })
+        $outliving | Should -BeNullOrEmpty -Because 'an app that was ended leaves no WebView2 behind'
     }
 
     It 'B6: Windows asks whether it may sign out: with nothing running the app says yes and, when the shutdown is cancelled, starts the server again without a word; during a run it asks Windows to wait' {
