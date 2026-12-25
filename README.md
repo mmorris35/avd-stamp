@@ -403,6 +403,24 @@ Terraform's output is read line by line as it comes; the patterns that turn a li
 
 `ui.ps1 -Offline` is the same page on made-up data, for showing it or trying it: a banner across the top of every screen says "Practice mode: made-up data. Nothing here touches a tenant", and Connect says what it would open and opens nothing.
 
+- **One page for each state folder.** A second `ui.ps1` on the same `state_dir` is refused by name (`ui-already-running`): the first one holds a file under `state_dir/ui` open for as long as it lives.
+- **A new version.** Once a day at most, the page runs `stamp new-version`, which asks GitHub for the tag of this repo's latest release (one GET to api.github.com, with no sign-in; GitHub sees this PC's address) and writes it into the state folder. When the tag is a version of three numbers and higher than `data/version.json`, the page says so, with one button that opens the release page in your browser. Nothing of the answer but those three numbers is shown, nothing is downloaded and nothing updates by itself. `"check_for_new_version": false` in the values file switches the look off. Practice mode never looks.
+
+### A program that owns the page: `ui.ps1 -App`
+
+`ui.ps1 -App -Values <path>` (or `-App -Offline`) is for a program that starts the server as a child and shows the page itself. It opens no window and prints the one-time address. The program talks to it over standard input and output; the words of every line are in `data/ui.json` under `app`.
+
+| The program writes | The server does |
+|---|---|
+| an empty line | prints a new one-time address (the old page stops working) |
+| `close`, and nothing is running | stops, exit code 0 |
+| `close`, and a run waits for a person's answer | answers "no" (an empty line, as if nothing was typed), waits for the run's end and stops, exit code 0 |
+| `close`, and a sign-in is waiting | ends the sign-in, which changes nothing, and stops, exit code 0 |
+| `close`, and something is running | writes one line, `running {...}`, with the sentence and the two button texts to show, and goes on |
+| nothing more: standard input ends (the program was closed, crashed or was killed) | finishes the run in progress and never kills it (a sign-in is ended instead), answers every question the run asks with "no" at once, starts nothing new, and stops |
+
+The server writes `front` before an action that opens another program's window (the sign-in, Connect, the download page), `question {...}` with a sentence when a run asks something, `ended {...}` when a run has ended and nothing follows it, and `refused {...}` with the refusal's name when it could not start. After its owner was killed its output leads nowhere; no write to it ends the server or a run. Under `-App` a sign-in that nobody finishes is ended after the time in `data/ui.json` (`actions.signin.limit_seconds`): it writes nothing, so nothing is left behind. Only the run's own PowerShell and the Azure CLI below it are ended (the names in `app.end_with_run`); the browser stays open, with the person's other tabs. No other run is ever ended.
+
 ## Who can connect
 
 ```mermaid

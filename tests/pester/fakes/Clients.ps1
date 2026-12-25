@@ -730,7 +730,10 @@ function New-FakeClients {
     # The MSI reader: a fake MSI is a JSON file with the properties.
     $msi = [pscustomobject]@{ kind = 'fake'; name = 'Msi' }
     $msi | Add-Member ScriptMethod Read { param([string] $Path) Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable }
-    return @{ apps = $apps; msi = $msi; graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
+    # stamp new-version: the tag the fake state holds (none: nothing is known); every question is recorded.
+    $releases = [pscustomobject]@{ kind = 'fake'; name = 'Releases' }
+    $releases | Add-Member ScriptMethod LatestTag { $s = Read-FakeState; $s.calls += @('GET latest release'); Save-FakeState $s; return [string] $(if ($s.ContainsKey('latest_release_tag')) { $s.latest_release_tag } else { '' }) }
+    return @{ releases = $releases; apps = $apps; msi = $msi; graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }

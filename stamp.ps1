@@ -4,7 +4,7 @@
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
   stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-To <user name>] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key | move-user
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key | new-version | move-user
   key gives THIS computer a new key in its TPM for the stamp's own sign-in: it moves a software key into the TPM, renews a
   key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
   names this computer (default: its own name). When this computer's key is in the TPM already and far from its end, key
@@ -35,6 +35,8 @@
   A progress file that cannot be written is a warning, never a stop. Without the switch nothing changes.
   apply -ExpectPlan <run id> refuses plan-not-shown when the newest plan on file is another one (the page passes the plan it
   has shown). status -Timed is a timed read: no run bundle, and only the newest status read-back is kept.
+  new-version asks GitHub for the tag of the latest release, at most once a day and with no sign-in, and writes it into the
+  state folder for the page (lib/clients/Releases.ps1).
   Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb.
 #>
 [CmdletBinding()]
@@ -87,7 +89,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key', 'move-user')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key', 'new-version', 'move-user')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -349,6 +351,10 @@ function Invoke-StampVerb {
             elseif ([bool] $KeyArgs['remove']) { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Remove-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Target ([string] $KeyArgs['target']) } | Out-Null }
             else { Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampKey -Clients $Clients -V $V -Readback $Readback -StateDir $stateDir -Name ([string] $KeyArgs['name']) -Renew:([bool] $KeyArgs['renew']) } | Out-Null }
         }
+        'new-version' {
+            # The page's daily look (data/ui.json update): one GET with no token and no sign-in, once a day at most.
+            Invoke-NewVersionLook -Releases $Clients.releases -StateDir $stateDir | Out-Null
+        }
         'move-user' {
             $person = $NewUser
             Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampMoveUser -Clients $Clients -V $V -Readback $Readback -Current $current -To $person } | Out-Null
@@ -374,7 +380,7 @@ function Invoke-StampVerb {
 }
 
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
-$timedRead = ($Timed -and $Verb -eq 'status')
+$timedRead = (($Timed -and $Verb -eq 'status') -or $Verb -eq 'new-version')   # new-version: the page's daily look, which nobody asked for
 $clients = $null
 $readback = $null
 $readbackDir = $null

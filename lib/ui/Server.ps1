@@ -37,12 +37,16 @@ function New-UiSession {
     if (-not $values.ContainsKey('state_dir') -or [string]::IsNullOrWhiteSpace([string] $values['state_dir'])) { throw (New-Refusal 'values-missing-key' "refused: the values file has no 'state_dir'") }
     $stateDir = Resolve-PriorRecordsDir -Dir ([string] $values['state_dir'])
     $port = Get-FreeLoopbackPort
+    $u = (Get-UiData).update
     return @{
         values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; run_dir = (Join-Path $stateDir 'ui')
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
         signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
         window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
+        app = $false; owner_gone = $false; closing = $false; lock = $null
+        look_on = [bool] ((-not $Practice -or [bool] $u.practice) -and -not ($values.ContainsKey([string] $u.values_key) -and $values[[string] $u.values_key] -is [bool] -and -not $values[[string] $u.values_key]))
+        look_clock = $null; up_clock = [System.Diagnostics.Stopwatch]::StartNew()
     }
 }
 
@@ -58,6 +62,185 @@ function Test-UiSecretEqual {
     param([AllowNull()][string] $Given, [AllowNull()][string] $Expected)
     if ([string]::IsNullOrEmpty($Given) -or [string]::IsNullOrEmpty($Expected)) { return $false }
     return [System.Security.Cryptography.CryptographicOperations]::FixedTimeEquals([Text.Encoding]::UTF8.GetBytes($Given), [Text.Encoding]::UTF8.GetBytes($Expected))
+}
+
+function Write-UiLine {
+    # The ONE way the server writes to its window or to the program that owns it. After the owner was killed, standard
+    # output is a broken pipe: no write to it may end the server or a run, so whatever it throws is dropped here.
+    param([AllowNull()][AllowEmptyString()][string] $Text, $Writer = [Console]::Out)
+    try { $Writer.WriteLine([string] $Text); $Writer.Flush() } catch { Write-Debug 'the line had nowhere to go' }
+}
+
+function Write-UiAppLine {
+    # A line for the program that owns the server (ui.ps1 -App): the word from data app.lines, then one JSON object if any.
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)][string] $Name, [AllowNull()] $Value, $Writer = [Console]::Out)
+    if (-not $Session.app) { return }
+    $word = [string] (Get-UiData).app.lines[$Name]
+    Write-UiLine -Writer $Writer -Text $(if ($null -eq $Value) { $word } else { "$word $($Value | ConvertTo-Json -Depth 4 -Compress)" })
+}
+
+function Lock-UiServer {
+    # A2: one server for each state folder. A file under state_dir/ui, held open for as long as the server lives; a second
+    # start is the named refusal. It is no run lock (R7): that one is lib/StateFirewall.ps1's and stays the only one.
+    param([Parameter(Mandatory)] $Session)
+    if (-not (Test-Path -LiteralPath $Session.run_dir)) { New-Item -ItemType Directory -Path $Session.run_dir -Force | Out-Null }
+    $path = Join-Path $Session.run_dir ([string] (Get-UiData).app.server_lock)
+    try {
+        $Session.lock = [System.IO.FileStream]::new($path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
+    } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+        throw (New-Refusal 'ui-already-running' 'refused: another Stamp page is running on this state folder; use that one, or wait until it has ended')
+    }
+}
+
+function Unlock-UiServer {
+    param([Parameter(Mandatory)] $Session)
+    if ($null -ne $Session.lock) { try { $Session.lock.Dispose() } catch { Write-Debug 'the lock was already free' }; $Session.lock = $null }
+}
+
+function Test-UiRunActive {
+    # Whether a run a person started is in progress (a timed read is not one).
+    param([Parameter(Mandatory)] $Session)
+    return [bool] ($null -ne $Session.run -and -not $Session.run.finished -and -not $Session.run.quiet)
+}
+
+function Set-UiOwnerGone {
+    # Standard input has ended: the program that owned this server is gone (closed, crashed or killed). The run in progress
+    # is finished, never killed (but for a sign-in, which changes nothing and is ended at once); nothing new starts (Start-UiRun); a timed read is stopped. The run's own standard input is
+    # closed, so every question it asks, now or later, reads an empty line at once, which is the verb's own "no"
+    # (lib/Confirm.ps1 confirm-phrase-empty): it must not hold the run lock for an answer nobody can give.
+    param([Parameter(Mandatory)] $Session)
+    $Session.owner_gone = $true
+    Stop-UiQuietRun -Session $Session
+    if (Stop-UiWaitingRun -Session $Session) { return }   # a sign-in nobody will finish
+    if (Test-UiRunActive -Session $Session) { try { $Session.run.process.StandardInput.Close() } catch { Write-Debug 'the run had ended' } }
+}
+
+function Invoke-UiOwnerLine {
+    # One line from the owning program (ui.ps1 -App). Returns 'address' (make a new one-time address), 'stop' or ''.
+    param([Parameter(Mandatory)] $Session, [AllowEmptyString()][string] $Line, $Writer = [Console]::Out)
+    $d = Get-UiData
+    if ($Line -ceq '') { return 'address' }
+    if ($Line -cne [string] $d.app.lines.close) { return '' }
+    Update-UiRun -Session $Session
+    if (-not (Test-UiRunActive -Session $Session)) { Stop-UiQuietRun -Session $Session; return 'stop' }
+    if (Stop-UiWaitingRun -Session $Session) { $Session.closing = $true; return '' }   # a sign-in nobody will finish
+    if (Get-UiPendingConfirm -Session $Session) {
+        # A run that waits for a person's answer gets "no" (an empty line, the verb's own path), and so does any question after
+        # it; the server waits for the run's end.
+        $null = Send-UiTyped -Session $Session -Line ''
+        try { $Session.run.process.StandardInput.Close() } catch { Write-Debug 'the run had ended' }
+        $Session.closing = $true
+        return ''
+    }
+    Write-UiAppLine -Session $Session -Name 'running' -Value ([ordered]@{ action = [string] $Session.run.action; sentence = [string] $d.app.close.sentence; keep = [string] $d.app.close.keep; leave = [string] $d.app.close.leave }) -Writer $Writer
+    return ''
+}
+
+function Get-UiEndableProcesses {
+    # What may be ended of a run that waits for a person: the run's own process and, below it, the programs whose names data
+    # app.end_with_run lists. A child with another name is left alone and nothing below it is looked at: the browser the
+    # Azure CLI opened is one, and it can hold the person's other tabs. A child is younger than its parent; anything older
+    # under the same number is a stranger.
+    param([Parameter(Mandatory)][System.Diagnostics.Process] $Root)
+    $pattern = [string] (Get-UiData).app.end_with_run
+    $all = @(foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) { try { [pscustomobject]@{ process = $p; id = $p.Id; name = [string] $p.ProcessName; start = $p.StartTime; parent = $(if ($null -ne $p.Parent) { $p.Parent.Id } else { 0 }) } } catch { Write-Debug 'a process of somebody else' } })
+    $mine = [System.Collections.Generic.List[object]]::new()
+    $mine.Add([pscustomobject]@{ process = $Root; id = $Root.Id; start = $Root.StartTime })
+    for ($i = 0; $i -lt $mine.Count; $i++) {
+        foreach ($c in $all) { if ($c.parent -eq $mine[$i].id -and $c.id -ne $mine[$i].id -and $c.start -ge $mine[$i].start -and $c.name -match $pattern) { $mine.Add($c) } }
+    }
+    return @($mine | ForEach-Object { $_.process })
+}
+
+function Stop-UiWaitingRun {
+    # Ends a run whose action has limit_seconds in data (the sign-in: it waits for a person and writes nothing). The page then
+    # shows the refusal signin-not-finished. Returns whether it was such a run. No other run a person started is ever ended.
+    param([Parameter(Mandatory)] $Session)
+    $run = $Session.run
+    if (-not $Session.app -or $null -eq $run -or $run.finished) { return $false }
+    if (-not (Get-UiActions)[[string] $run.action].ContainsKey('limit_seconds')) { return $false }
+    if ($run['limit_hit']) { return $true }
+    $run['limit_hit'] = New-Refusal 'signin-not-finished' 'refused: the sign-in was not finished, so the page ended it; nothing was changed'
+    $Session.log.Add([string] $run['limit_hit'].Message)
+    try { foreach ($p in @(Get-UiEndableProcesses -Root $run.process)) { try { $p.Kill() } catch { Write-Debug 'it had already ended' } } } catch { Write-Debug 'the run had already ended' }
+    return $true
+}
+
+function Stop-UiRunPastLimit {
+    # Under -App a run that waits for a person is ended after its action's limit_seconds.
+    param([Parameter(Mandatory)] $Session)
+    $run = $Session.run
+    if (-not $Session.app -or $null -eq $run -or $run.finished -or $run['limit_hit']) { return }
+    $a = (Get-UiActions)[[string] $run.action]
+    if ($a.ContainsKey('limit_seconds') -and $run.clock.Elapsed.TotalSeconds -ge [double] $a.limit_seconds) { $null = Stop-UiWaitingRun -Session $Session }
+}
+
+function Get-UiVersionParts {
+    # The three numbers of a strict version, or $null: the only thing ever read from a release's tag.
+    param([AllowNull()][AllowEmptyString()][string] $Text)
+    $m = [regex]::Match([string] $Text, [string] (Get-UiData).update.tag_pattern)
+    if (-not $m.Success) { return $null }
+    return [version]::new([int] $m.Groups[1].Value, [int] $m.Groups[2].Value, [int] $m.Groups[3].Value)
+}
+
+function Get-UiNewVersion {
+    # The line and the button about a new version, or $null: only for a tag that is a strict version and higher than ours.
+    # The line holds the three numbers as numbers, never a character of the answer itself.
+    param([Parameter(Mandatory)] $Session)
+    if (-not $Session.look_on) { return $null }
+    $u = (Get-UiData).update
+    $seen = Read-NewVersionRecord -StateDir $Session.state_dir   # what stamp new-version wrote
+    if ($null -eq $seen) { return $null }
+    $theirs = Get-UiVersionParts -Text $seen.tag
+    $ours = Get-UiVersionParts -Text ([string] (Get-StampData 'version').version)
+    if ($null -eq $theirs -or $null -eq $ours -or $theirs -le $ours) { return $null }
+    return [ordered]@{ line = ([string] $u.line).Replace('{version}', $theirs.ToString(3)).Replace('{ours}', $ours.ToString(3)); button = [string] $u.button }
+}
+
+function Start-UiVersionLook {
+    # A3: the daily look is a verb like every other thing the page does (R1): the quiet action data update.action names,
+    # started here when nothing else runs. The verb itself asks at most once a day; this only spares starting it for nothing:
+    # not in the first minutes (the page's first read of the desktop comes first), not while its record is young, and not
+    # again within retry_minutes of a try. Returns whether it was started.
+    param([Parameter(Mandatory)] $Session, [datetime] $Now = [datetime]::UtcNow)
+    if (-not $Session.look_on -or $Session.owner_gone -or $Session.closing) { return $false }
+    if ($null -ne $Session.run -and -not $Session.run.finished) { return $false }
+    $u = (Get-UiData).update
+    if ($Session.up_clock.Elapsed.TotalSeconds -lt [double] $u.first_after_seconds) { return $false }
+    if ($null -ne $Session.look_clock -and $Session.look_clock.Elapsed.TotalMinutes -lt [double] $u.retry_minutes) { return $false }
+    $seen = Read-NewVersionRecord -StateDir $Session.state_dir
+    if ($null -ne $seen -and $seen.looked_utc -le $Now.AddMinutes(5) -and ($Now - $seen.looked_utc).TotalHours -lt [double] (Get-StampData 'live-clients').releases.every_hours) { return $false }
+    $Session.look_clock = [System.Diagnostics.Stopwatch]::StartNew()
+    return ([int] (Start-UiRun -Session $Session -Action ([string] $u.action)).status -eq 202)
+}
+
+function Open-UiBrowser {
+    # An address in the person's normal browser, without a command interpreter (data/connect.json launcher.openers). $true when
+    # it was handed over. -Starter exists for the tests.
+    param([Parameter(Mandatory)][string] $Address, [scriptblock] $Starter = { param($StartInfo) $null = [System.Diagnostics.Process]::Start($StartInfo) })
+    try {
+        if ($IsWindows) { $si = [System.Diagnostics.ProcessStartInfo]::new($Address); $si.UseShellExecute = $true; & $Starter $si; return $true }
+        $openers = (Get-StampData 'connect').launcher.openers
+        $si = [System.Diagnostics.ProcessStartInfo]::new([string] $(if ($IsMacOS) { $openers.macos } else { $openers.linux }))
+        $si.UseShellExecute = $false; $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
+        $si.ArgumentList.Add($Address)
+        & $Starter $si
+        return $true
+    } catch { return $false }
+}
+
+function Open-UiReleasePage {
+    # The button under the line about a new version: the release page from data, never an address from an answer. Returns
+    # @{ status; body } for the HTTP answer.
+    param([Parameter(Mandatory)] $Session, [scriptblock] $Starter, $Writer = [Console]::Out)
+    $d = Get-UiData
+    if ($null -eq (Get-UiNewVersion -Session $Session)) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'no-new-version'; message = [string] $d.update.none } } }
+    $r = (Get-StampData 'live-clients').releases
+    $address = ([string] $r.release_page).Replace('{repository}', [string] $r.repository)
+    Write-UiAppLine -Session $Session -Name 'front' -Value $null -Writer $Writer   # another program's window, as for the actions with front
+    $opened = $(if ($Starter) { Open-UiBrowser -Address $address -Starter $Starter } else { Open-UiBrowser -Address $address })
+    if (-not $opened) { return @{ status = 500; body = [ordered]@{ ok = $false; name = 'error'; message = [string] $d.messages.error } } }
+    return @{ status = 200; body = [ordered]@{ ok = $true } }
 }
 
 function Get-UiInterruptAction {
@@ -410,7 +593,7 @@ function Get-UiState {
         title     = $(if ($Session.practice) { [string] $d.practice.title_prefix + [string] $d.title } else { [string] $d.title })
         banner    = $(if ($Session.practice) { [string] $d.practice.banner } else { '' })
         state     = $key
-        sentence  = [string] $state.sentence
+        sentence  = [string] $(if ($active -and -not $pending -and $actions[[string] $run.action].ContainsKey('sentence_while')) { $actions[[string] $run.action].sentence_while } else { $state.sentence })
         note      = $note
         tone      = [string] $state.tone
         screen    = $state.screen
@@ -419,6 +602,7 @@ function Get-UiState {
         running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = $(if ($pending) { [string] $(if ($d.confirm.waiting_for.ContainsKey($pending)) { $d.confirm.waiting_for[$pending] } else { $d.confirm.waiting }) } else { Get-UiRunTitle -Run $run }); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
         confirm   = $confirm
         notice    = $Session.notice
+        update    = (Get-UiNewVersion -Session $Session)
         signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $(if ($Session.signed_out) { $d.signin.signed_out } else { $signin.text }); tone = [string] $(if ($Session.signed_out) { 'info' } else { $signin.tone }); shared = [string] $(if ($null -ne $Session.account -and $Session.account.shared_folder) { $d.signin.shared } else { '' }) }
         plan      = (Get-UiPlanView -Session $Session)
         build     = $build
@@ -456,13 +640,15 @@ function Stop-UiQuietRun {
 
 function Start-UiRun {
     # Starts `stamp.ps1 <verb>` for one action of data/ui.json. Returns @{ status; body } for the HTTP answer.
-    param([Parameter(Mandatory)] $Session, [AllowNull()][AllowEmptyString()][string] $Action)
+    param([Parameter(Mandatory)] $Session, [AllowNull()][AllowEmptyString()][string] $Action, $Writer = [Console]::Out)
     $d = Get-UiData
     $actions = Get-UiActions
     if ($Action -in @($d.never.verbs | ForEach-Object { [string] $_ })) { return @{ status = 403; body = [ordered]@{ ok = $false; name = 'never'; message = "$([string] $d.messages.never) ($Action)" } } }
     if ([string]::IsNullOrEmpty($Action) -or -not $actions.Contains($Action)) { return @{ status = 400; body = [ordered]@{ ok = $false; name = 'unknown-action'; message = [string] $d.messages.unknown_action } } }
     $a = $actions[$Action]
     $quiet = ($a.ContainsKey('quiet') -and [bool] $a.quiet)
+    # The owner is gone, or it said close at a question: the run in progress is finished and nothing new starts.
+    if ($Session.owner_gone -or $Session.closing) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'closing'; message = [string] $d.messages.closing } } }
     Update-UiRun -Session $Session
     if ($null -ne $Session.run -and -not $Session.run.finished) {
         if ($quiet) { return @{ status = 200; body = [ordered]@{ ok = $true; skipped = $true } } }
@@ -488,6 +674,9 @@ function Start-UiRun {
     foreach ($x in $arguments) { $si.ArgumentList.Add([string] $x) }
     $p = [System.Diagnostics.Process]::new()
     $p.StartInfo = $si
+    # A4: the verb is about to open another program's window. The owner hears it first, while it may still hand on the right
+    # to come to the front.
+    if ($a.ContainsKey('front') -and [bool] $a.front) { Write-UiAppLine -Session $Session -Name 'front' -Value $null -Writer $Writer }
     $null = $p.Start()
     $view = if ($a.ContainsKey('view')) { [string] $a.view } else { '' }
     $Session.run = @{
@@ -509,6 +698,7 @@ function Update-UiRun {
     param([Parameter(Mandatory)] $Session)
     $run = $Session.run
     if ($null -eq $run -or $run.finished) { return }
+    Stop-UiRunPastLimit -Session $Session
     foreach ($stream in 'out', 'err') {
         while (-not $run["${stream}_done"] -and $run[$stream].IsCompleted) {
             $line = $null
@@ -520,7 +710,8 @@ function Update-UiRun {
     }
     $max = [int] (Get-UiData).log.max_lines
     if ($Session.log.Count -gt $max) { $Session.log.RemoveRange(0, $Session.log.Count - $max) }
-    if (-not ($run.out_done -and $run.err_done -and $run.process.HasExited)) { return }
+    # A run the server ended counts as ended with its own process: what it leaves open (a browser) may hold its output for hours.
+    if (-not ((($run.out_done -and $run.err_done) -or $run['limit_hit']) -and $run.process.HasExited)) { return }
     $exit = [int] $run.process.ExitCode
     $run.process.Dispose()
     $run.finished = $true
@@ -538,6 +729,7 @@ function Complete-UiRun {
     $result = switch ($Exit) { 0 { 'ok' } 2 { 'refused' } default { 'failed' } }
     $refusal = ''
     foreach ($e in $events) { if ([string] $e.kind -eq 'end' -and $e.ContainsKey('reason')) { $refusal = [string] $e.reason } }
+    if ($Run['limit_hit']) { $result = 'refused'; $refusal = [string] $Run['limit_hit'].Reason }   # the server ended it (Stop-UiRunPastLimit)
     $readback = $null
     if ($runId -match '^[0-9a-f]{12}$') {
         $path = Join-Path $Session.state_dir 'readback' "readback-$($Run.verb)-$runId.json"
@@ -598,6 +790,7 @@ function Send-UiTyped {
     $d = Get-UiData
     $pending = Get-UiPendingConfirm -Session $Session
     if (-not $pending) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'no-confirm'; message = [string] $d.messages.no_confirm } } }
+    if ($Session.owner_gone) { return @{ status = 409; body = [ordered]@{ ok = $false; name = 'closing'; message = [string] $d.messages.closing } } }   # the question has its "no" already
     if ($Button) {
         if (-not $d.confirm.buttons.ContainsKey($pending)) { return @{ status = 403; body = [ordered]@{ ok = $false; name = 'must-be-typed'; message = [string] $d.confirm.must_be_typed } } }
         $Line = [string] (Get-StampData 'confirmations').phrases[$pending]
@@ -688,11 +881,12 @@ function Invoke-UiRequest {
             '/api/run' { $body = Read-UiBody -Request $request -Key 'action'; $answer = $(if ($null -eq $body) { $bad } else { Start-UiRun -Session $Session -Action ([string] $body.action) }) }
             '/api/typed' { $body = Read-UiBody -Request $request -Key 'line'; $answer = $(if ($null -eq $body) { $bad } else { Send-UiTyped -Session $Session -Line ([string] $body.line) }) }
             '/api/confirm' { $body = Read-UiBody -Request $request -Key ''; $answer = $(if ($null -eq $body) { $bad } else { Send-UiTyped -Session $Session -Button }) }
+            '/api/release' { $body = Read-UiBody -Request $request -Key ''; $answer = $(if ($null -eq $body) { $bad } else { Open-UiReleasePage -Session $Session }) }
             default { $answer = @{ status = 404; body = [ordered]@{ ok = $false; name = 'not-found' } } }
         }
         Send-UiJson -Context $Context -Status ([int] $answer.status) -Value $answer.body
     } catch {
-        Write-Information -MessageData "[ui] a request failed: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))" -InformationAction Continue   # to the window only, never to the page
+        Write-UiLine -Text "[ui] a request failed: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))"   # to the window only, never to the page
         Send-UiJson -Context $Context -Status 500 -Value ([ordered]@{ ok = $false; name = 'error'; message = [string] $d.messages.error })
     }
 }
@@ -727,15 +921,8 @@ function Open-UiPage {
             return 'window'
         } catch { $Session.window = $null; $Session.window_state = '' }
     }
-    try {
-        if ($IsWindows) { $si = [System.Diagnostics.ProcessStartInfo]::new($Address); $si.UseShellExecute = $true; $null = [System.Diagnostics.Process]::Start($si); return 'browser' }
-        $openers = (Get-StampData 'connect').launcher.openers
-        $si = [System.Diagnostics.ProcessStartInfo]::new([string] $(if ($IsMacOS) { $openers.macos } else { $openers.linux }))
-        $si.UseShellExecute = $false; $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
-        $si.ArgumentList.Add($Address)
-        $null = [System.Diagnostics.Process]::Start($si)
-        return 'browser'
-    } catch { return '' }
+    if (Open-UiBrowser -Address $Address) { return 'browser' }
+    return ''
 }
 
 function Close-UiWindow {
@@ -811,14 +998,16 @@ function Start-UiServer {
       Ctrl+C during a run warns once first. Closing the browser does not stop a run, and there is no way to stop one from
       the page: a killed run leaves the state locked.
     #>
-    param([Parameter(Mandatory)] $Session, [switch] $NoBrowser)
+    param([Parameter(Mandatory)] $Session, [switch] $NoBrowser, [switch] $App)
     $d = Get-UiData
+    $Session.app = [bool] $App
+    Lock-UiServer -Session $Session
     $listener = [System.Net.HttpListener]::new()
     $listener.Prefixes.Add("http://$($Session.host)/")
     $listener.Start()
-    $say = { param([string] $Text) Write-Information -MessageData $Text -InformationAction Continue }
+    $say = { param([string] $Text) Write-UiLine -Text $Text }
     $address = New-UiAddress -Session $Session
-    $open = -not $NoBrowser
+    $open = -not $NoBrowser -and -not $App   # a program that owns the server shows the page itself
     Remove-UiOldProfile -Session $Session
     Remove-UiOldProgress -Session $Session
     $show = {
@@ -837,11 +1026,25 @@ function Start-UiServer {
     $warned = $false
     if (-not $redirected) { try { [Console]::TreatControlCAsInput = $true } catch { Write-Debug 'no console' } }
     $pending = $null
+    $wasActive = $false
+    $asked = ''
     try {
         while ($listener.IsListening) {
             if ($null -eq $pending) { $pending = $listener.GetContextAsync() }
             if ($pending.Wait(100)) { $context = $pending.Result; $pending = $null; Invoke-UiRequest -Session $Session -Context $context }
             Update-UiRun -Session $Session
+            # A run has ended and nothing follows it: the owner hears how, in data's words (it may have no window to show it in).
+            $nowActive = Test-UiRunActive -Session $Session
+            if ($wasActive -and -not $nowActive -and $null -ne $Session.last) {
+                Write-UiAppLine -Session $Session -Name 'ended' -Value ([ordered]@{ result = [string] $Session.last.result; sentence = [string] $d.app.ended[[string] $Session.last.result] })
+            }
+            $wasActive = $nowActive
+            # A question waits: the owner hears it once, for when its window is closed.
+            $asks = $(if ($nowActive) { [string] (Get-UiPendingConfirm -Session $Session) } else { '' })
+            if ($asks -and $asks -cne $asked) { Write-UiAppLine -Session $Session -Name 'question' -Value ([ordered]@{ sentence = [string] $d.app.question }) }
+            $asked = $asks
+            if (($Session.owner_gone -or $Session.closing) -and ($null -eq $Session.run -or $Session.run.finished)) { break }
+            $null = Start-UiVersionLook -Session $Session
             switch (Get-UiWindowNews -Session $Session) {
                 'arrived' { & $say ([string] $d.messages.window_opened) }
                 'missing' { & $say ([string] $d.messages.window_missing); & $say $address; & $say ([string] $d.messages.press_enter) }
@@ -854,7 +1057,18 @@ function Start-UiServer {
             if ($redirected) {
                 if ($inputOpen) {
                     if ($null -eq $lineTask) { $lineTask = $lineReader.ReadLineAsync() }   # not [Console]::In: its ReadLineAsync blocks
-                    if ($lineTask.IsCompleted) { $line = $lineTask.GetAwaiter().GetResult(); $lineTask = $null; if ($null -eq $line) { $inputOpen = $false } else { $enter = $true } }
+                    if ($lineTask.IsCompleted) {
+                        $line = $null
+                        try { $line = $lineTask.GetAwaiter().GetResult() } catch { $line = $null }   # a pipe that broke is an input that ended
+                        $lineTask = $null
+                        if ($null -eq $line) { $inputOpen = $false; if ($App) { Set-UiOwnerGone -Session $Session } }
+                        elseif (-not $App) { $enter = $true }
+                        else {
+                            $what = Invoke-UiOwnerLine -Session $Session -Line $line
+                            if ($what -ceq 'stop') { break }
+                            if ($what -ceq 'address') { $enter = $true }
+                        }
+                    }
                 }
             } else {
                 while ([Console]::KeyAvailable) {
@@ -878,5 +1092,6 @@ function Start-UiServer {
         try { $listener.Stop(); $listener.Close() } catch { Write-Debug 'listener already closed' }
         Close-UiWindow -Session $Session   # without the server it is a dead page
         Remove-UiProfile -Session $Session
+        Unlock-UiServer -Session $Session
     }
 }

@@ -46,8 +46,8 @@
     "verbs": ["enforce", "bootstrap", "breakglass", "key"]
   },
   "actions": {
-    "comment": "The only things the page can ask for: one name from this list (and a typed line when a verb asks for one). Each names the stamp.ps1 verb and the fixed arguments the server adds; the page sends no argument. state_while is the state shown while it runs. expect_plan: the server passes the run id of the plan this page has shown. quiet: a timed read; a click stops it, and it is skipped while anything else runs. then: the action started by itself after this one ends well. view: which part of the page the result fills (plan: the plan record; build: the progress list, build_kind build or remove; check: the read-back's objects; card: the read-back's card; verify: the result alone). proves_sign_in: a good end shows the operator is signed in to the right tenant.",
-    "signin": { "verb": "signin", "arguments": [], "title": "Signing in", "state_while": "working", "proves_sign_in": true },
+    "comment": "The only things the page can ask for: one name from this list (and a typed line when a verb asks for one). Each names the stamp.ps1 verb and the fixed arguments the server adds; the page sends no argument. state_while is the state shown while it runs. expect_plan: the server passes the run id of the plan this page has shown. quiet: a timed read; a click stops it, and it is skipped while anything else runs. then: the action started by itself after this one ends well. view: which part of the page the result fills (plan: the plan record; build: the progress list, build_kind build or remove; check: the read-back's objects; card: the read-back's card; verify: the result alone). proves_sign_in: a good end shows the operator is signed in to the right tenant. front: the action opens another program's window, so under -App the server writes the line app.lines.front before the verb starts. sentence_while: the big sentence while it runs, in place of the state's. limit_seconds: under -App the server ends this action after that many seconds and the page shows the refusal signin-not-finished; allowed only for an action that writes nothing (the sign-in waits for a person, and nobody may be there); such a run is also ended at once when the owning program is gone or says close. new-version is started by the server itself (update), never by a button.",
+    "signin": { "verb": "signin", "arguments": [], "title": "Signing in", "state_while": "working", "proves_sign_in": true, "front": true, "sentence_while": "Your browser has opened for the sign-in. Not there? Look for it in the taskbar.", "limit_seconds": 900 },
     "signout": { "verb": "signout", "arguments": [], "title": "Signing out", "state_while": "working", "view": "card" },
     "plan": { "verb": "plan", "arguments": [], "title": "Making the plan", "state_while": "working", "proves_sign_in": true, "view": "plan" },
     "apply": { "verb": "apply", "arguments": [], "title": "Building", "state_while": "building", "expect_plan": true, "proves_sign_in": true, "view": "build", "build_kind": "build" },
@@ -56,8 +56,9 @@
     "status": { "verb": "status", "arguments": [], "title": "Reading the desktop's status", "state_while": "working", "view": "card" },
     "status-timed": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "view": "card" },
     "status-front": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "soon": true, "view": "card" },
-    "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "view": "card" },
-    "connect-web": { "verb": "connect", "arguments": ["-Web"], "title": "Opening the desktop in the browser", "state_while": "working", "view": "card" },
+    "new-version": { "verb": "new-version", "arguments": [], "title": "Looking for a new version", "state_while": "working", "quiet": true },
+    "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "view": "card", "front": true },
+    "connect-web": { "verb": "connect", "arguments": ["-Web"], "title": "Opening the desktop in the browser", "state_while": "working", "view": "card", "front": true },
     "stop": { "verb": "stop", "arguments": [], "title": "Turning the desktop off", "state_while": "working", "view": "card" },
     "undo": { "verb": "undo", "arguments": [], "title": "Removing", "state_while": "removing", "then": "verify-clean", "proves_sign_in": true, "view": "build", "build_kind": "remove" },
     "verify-clean": { "verb": "verify-clean", "arguments": [], "title": "Checking that everything is gone", "state_while": "removing", "proves_sign_in": true, "view": "verify" }
@@ -363,7 +364,29 @@
     "empty": "Nothing to show yet. The quiet status checks are not listed here.",
     "max_lines": 4000
   },
+  "app": {
+    "comment": "ui.ps1 -App: a program owns the server and talks to it over standard input and output. It sends an empty line (a new one-time address) or the line 'close'. The server writes lines.front before an action that opens another program's window, lines.running with close as one JSON object when 'close' arrives during a run, lines.question with its sentence when a run asks something, lines.ended with the result (ok, refused or failed) and its sentence from ended when a run has ended and nothing follows it, and lines.refused with the refusal's name when it could not start. The owning program shows these words and decides nothing. When standard input ends, the owner is gone: the run in progress is finished, nothing new starts, and every question is answered with no. One kind of run is ended instead, at once, by close as well: an action with limit_seconds (the sign-in), which waits for a person and changes nothing. end_with_run: the names of the programs that are ended with it (the run's PowerShell, the Azure CLI and its Python, the shells between them); a program with any other name, the browser above all, stays open. server_lock: the file under state_dir/ui that one server holds open for as long as it lives.",
+    "lines": { "front": "front", "running": "running", "question": "question", "ended": "ended", "refused": "refused", "close": "close" },
+    "close": { "sentence": "Stamp is still working. If you close the window, the work goes on.", "keep": "Keep the window", "leave": "Close the window, the work goes on" },
+    "ended": { "ok": "Stamp has finished its work.", "refused": "Stamp stopped with a problem. Open Stamp to see what happened.", "failed": "Stamp stopped with a problem. Open Stamp to see what happened." },
+    "question": "Stamp is waiting for your answer. Open Stamp to give it.",
+    "end_with_run": "^(pwsh|cmd|az|python[0-9.]*|sh|bash|dash|env)$",
+    "server_lock": "server.lock"
+  },
+  "update": {
+    "comment": "The daily look for a new version. The server starts the action new-version (stamp.ps1 new-version, a quiet run like a timed read) when nothing else runs; the verb asks at most once a day and writes what it saw into the state folder (data/live-clients.json releases). The server waits first_after_seconds after its start, so that the page's first read of the desktop is not held up, and tries again no sooner than retry_minutes after a try. Only the tag of the answer is used, only when it matches tag_pattern (three numbers) and is higher than data/version.json; the line shows those three numbers and nothing else of the answer. The button opens release_page from data/live-clients.json releases in the normal browser, never an address from the answer. No answer: no line. Switch it off with values_key set to false in the values file. practice: whether practice mode looks (it does not: practice mode needs no network).",
+    "values_key": "check_for_new_version",
+    "practice": false,
+    "action": "new-version",
+    "first_after_seconds": 120,
+    "retry_minutes": 60,
+    "tag_pattern": "^v?(\\d{1,5})\\.(\\d{1,5})\\.(\\d{1,5})\\z",
+    "line": "A new version of Stamp is there: {version}. You have {ours}.",
+    "button": "Open the download page",
+    "none": "There is no newer version to open."
+  },
   "messages": {
+    "closing": "Stamp is closing and starts nothing new.",
     "busy": "Something is already running. Wait for it to finish.",
     "plan_first": "Make a plan and look at it first.",
     "unknown_action": "That is not something this page can do.",
@@ -427,6 +450,8 @@
       "terraform-state-locked": { "message": "The stamp's records are locked by another run.", "next": "If a run is still going, let it finish. If the last run was killed, see the log for the lock to release." },
       "terraform-missing": { "message": "Terraform is not installed on this PC.", "next": "Install the version the README names." },
       "terraform-version": { "message": "The Terraform on this PC is not the version the stamp needs.", "next": "Install the version the README names." },
+      "ui-already-running": { "message": "An earlier Stamp is still working with these records.", "next": "Wait for it to finish. Stamp tries again by itself." },
+      "signin-not-finished": { "message": "The sign-in was not finished in time, so it was ended. Nothing was changed.", "next": "Sign in again when you are ready.", "action": "signin", "label": "Sign in" },
       "state-run-in-progress": { "message": "Another run is using the stamp's records.", "next": "Wait for it to finish, then try again." },
       "readback-missing": { "message": "Something that should be there was not found.", "next": "Look at the checklist, then make a plan to put it back.", "screen": "check", "label": "See the checklist" },
       "objects-left": { "message": "Some things the stamp built are still there.", "next": "Wait a few minutes and remove again, or see the log.", "screen": "remove", "label": "Go to Remove" },

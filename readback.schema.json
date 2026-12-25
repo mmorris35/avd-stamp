@@ -47,6 +47,7 @@
         "workstation",
         "app",
         "key",
+        "new-version",
         "move-user"
       ]
     },

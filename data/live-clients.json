@@ -281,5 +281,18 @@
       { "name": "cloudflare-trace", "owner": "Cloudflare, Inc.", "url": "https://1.1.1.1/cdn-cgi/trace", "format": "key=value lines; the ip= line", "citation": "https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/ (the /cdn-cgi/trace endpoint), by its IPv4 address: the name also has AAAA records, so a PC with IPv6 answered an IPv6 address" },
       { "name": "amazon-checkip", "owner": "Amazon Web Services, Inc.", "url": "https://checkip.amazonaws.com/", "format": "one line, the address", "citation": "https://docs.aws.amazon.com/vpc/latest/userguide/work-with-security-group-rules.html (the documented way to find your public IPv4 address: checkip.amazonaws.com)" }
     ]
+  },
+  "releases": {
+    "comment": "The look for a new version (stamp new-version, lib/clients/Releases.ps1): at most once in every_hours, written down in record_file under the state folder BEFORE the question goes out, so that a look that was broken off is still that day's one. One GET of latest_url with no token, through the one transport. GitHub answers 200 with the release (only tag_name is read), 404 when there is no release yet 403 or 429 when this address has asked too often and 503 when it is busy: each of those, and no answer at all, is 'nothing known'. release_page is what the page's button opens; it is never taken from an answer. repository is the one place that names where the releases are. Learn: https://docs.github.com/en/rest/releases/releases#get-the-latest-release",
+    "repository": "mmorris35/avd-stamp",
+    "every_hours": 24,
+    "record_file": "new-version.json",
+    "latest_url": "https://api.github.com/repos/{repository}/releases/latest",
+    "release_page": "https://github.com/{repository}/releases/latest",
+    "accept": "application/vnd.github+json",
+    "api_version_header": "X-GitHub-Api-Version",
+    "api_version": "2022-11-28",
+    "tag_field": "tag_name",
+    "nothing_known_statuses": [403, 404, 429, 503]
   }
 }

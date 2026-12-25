@@ -16,6 +16,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'clients' 'Launcher.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Apps.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Msi.ps1')
+. (Join-Path $PSScriptRoot 'clients' 'Releases.ps1')
 . (Join-Path $PSScriptRoot 'identity' 'BootstrapClient.ps1')
 
 function New-WallClock {
@@ -68,5 +69,6 @@ function New-StampClients {
         launcher  = New-LiveLauncher
         apps      = New-LiveAppsClient -Transport $stamp
         msi       = New-LiveMsiReader
+        releases  = New-LiveReleasesClient -Transport $Transport   # stamp new-version: GitHub's latest release, no token
     }
 }

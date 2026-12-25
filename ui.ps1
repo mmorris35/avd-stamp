@@ -16,13 +16,23 @@
   ui.ps1 -Offline [-NoBrowser]
   The same page on the fakes, in the offline world cycle.ps1 -Offline builds. A banner across the top of every screen
   says: "Practice mode: made-up data. Nothing here touches a tenant". Connect says what it would open and opens nothing.
+  ui.ps1 -App (-Values <path> | -Offline)
+  For a program that owns the server and shows the page itself: standard input and output are pipes, no window is opened and
+  the address is printed. An empty line on standard input: a new one-time address. The line `close`: nothing is running, so
+  the server stops; a run waits for a person's answer, so the answer is "no" and the server stops when the run has ended; a sign-in is
+  waiting, so it is ended and the server stops; or
+  something is running, so the server answers with one line and goes on. When standard input ends the owner is gone: the run
+  in progress is finished (a sign-in is ended instead: it changes nothing, and nobody is left to finish it), every question it asks is answered with "no", nothing new starts, and the server stops. The lines
+  the server writes for its owner are data/ui.json app.
+  One server for each state folder: a second start is refused (ui-already-running).
   Exit codes: 0 stopped; 2 refused (by name).
 #>
 [CmdletBinding()]
 param(
     [string] $Values,
     [switch] $Offline,
-    [switch] $NoBrowser
+    [switch] $NoBrowser,
+    [switch] $App
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -49,11 +59,13 @@ try {
         if (-not $Values) { $Values = Join-Path '.stamp' 'values.json' }
     }
     $session = New-UiSession -ValuesPath $Values -Practice:$Offline -RepoRoot $PSScriptRoot
-    Start-UiServer -Session $session -NoBrowser:$NoBrowser
+    Start-UiServer -Session $session -NoBrowser:$NoBrowser -App:$App
 } catch {
     $ex = $_.Exception
     while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
-    Write-Error -Message $ex.Message -ErrorAction Continue
+    # The owning program gets the refusal's name as a line of its own; its words for it are data/ui.json refusals.
+    if ($App -and $ex -is [StampRefusal]) { Write-UiLine -Text "$([string] (Get-UiData).app.lines.refused) $(@{ name = [string] $ex.Reason } | ConvertTo-Json -Compress)" }
+    try { Write-Error -Message $ex.Message -ErrorAction Continue } catch { Write-Debug 'nobody is left to read it' }
     exit $(if ($ex -is [StampRefusal]) { 2 } else { 1 })
 }
 exit 0
