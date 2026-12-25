@@ -451,6 +451,28 @@ Terraform's output is read line by line as it comes; the patterns that turn a li
 
 The server writes `front` before an action that opens another program's window (the sign-in, Connect, the download page), `question {...}` with a sentence when a run asks something, `ended {...}` when a run has ended and nothing follows it, and `refused {...}` with the refusal's name when it could not start. After its owner was killed its output leads nowhere; no write to it ends the server or a run. Under `-App` a sign-in that nobody finishes is ended after the time in `data/ui.json` (`actions.signin.limit_seconds`): it writes nothing, so nothing is left behind. Only the run's own PowerShell and the Azure CLI below it are ended (the names in `app.end_with_run`); the browser stays open, with the person's other tabs. No other run is ever ended.
 
+### The Windows app (`app/`)
+
+Stamp as a program of its own: one window, no browser and no PowerShell window beside it. It is a small .NET 10 WinForms program with one WebView2. It starts `ui.ps1 -App` hidden, with the PowerShell that lies beside it, and shows the same page. It runs no verb itself and decides nothing about a run: whether something runs, whether the window may close and what the words are, the server answers. Every word the app shows before the server answers is in `data/ui.json` under `shell`.
+
+There is no installer yet. Until there is, the program is built from this folder and expects two folders beside `Stamp.exe`: `stamp` (this repository) and `pwsh` (PowerShell 7).
+
+```
+cd app
+dotnet publish Stamp.csproj -c Release -o <folder>
+```
+
+- **The first start.** With no values file known, a plain window offers "Look around in practice mode" and "I have a values file". Practice mode is `ui.ps1 -App -Offline`: made-up data, no tenant, no Terraform, no Azure CLI. The values file's path is remembered. The menu has "Choose another values file" and, in practice mode, "Leave practice mode"; both are refused while something runs.
+- **Closing the window.** With nothing running, the server stops and the app ends. During a run the window asks, in the server's words: keep the window, or close it while the work goes on. Then an icon near the clock says that Stamp is working; a click on it, or starting Stamp again, brings the window back. When the run has ended, the icon says once how it ended, and the app ends a few seconds later; a click on the icon or on that sentence, or starting Stamp again, in that time brings the window back instead. If the server does not answer the close at all, closing the window once more after ten seconds ends the app, and the server finishes by itself.
+- **Windows signs out or shuts down during a run.** The app asks Windows to wait and gives the reason; a window that was closed comes back first, because Windows lets only a program with a visible window hold a shutdown back. The app is asked before the server and the run below it (shutdown level `0x3FF`). Windows may still end the run. If you go on anyway, the run is killed, and a killed run can leave the stamp's records locked; nothing more can be done from here.
+- **The app is ended or crashes during a run.** The server finishes the run by itself and then stops. A Stamp that is started meanwhile says that an earlier one is still working, and goes on when it is done.
+- **The server stops by itself.** The window stays and says so, with "Start again" and "Show details". The details are the server's own lines and may show tenant names; they are shown only after that click and are never written to the app's log.
+- **The page inside.** WebView2 runs in private mode, in a folder of its own that is deleted at the end. It can only show the server's own address: no other site, no new window, no download, no camera, microphone, location or clipboard. The release build has no developer tools and no context menu. If WebView2 crashes, the app loads the page again and the run goes on. If WebView2 is missing, the window says so and opens Microsoft's download page; if it is there and does not start, the window says that instead, with "Start again".
+- **Where it keeps things.** `%LOCALAPPDATA%\avd-stamp\app`: `settings.json` (the values file's path and the window's place), `app.log` (what the app did, in its own fixed words: no name, no address, no line of the server) and WebView2's folder while it runs. `STAMP_APP_DATA` names another folder. The program never writes into its own folder.
+- **One for each Windows user.** A second start brings the first window to the front.
+
+**Not there yet.** An installer, and fetching Terraform and the Azure CLI, are later steps. First-time setup (`bootstrap`, `breakglass`) and `enforce` are not in the app; they stay typed commands. A relative `state_dir` in a values file is read from the folder a program was started in, and the app starts the server in its own data folder while the verbs run in the program's: under `-App` such a values file is refused (`state-dir-not-full`), and the window says to write the whole path. Plain `ui.ps1` takes it as before. Windows 11, 64-bit Intel or AMD only; on macOS and Linux `ui.ps1` works as before. The picture of the app in the taskbar and in the Start menu comes with the installer; today the window and the icon near the clock carry it.
+
 ## Who can connect
 
 ```mermaid
