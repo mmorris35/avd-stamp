@@ -51,6 +51,7 @@ function New-UiSession {
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
         signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
+        record_read = $null   # the last record that could be read: another program may hold the file for a moment
         window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
         app = $false; owner_gone = $false; closing = $false; lock = $null
         look_on = [bool] ((-not $Practice -or [bool] $u.practice) -and -not ($values.ContainsKey([string] $u.values_key) -and $values[[string] $u.values_key] -is [bool] -and -not $values[[string] $u.values_key]))
@@ -548,15 +549,17 @@ function Get-UiState {
     $active = ($null -ne $run -and -not $run.finished -and -not $run.quiet)
     $pending = Get-UiPendingConfirm -Session $Session
     $actions = Get-UiActions
-    $current = $null
-    $currentPath = Join-Path $Session.state_dir 'current.json'
-    if (Test-Path -LiteralPath $currentPath -PathType Leaf) { try { $current = Read-JsonFile $currentPath } catch { $current = $null } }
+    $read = Read-StampRecord -StateDir $Session.state_dir -Waits @(20, 50)   # the page asks again in a moment, so it waits for nobody
+    if ([string] $read.state -ceq 'held' -and $null -ne $Session.record_read) { $read = $Session.record_read } elseif ([string] $read.state -cne 'held') { $Session.record_read = $read }
+    $current = $read.record
+    $unread = ($null -eq $current -and [string] $read.state -cne 'none')   # something is there and can't be used: never "nothing is built"
 
     # A person who said no at a confirmation has no problem: the page stays where it was, with one line.
     $calm = ($null -ne $Session.last -and [string] $Session.last.result -eq 'refused' -and $d.refusals.known.ContainsKey([string] $Session.last.refusal) -and $d.refusals.known[[string] $Session.last.refusal].ContainsKey('calm'))
     $key = 'nothing_built'
     if ($active) { $key = $(if ($pending) { 'confirm' } else { [string] $actions[[string] $run.action].state_while }) }
     elseif ($null -ne $Session.last -and [string] $Session.last.result -ne 'ok' -and -not $calm) { $key = 'problem' }
+    elseif ($unread) { $key = 'record_unread' }
     elseif ($null -ne $current) {
         if ($current.ContainsKey('state') -and [string] $current.state -ne 'applied') { $key = 'built_unfinished' }
         elseif ($null -ne $Session.plan -and @($Session.plan.changes).Count -gt 0) { $key = 'planned_change' }   # a desktop is there, and a plan to change it
@@ -632,7 +635,7 @@ function Get-UiState {
         read_seconds = (Get-UiReadSeconds -Session $Session)
         read_first = [bool] (-not $Session.read_once -and $null -eq $Session.account -and $Session.signin -eq 'unknown')
         account   = (Get-UiAccountView -Session $Session)
-        built     = [bool] ($null -ne $current)
+        built     = [bool] ($null -ne $current -or $unread)
         remove    = [ordered]@{ about = [string] $c.prompts.undo; verify = $Session.verify }
         screens   = @($d.screens)
         tones     = $d.tones

@@ -897,6 +897,8 @@ function Invoke-FakeBootstrapRequest {
     # Responses are pscustomobjects as the live client returns them; anything unexpected throws by URL.
     param([Parameter(Mandatory)][string] $Method, [Parameter(Mandatory)][string] $Url, [AllowNull()][AllowEmptyString()][string] $BodyJson)
     $s = Read-FakeState
+    # As live: without the person's sign-in the Azure CLI has no token, and nothing is asked.
+    if ($s.signed_out) { throw (New-Refusal 'operator-not-signed-in' 'refused: the stamp is not signed in') }
     $body = if ($BodyJson) { $BodyJson | ConvertFrom-Json -AsHashtable -Depth 20 } else { $null }
     $path = ($Url -split '\?')[0]
     $query = if ($Url.Contains('?')) { [uri]::UnescapeDataString(($Url -split '\?', 2)[1]) } else { '' }

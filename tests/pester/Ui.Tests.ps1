@@ -518,6 +518,12 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         (& $view 'not-on').text | Should -Be 'Not on this desktop yet' -Because 'the button is there, so the command is not'
         (& $view 'on').Contains('button') | Should -BeFalse
     }
+    It 'a row that waits for the sign-in is calm on the page, with its words and no reason; twin: a failed read is "not known"' {
+        $view = { param($Row) (Get-UiCardView -Readback @{ card = @{ stamped = $true; connect_ready = @{ ready = $true; reasons = @() }; rows = @($Row) } }).rows[0] }
+        $r = & $view ([ordered]@{ id = 'remote_sign_in'; label = 'x'; value = 'sign-in'; text = 'Sign in to see this'; read_utc = $null; reason = $null })
+        "$($r.tone) $($r.text) $($r.reason)" | Should -Be 'info Sign in to see this '
+        (& $view ([ordered]@{ id = 'remote_sign_in'; label = 'x'; value = 'no-evidence'; text = $null; read_utc = $null; reason = 'y' })).tone | Should -Be 'unknown'
+    }
     It 'the page never calls the desktop secure: the sign-in rules may still be in test mode' {
         foreach ($k in @($Data.states.Keys)) { if ($Data.states[$k] -is [System.Collections.IDictionary]) { [string] $Data.states[$k].sentence | Should -Not -Match '(?i)secure' } }
         $Data.title | Should -Not -Match '(?i)secure'

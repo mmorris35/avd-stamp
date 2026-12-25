@@ -16,10 +16,14 @@ Set-StrictMode -Version Latest
 function Get-ConnectRules { return (Get-StampData 'connect') }
 
 function New-CardRow {
-    # One row: the value word and the text to show, with the time it was read; or no evidence and why.
+    # One row: the value word and the text to show, with the time it was read; or no evidence and why. A row that could not be
+    # read only because nobody is signed in is neither: it says "sign in to see this" (data card.sign_in).
     param([Parameter(Mandatory)][string] $Id, [AllowNull()][string] $Value, [AllowNull()][string] $Text, [AllowNull()][string] $Reason, [Parameter(Mandatory)][datetime] $ReadUtc)
     $rules = (Get-ConnectRules).card
     $label = [string] (@($rules.rows | Where-Object { [string] $_.id -ceq $Id })[0].label)
+    if ([string]::IsNullOrWhiteSpace($Value) -and $Reason -ceq [string] $rules.sign_in.text) {
+        return [ordered]@{ id = $Id; label = $label; value = [string] $rules.sign_in.value; text = [string] $rules.sign_in.text; reason = $null; read_utc = $ReadUtc.ToUniversalTime().ToString('o') }
+    }
     if ([string]::IsNullOrWhiteSpace($Value)) {
         return [ordered]@{ id = $Id; label = $label; value = [string] $rules.no_evidence; text = $null; reason = $(if ($Reason) { $Reason } else { [string] $rules.reasons.field_missing }); read_utc = $ReadUtc.ToUniversalTime().ToString('o') }
     }
@@ -27,11 +31,13 @@ function New-CardRow {
 }
 
 function Get-ReadFailure {
-    # The reason word of a read that failed: the refusal's short name, or 'error'. Never the message (it can hold ids).
+    # The reason word of a read that failed: the refusal's short name, or 'error'. Never the message (it can hold ids). A read
+    # that only lacks the person's sign-in has not failed: it gives data's sentence for that, without a code word.
     param([Parameter(Mandatory)] $ErrorRecord)
     $ex = $ErrorRecord.Exception
     while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
     $name = if ($ex -is [StampRefusal]) { [string] $ex.Reason } else { 'error' }
+    if (@((Get-ConnectRules).card.sign_in.refusals) -ccontains $name) { return [string] (Get-ConnectRules).card.sign_in.text }
     return ([string] (Get-ConnectRules).card.reasons.read_failed).Replace('{reason}', $name)
 }
 
@@ -74,7 +80,7 @@ function Get-ConnectReady {
     foreach ($r in @($Rows)) { $byId[[string] $r.id] = $r }
     $unread = $false; $start = $false
     foreach ($id in @($rule.rows_used)) {
-        if (-not $byId.ContainsKey([string] $id) -or [string] $byId[[string] $id].value -ceq $noEvidence) {
+        if (-not $byId.ContainsKey([string] $id) -or [string] $byId[[string] $id].value -cin $noEvidence, [string] $all.card.sign_in.value) {
             $label = [string] (@($all.card.rows | Where-Object { [string] $_.id -ceq [string] $id })[0].label)
             $reasons.Add(([string] $rule.reasons.unread).Replace('{label}', $label)); $unread = $true
         }
@@ -125,10 +131,11 @@ function Get-RemoteSignIn {
 }
 
 function Write-RemoteSignInNote {
-    # plan and status: one line saying whether remote sign-in is on, with the clicks when it is off or was not read.
+    # plan and status: one line saying whether remote sign-in is on, with the clicks when it is off or could not be read. With
+    # nobody signed in it was not even looked at, so there is nothing to turn on.
     param([Parameter(Mandatory)] $Read)
     $rules = (Get-ConnectRules).remote_sign_in
-    $line = if ($null -eq $Read.value) { ([string] $rules.not_checked_line).Replace('{reason}', [string] $Read.reason) } elseif ($Read.value) { [string] $rules.on_line } else { [string] $rules.off_line }
+    $line = if ($null -eq $Read.value -and [string] $Read.reason -ceq [string] (Get-ConnectRules).card.sign_in.text) { [string] $rules.signed_out_line } elseif ($null -eq $Read.value) { ([string] $rules.not_checked_line).Replace('{reason}', [string] $Read.reason) } elseif ($Read.value) { [string] $rules.on_line } else { [string] $rules.off_line }
     Write-StampLog $line.Replace('{clicks}', [string] $rules.clicks)
 }
 
@@ -204,7 +211,7 @@ function Get-StatusCard {
     $now = $clock.Now()
     $remote = Get-RemoteSignIn -Operator $Clients.bootstrap
     Write-RemoteSignInNote -Read $remote
-    if ($null -eq $remote.value) { $rows += , (New-CardRow -Id 'remote_sign_in' -Value $null -Text $null -Reason "$([string] $reasons.not_checked): $($remote.reason)" -ReadUtc $now) }
+    if ($null -eq $remote.value) { $rows += , (New-CardRow -Id 'remote_sign_in' -Value $null -Text $null -Reason $(if ([string] $remote.reason -ceq [string] $rules.card.sign_in.text) { [string] $remote.reason } else { "$([string] $reasons.not_checked): $($remote.reason)" }) -ReadUtc $now) }
     else { $w = if ($remote.value) { $rules.card.remote_sign_in.on } else { $rules.card.remote_sign_in.off }; $rows += , (New-CardRow -Id 'remote_sign_in' -Value ([string] $w.value) -Text ([string] $w.text) -Reason $null -ReadUtc $now) }
 
     # Redirections, Disk and Policies (lib/Workstation.ps1): they inform, and never change connect_ready.

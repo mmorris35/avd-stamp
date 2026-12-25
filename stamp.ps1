@@ -122,10 +122,40 @@ if ($argumentRefusal) {
 }
 
 function Get-CurrentStampRecord {
-    param([Parameter(Mandatory)][string] $StateDir)
-    $path = Join-Path $StateDir 'current.json'
-    if (Test-Path -LiteralPath $path -PathType Leaf) { return Read-JsonFile $path }
-    return $null
+    # The record this verb works from (lib/Common.ps1 Read-StampRecord), never one that it knows is not the latest without
+    # saying so. data/files.json record says which verbs refuse when it can't be read or is not clear, and which go on.
+    param([Parameter(Mandatory)][string] $Verb, [Parameter(Mandatory)][string] $StateDir, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $RunId)
+    $rules = (Get-StampData 'files').record
+    if ($Verb -cin @($rules.without)) { return $null }
+    $read = Read-StampRecord -StateDir $StateDir
+    if ($read.state -ceq 'newer') {
+        # Under the run lock. When another run holds it, that one is at work: this verb goes on with the newer record it has read.
+        $lock = $(try { Lock-StateAccount -Account $Account -StateDir $StateDir } catch { $null })
+        if ($null -ne $lock) {
+            try { if (Move-NewerRecord -StateDir $StateDir) { Write-StampLog (Get-RecordLine -Name 'newer' -Read $read) }; $read = Read-StampRecord -StateDir $StateDir }
+            catch { Write-StampLog $_.Exception.Message }   # still held: this verb works from the newer one all the same
+            finally { $lock.Dispose() }
+        }
+    }
+    if ($read.state -ceq 'held') {
+        # undo refuses here too: the record is most likely fine, and trying again is better than going on without it.
+        if ($Verb -cnotin @($rules.go_on_held)) { throw (New-Refusal 'record-held' (Get-RecordLine -Name 'held' -Read $read)) }
+        Write-StampLog (Get-RecordLine -Name 'held_go_on' -Read $read)
+        return (New-StandInRecord -RunId $RunId)
+    }
+    if ($read.state -ceq 'damaged') {
+        if ($Verb -cnotin @($rules.go_on_without)) {
+            throw (New-Refusal 'record-damaged' (Get-RecordLine -Name $(if (@($read.whole).Count -gt 0) { 'damaged_beside' } else { 'damaged' }) -Read @{ path = $read.path; kept = $read.whole }))
+        }
+        Write-StampLog (Get-RecordLine -Name 'damaged_go_on' -Read $read)
+        return (New-StandInRecord -RunId $RunId)
+    }
+    if ($read.state -ceq 'unclear') {
+        if ($Verb -cin @($rules.refuse_unclear)) { throw (New-Refusal 'record-unclear' (Get-RecordLine -Name 'unclear' -Read $read)) }
+        Write-StampLog (Get-RecordLine -Name 'unclear_go_on' -Read $read)
+        if ($null -eq $read.record -and $Verb -cin @($rules.go_on_without)) { return (New-StandInRecord -RunId $RunId) }
+    }
+    return $read.record
 }
 
 function Invoke-StampVerb {
@@ -135,7 +165,7 @@ function Invoke-StampVerb {
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
     $stateDir = Resolve-PriorRecordsDir -Dir $V.state_dir
     $account = [string] $V.state_storage_account
-    $current = Get-CurrentStampRecord -StateDir $stateDir
+    $current = Get-CurrentStampRecord -Verb $Verb -StateDir $stateDir -Account $account -RunId $RunId
 
     switch ($Verb) {
         'plan' {
@@ -304,7 +334,7 @@ function Invoke-StampVerb {
             Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
             $tenant = Assert-ValuesTenant -Graph (New-BootstrapOrganizationReader -Client $Clients.bootstrap) -TenantId ([string] $V['tenant_id'])
             $Readback.tenant_id = $tenant.tenant_id
-            if (-not $current) { throw (New-Refusal 'nothing-stamped' 'refused: nothing is stamped (no current record), so there is nothing to undo') }
+            if (-not $current) { throw (New-Refusal 'nothing-stamped' "refused: nothing is stamped (no current record at $(Join-Path $stateDir 'current.json')), so there is nothing to undo. A desktop that was built on another computer has its record in that computer's state folder") }
             Invoke-WithStateFirewall -Storage $Clients.storage -Network $Clients.network -Account $account -RunId $RunId -StateDir $stateDir -Readback $Readback -Clock $Clients.clock -Body {
                 # J7 checks 4, 4b, 6 (lib/undo/Undo.ps1): the protection print, the phrases, CA report-only, the singleton restore,
                 # the Intune unassignment, the staged destroy, the print again.

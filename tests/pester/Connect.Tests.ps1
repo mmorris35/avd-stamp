@@ -483,6 +483,20 @@ Describe 'B2: stamp status' {
             Edit-FakeState { param($s) $s.remote_sign_in = $true }
         }
     }
+    It 'every row whose read lacks only the sign-in says "Sign in to see this"; twin: another refusal is a failed read with its name' {
+        $why = { param([string] $Name) Get-ReadFailure -ErrorRecord ([System.Management.Automation.ErrorRecord]::new([System.Exception]::new('outer', (New-Refusal $Name 'x')), 'x', 'NotSpecified', $null)) }
+        foreach ($id in @($Rules.card.rows | ForEach-Object { [string] $_.id })) {
+            $row = New-CardRow -Id $id -Value $null -Text $null -Reason (& $why 'operator-not-signed-in') -ReadUtc ([datetime]::UtcNow)
+            "$($row.value) $($row.text)" | Should -Be 'sign-in Sign in to see this' -Because $id
+            $row = New-CardRow -Id $id -Value $null -Text $null -Reason (& $why 'forbidden') -ReadUtc ([datetime]::UtcNow)
+            "$($row.value) $($row.reason)" | Should -Be 'no-evidence the read failed (forbidden)' -Because $id
+        }
+    }
+    It 'a row that waits for the sign-in never makes the desktop ready' {
+        (Get-ConnectReady -Rows (New-Rows)).ready | Should -BeTrue -Because 'or the next line proves nothing'
+        (Get-ConnectReady -Rows (New-Rows -Assigned 'sign-in')).ready | Should -BeFalse
+        (Get-ConnectReady -Rows (New-Rows -Remote 'sign-in')).ready | Should -BeTrue -Because 'remote sign-in informs and never blocks'
+    }
     It 'stamp plan prints the remote sign-in clicks when it is off' {
         $w = New-TestWorld
         Edit-FakeState { param($s) $s.remote_sign_in = $false }
@@ -663,7 +677,14 @@ Describe 'B1: stamp signin' {
             $r.output | Should -Match 'Windows App still remembers you'
             $r.output | Should -Match 'the desktop stays on'
             Get-Calls | Should -Contain 'az account clear'
-            (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
+            # With nobody signed in, a row that needs the person says so in plain words: no failed read, no code word, nothing to turn on.
+            $s = Invoke-Stamp -Verb status -Values $w.values
+            $s.exit | Should -Be 0 -Because $s.output
+            $row = Get-CardRow $w remote_sign_in
+            "$($row.value) | $($row.text) | $($row.reason)" | Should -Be 'sign-in | Sign in to see this | '
+            $s.output | Should -Match 'Remote sign-in: not looked at, because nobody is signed in'
+            $s.output | Should -Not -Match 'operator-not-signed-in|the read failed'
+            $s.output | Should -Not -Match ([regex]::Escape($Rules.remote_sign_in.clicks))
             (Invoke-Stamp -Verb stop -Values $w.values -Typed @('yes')).exit | Should -Be 0
             (Invoke-Stamp -Verb connect -Values $w.values).exit | Should -Be 0
             @(Get-Calls | Where-Object { $_ -like 'az login*' }).Count | Should -Be 0
