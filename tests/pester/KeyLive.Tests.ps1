@@ -38,7 +38,7 @@ BeforeAll {
         $old = [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $script:C }) }
         $fresh = [pscustomobject]@{ Signer = $signer; Info = (Get-SignerInfo -Signer $signer -Options @{ KeySource = 'test-in-memory'; ClientId = $script:C }) }
         if (-not $Rows) { $Rows = @((ConvertTo-GraphRow -Certificate $old.Info.Certificate -Name "stamp signer $($old.Info.Thumbprint)")) }
-        $world = [pscustomobject]@{ Rows = @($Rows); Old = $old; New = $fresh; Sleeps = [System.Collections.Generic.List[int]]::new(); Removed = [System.Collections.Generic.List[string]]::new(); Calls = [System.Collections.Generic.List[object]]::new(); TokenHits = 0; Patch = $Patch; Single = $Single; Token = $Token; Stale = 0; StaleRows = @(); Patched = $false; AfterPatch = $null }
+        $world = [pscustomobject]@{ Rows = @($Rows); Old = $old; New = $fresh; Sleeps = [System.Collections.Generic.List[int]]::new(); Removed = [System.Collections.Generic.List[string]]::new(); Calls = [System.Collections.Generic.List[object]]::new(); TokenHits = 0; Patch = $Patch; Single = $Single; Token = $Token; Stale = 0; StaleRows = @(); Patched = $false; AfterPatch = $null; Made = $false }
         $world | Add-Member ScriptMethod Handle {
             param($Request)
             $world = $this
@@ -91,9 +91,12 @@ BeforeAll {
             switch ([string] $what) {
                 ''       { return $world.Old }
                 'find'   { return $world.Old }
-                'new'    { return $world.New }
+                'new'    { $world.Made = $true; return $world.New }
                 'open'   { return $world.New }
-                'local'  { return @([pscustomobject]@{ Thumbprint = $world.Old.Info.Thumbprint; Signer = 'software'; NotBefore = $world.Old.Info.Certificate.NotBefore.ToUniversalTime(); NotAfter = $world.Old.Info.Certificate.NotAfter.ToUniversalTime() }) }
+                'local'  {
+                    # This PC's store: the old key, and the new one from the moment it is made (what is this computer's own is decided by the store).
+                    return @(@($world.Old) + @(if ($world.Made) { $world.New }) | ForEach-Object { [pscustomobject]@{ Thumbprint = $_.Info.Thumbprint; Signer = 'software'; NotBefore = $_.Info.Certificate.NotBefore.ToUniversalTime(); NotAfter = $_.Info.Certificate.NotAfter.ToUniversalTime() } })
+                }
                 'remove' { $world.Removed.Add([string] $a); return $true }
             }
         }

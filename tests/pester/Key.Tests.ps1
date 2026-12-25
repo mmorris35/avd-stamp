@@ -133,7 +133,7 @@ Describe 'the PATCH is built from the GET of ONE application, never from the lis
         $new = New-FakeSignerPair -SignerName 'tpm' -Days 360
         # What a builder without the guard would send: the rows it can send (none carries a key) plus the new one.
         $rows = @($views | Where-Object { $_.has_key } | ForEach-Object { ConvertTo-KeyRowAsRead -Row $_.row }) + @(New-KeyRow -Certificate $new.Info.Certificate -Name 'DESK-ALPHA')
-        $after = @(Send-KeyRows -Client $clients.bootstrap -ObjectId $objectId -Rows $rows)
+        $after = @(Send-KeyRows -Client $clients.bootstrap -ObjectId $objectId -Rows $rows -Clock $clients.clock -Expect @($views | ForEach-Object { $_.thumbprint }))
         $after.Count | Should -Be 1 -Because 'the PATCH replaced the whole list'
         $e = { Assert-KeyRowsKept -Expected (@($views) + @([pscustomobject]@{ thumbprint = [string] $new.Info.Thumbprint; name = 'DESK-ALPHA' })) -After $after -NewThumbprint ([string] $new.Info.Thumbprint) } | Should -Throw -PassThru
         $e.Exception.Reason | Should -Be 'key-row-lost'
