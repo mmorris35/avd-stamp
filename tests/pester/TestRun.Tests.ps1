@@ -66,6 +66,7 @@ Describe 'the parts of the test run (Invoke-Tests.ps1 -Part k/n) are all test fi
         & $complete $Workflow | Should -BeTrue
         & $complete ($Workflow.Replace("'2/3', ", '')) | Should -BeFalse
         $Workflow | Should -Match '(?m)^\s+os: \[ubuntu-latest, windows-latest\]'
+        $Workflow | Should -Not -Match '(?m)^\s+(exclude|include):' -Because 'an exclude would drop a part without a word'
         [regex]::Matches($Workflow, 'Invoke-Tests\.ps1 -Part \$\{\{ matrix\.part \}\}').Count | Should -Be 1
         [regex]::Matches($Workflow, "matrix\.part, '1/'").Count | Should -Be 5 -Because 'the steps that run once run with the first part'
     }

@@ -1,5 +1,5 @@
 {
-  "comment": "How long each test file takes, in minutes, so that Invoke-Tests.ps1 -Part k/n can give each part about the same work. Measured on the Windows runner on 2026-12-25 (52 files, 58.5 minutes together); a file under half a minute has no row. The numbers only balance the parts: every test file is in exactly one part, also one without a row, which counts as other_minutes. first_part_minutes: what the first part does besides (the analyzer and the steps that run once).",
+  "comment": "How long each test file takes, in minutes, so that Invoke-Tests.ps1 -Part k/n can give each part about the same work. Measured on the Windows runner on 2026-12-25 (52 files, 58.5 minutes together; StampRecord from a later run of the same day); a file under half a minute has no row. The numbers only balance the parts: every test file is in exactly one part, also one without a row, which counts as other_minutes. first_part_minutes: what the first part does besides (the analyzer and the steps that run once).",
   "other_minutes": 0.3,
   "first_part_minutes": 3.0,
   "minutes": {
@@ -13,21 +13,22 @@
     "Ui": 3.0,
     "UiApp": 2.1,
     "DesktopUser": 1.8,
+    "StampRecord": 1.7,
     "Freshness": 1.4,
     "Singletons": 1.4,
     "Terraform": 1.2,
-    "Gates": 1.1,
     "BootstrapState": 1.1,
+    "Gates": 1.1,
     "Bootstrap": 0.9,
-    "PlannedDestruction": 0.8,
-    "Cycle": 0.8,
-    "Power": 0.8,
     "BreakGlass": 0.8,
+    "Cycle": 0.8,
+    "PlannedDestruction": 0.8,
+    "Power": 0.8,
     "AgentRegistration": 0.7,
     "App": 0.7,
     "Progress": 0.6,
-    "Rehearsal": 0.5,
     "Confirm": 0.5,
+    "Rehearsal": 0.5,
     "Values": 0.5
   }
 }
