@@ -11,6 +11,10 @@
 #   3. prove the new key alone: a token for every resource the stamp identity asks for
 #   4. only then write 'signer' and 'signer_thumbprint' into the values file (a copy beside it), and read it back
 #   5. say what comes next. The verb never removes anything by itself.
+# WHAT IS THIS COMPUTER'S OWN is decided in ONE place (Get-KeyHere): a certificate whose key lies in this PC's store. A values
+# file or a key.json copied from another computer names that computer's keys; they are never this PC's old key, in the verb,
+# in -List, in -Remove or on the status card. When this computer's TPM key is far from its end the verb says so and stops
+# (-Renew and a typed phrase make a new one all the same). The GET after a PATCH is asked a few times before a refusal.
 # A record in <state_dir>/key.json is written BEFORE each step that changes something, so a run that stopped at any point
 # leaves a key that works, and the same command goes on from there: never a third key, never a second row.
 #
