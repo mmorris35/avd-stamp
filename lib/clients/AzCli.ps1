@@ -38,6 +38,11 @@ function Get-StampAzureFolder {
     return [pscustomobject]@{ path = [System.IO.Path]::Combine([string[]] (@($base) + @($rules.path))); own = $true }
 }
 
+function Assert-OwnAzureFolder {
+    # A sign-out only ever happens in the stamp's own folder: in one the caller named, other work may use the same sign-in.
+    if (-not (Get-StampAzureFolder).own) { throw (New-Refusal 'signout-shared-folder' 'refused: AZURE_CONFIG_DIR is set, so the sign-in in that folder may belong to other work too; the stamp does not sign it out. az logout does, if that is what you want') }
+}
+
 function New-AzProcessStartInfo {
     # The one place an az process is described: the entry point (Resolve-AzCliStart), the argument list, and the environment:
     # what az.cmd sets before it starts python, then data/live-clients.json operator.az_environment and the folder of the
@@ -119,4 +124,12 @@ function Invoke-AzSignIn {
     } finally {
         foreach ($k in @($saved.Keys)) { [Environment]::SetEnvironmentVariable([string] $k, $saved[$k]) }
     }
+}
+
+function Invoke-AzSignOut {
+    # stamp signout: removes every sign-in from the stamp's own folder (data/live-clients.json operator.signout). az's text is dropped: it can name accounts.
+    param([Parameter(Mandatory)][scriptblock] $AzInvoker)
+    Assert-OwnAzureFolder
+    $r = & $AzInvoker @([string[]] (Get-LiveClientRules).operator.signout.arguments)
+    if ([int] $r.exit -ne 0) { throw (New-Refusal 'signout-failed' "refused: az account clear exited $($r.exit); the stamp may still be signed in") }
 }

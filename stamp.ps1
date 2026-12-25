@@ -4,7 +4,7 @@
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
   stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | status | connect | start | stop | workstation | app | key
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key
   key gives THIS computer a new key in its TPM for the stamp's own sign-in: it moves a software key into the TPM, renews a
   key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
   names this computer (default: its own name). When this computer's key is in the TPM already and far from its end, key
@@ -83,7 +83,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -304,10 +304,12 @@ function Invoke-StampVerb {
         'signin' {
             # B1: the only place the stamp starts a sign-in. az login for the values file's tenant (browser), the values file's
             # subscription, then the same account guard every other verb uses. az's output is dropped: it names accounts.
-            $Clients.bootstrap.SignIn((Get-RequiredValue -V $V -Key 'tenant_id'), (Get-RequiredValue -V $V -Key 'subscription_id'))
-            Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
+            Invoke-OperatorSignIn -Clients $Clients -V $V
             Write-StampLog 'signin: signed in to the values file''s tenant and subscription'
             Write-StampLog "signin: $((Get-LiveClientRules).operator.az_folder.lines[$(if ((Get-StampAzureFolder).own) { 'own' } else { 'given' })])"
+        }
+        'signout' {
+            Invoke-StampSignOut -Clients $Clients -V $V -Readback $Readback -Current $current -Account $account -StateDir $stateDir
         }
         'status' {
             # B2: reads only. No state account, no firewall change, no write: the card and connect_ready go into the read-back.

@@ -174,7 +174,7 @@ Describe 'C4 (unit): a progress file that cannot be written is one warning and n
 Describe 'C1 (end-to-end on the fakes): stamp.ps1 -Progress <file>' {
     AfterEach { Stop-StampProgress }
     BeforeEach { $script:w = New-TestWorld; $script:file = New-ProgressFile }
-    It 'plan: the first event is the verb starting with its run id, the last is the end; every line has utc, kind, id, state and seconds, from the lists in data; no tenant id, domain or user name' {
+    It 'plan: the first event is the verb starting with its run id, the last is the end; every line has utc, kind, id, state and seconds, from the lists in data; no tenant id, domain or user name outside the account event' {
         $r = Invoke-Stamp -Verb 'plan' -Values $w.values -ExtraArgs @('-Progress', $file)
         $r.exit | Should -Be 0 -Because $r.output
         $events = @(Read-ProgressEvents -Path $file)
@@ -190,7 +190,11 @@ Describe 'C1 (end-to-end on the fakes): stamp.ps1 -Progress <file>' {
             @($e.Keys | Where-Object { $_ -notin @('utc', 'kind', 'id', 'state', 'seconds') }) | ForEach-Object { $_ | Should -BeIn @($P.optional_fields) }
             { [datetime]::Parse([string] $e.utc) } | Should -Not -Throw
         }
-        $raw = Get-Content -LiteralPath $file -Raw
+        # The account event is the one that holds names, and only the three it is made for.
+        $account = @($events | Where-Object { $_.kind -eq 'account' })
+        $account.Count | Should -Be 1
+        ($account[0].user, $account[0].tenant, $account[0].desktop_user -join '|') | Should -Be "you@practice.example|Practice Company|$($w.valuesObject.desktop_user_upn)"
+        $raw = @(Get-Content -LiteralPath $file | Where-Object { $_ -notmatch '"kind":"account"' }) -join "`n"
         foreach ($private in @($w.valuesObject.tenant_id, $w.valuesObject.subscription_id, $w.valuesObject.desktop_user_upn, $w.valuesObject.desktop_user_object_id, 'example.onmicrosoft.com', $w.valuesObject.resource_group_name)) { $raw | Should -Not -Match ([regex]::Escape([string] $private)) }
     }
     It 'apply: the confirm event names the phrase (apply) after the start and before the end' {

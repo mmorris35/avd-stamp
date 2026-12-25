@@ -344,7 +344,7 @@ function Invoke-StampKey {
     }
     $newThumb = if ($pair) { ([string] $pair.Info.Thumbprint).ToUpperInvariant() } else { '' }
     $taken = @($views | Where-Object { $_.name -ceq $Name -and $_.thumbprint -cne $newThumb -and $local -cnotcontains $_.thumbprint })
-    if ($taken.Count -gt 0) { throw (New-Refusal 'key-name-in-use' "refused: another computer on the stamp identity already has that name ($($taken.Count) row(s)). Give this computer another one with -Name; stamp key -List shows the names. Nothing was made or sent") }
+    if ($taken.Count -gt 0) { throw (New-Refusal 'key-name-in-use' "refused: a row on the stamp identity has that name already, for another computer or for this one before it lost its key ($($taken.Count) row(s)). Give this computer another one with -Name; stamp key -List shows the names. Nothing was made or sent") }
 
     # This computer's key is in the TPM already and far from its end: say so and stop. Another run would make another key
     # and another row each time. A renewal before the data days is asked for with -Renew and its own typed phrase. A run that

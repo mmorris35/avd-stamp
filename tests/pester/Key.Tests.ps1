@@ -417,7 +417,7 @@ Describe 'stamp key -Remove' {
         $r = Invoke-Key -World $w3 -Extra @('-Remove', $old3) -Typed @($Phrase)
         $r.exit | Should -Be 0 -Because $r.output
         $r.output | Should -Match 'the old key is still on this PC'
-        $r.output | Should -Match 'Remove-Item -DeleteKey'
+        $r.output | Should -Match 'Remove-Item -Path Cert:\\CurrentUser\\My\\[0-9A-F]{40} -DeleteKey'
         @(Get-AppRows).Count | Should -Be 1
     }
 }
@@ -539,6 +539,8 @@ Describe 'a forgotten hyphen makes no key: a stray word or a switch of another l
         @{ line = 'key -List somepc'; verb = 'key'; extra = @('-List', 'somepc'); reason = 'stray-word' }
         @{ line = 'stop now'; verb = 'stop'; extra = @('now'); reason = 'stray-word' }
         @{ line = 'plan now'; verb = 'plan'; extra = @('now'); reason = 'stray-word' }
+        @{ line = 'signout now'; verb = 'signout'; extra = @('now'); reason = 'stray-word' }
+        @{ line = 'signout -List'; verb = 'signout'; extra = @('-List'); reason = 'switch-of-another-verb' }
         @{ line = 'key -List -Remove x'; verb = 'key'; extra = @('-List', '-Remove', 'x'); reason = 'key-switches' }
         @{ line = 'key -Renew -Remove x'; verb = 'key'; extra = @('-Renew', '-Remove', 'x'); reason = 'key-switches' }
         @{ line = 'key -List -Name DESK-ALPHA'; verb = 'key'; extra = @('-List', '-Name', 'DESK-ALPHA'); reason = 'key-switches' }
@@ -570,6 +572,27 @@ Describe 'a forgotten hyphen makes no key: a stray word or a switch of another l
         (Invoke-Key -World $w -Extra @('-List')).exit | Should -Be 0
         $r = Invoke-Stamp -Verb stop -Values $w.values
         $r.output | Should -Not -Match 'stray-word'
+    }
+}
+
+Describe 'README use 3, as written: the same computer after its TPM was cleared' {
+    It 'its own old name is refused, because the lost key''s row still has it; a new name goes through, and the lost row can be taken off' {
+        $w = New-TestWorld
+        (Invoke-Key -World $w -Extra @('-Name', 'MY-PC')).exit | Should -Be 0
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        foreach ($c in @(Get-FakeSignerCertificates)) { $null = Remove-FakeSignerCertificate -Thumbprint ([string] $c.Thumbprint) }   # the TPM is cleared: no key is here
+        (Invoke-Stamp -Verb signin -Values $w.values).exit | Should -Be 0
+        $r = Invoke-Key -World $w -Extra @('-Name', 'MY-PC')
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'for another computer or for this one before it lost its key'
+        $r = Invoke-Key -World $w -Extra @('-Name', 'MY-PC-2')
+        $r.exit | Should -Be 0 -Because $r.output
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Key -World $w -Extra @('-List')).exit | Should -Be 0
+        $r = Invoke-Key -World $w -Extra @('-Remove', 'MY-PC') -Typed @($Phrase)
+        $r.exit | Should -Be 0 -Because $r.output
+        @(Get-AppRows | Where-Object { [string] $_.displayName -ceq 'stamp computer MY-PC' }).Count | Should -Be 0
+        Test-FakeSignIn -Thumbprint ([string] (Get-WorldValues $w).signer_thumbprint) | Should -BeTrue
     }
 }
 
@@ -881,7 +904,7 @@ Describe 'the real certificate store (Windows only)' -Skip:(-not $IsWindows) {
             [System.Security.Cryptography.CngKey]::Exists($keyName) | Should -BeFalse -Because 'the private key goes with the certificate'
             { Remove-LocalSignerCertificate -ClientId $clientId -Thumbprint $info.Thumbprint } | Should -Throw '*signer-cert-not-local*'
         }
-        finally { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -DeleteKey -Force -ErrorAction SilentlyContinue }
+        finally { Remove-CertificateAndKey -StorePath 'Cert:\CurrentUser\My' -Thumbprint $info.Thumbprint }
     }
     It 'a TPM key through the same path, where the runner has a TPM; else: skipped: no TPM' {
         $settings = (Get-SignerSettings).tpm
@@ -896,7 +919,7 @@ Describe 'the real certificate store (Windows only)' -Skip:(-not $IsWindows) {
             { Get-SignerInfo -Signer (Get-Signer software) -Options @{ KeySource = 'store'; ClientId = $clientId; AnyOf = @($info.Thumbprint) } } | Should -Throw '*software-signer-cert-missing*'
             Remove-LocalSignerCertificate -ClientId $clientId -Thumbprint $info.Thumbprint | Should -BeTrue
         }
-        finally { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $info.Thumbprint | Remove-Item -DeleteKey -Force -ErrorAction SilentlyContinue }
+        finally { Remove-CertificateAndKey -StorePath 'Cert:\CurrentUser\My' -Thumbprint $info.Thumbprint }
     }
 }
 

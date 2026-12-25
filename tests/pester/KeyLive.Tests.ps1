@@ -354,6 +354,6 @@ Describe 'the signer source''s own lines with nothing scripted (lib/clients/Toke
             @($src.Local($values) | Where-Object { $_.Thumbprint -eq $thumb }).Count | Should -Be 0
             $src.Find($named) | Should -BeNullOrEmpty
         }
-        finally { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $pair.Info.Thumbprint | Remove-Item -DeleteKey -Force -ErrorAction SilentlyContinue }
+        finally { Remove-CertificateAndKey -StorePath 'Cert:\CurrentUser\My' -Thumbprint $pair.Info.Thumbprint }
     }
 }

@@ -55,7 +55,7 @@ function Write-SignedInAccount {
     $user = $(if ($null -ne $who) { & $read $who @('name') } else { '' })
     $fits = (& $read $Account @('tenantId')) -ieq [string] $V['tenant_id'] -and (& $read $Account @('id')) -ieq [string] $V['subscription_id']
     $desktopUser = [string] $V['desktop_user_upn']
-    Write-StampProgress -Kind $kind -Id 'operator' -State $(if ($fits) { 'in' } else { 'wrong' }) -More ([ordered]@{ user = $user; tenant = (& $read $Account @('tenantDisplayName', 'tenantDefaultDomain')); other_user = [bool] ($user -and $desktopUser -and $user -ine $desktopUser) })
+    Write-StampProgress -Kind $kind -Id 'operator' -State $(if ($fits) { 'in' } else { 'wrong' }) -More ([ordered]@{ user = $user; tenant = (& $read $Account @('tenantDisplayName', 'tenantDefaultDomain')); desktop_user = $(if ($user -and $desktopUser -and $user -ine $desktopUser) { $desktopUser } else { '' }); shared_folder = (-not (Get-StampAzureFolder).own) })
 }
 
 function Assert-SignedInAccount {

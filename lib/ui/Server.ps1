@@ -41,7 +41,7 @@ function New-UiSession {
         values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; run_dir = (Join-Path $stateDir 'ui')
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
-        signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; soon = $null
+        signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
         window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
     }
 }
@@ -102,7 +102,7 @@ function Get-UiAccountView {
     $who = $(if ($a.tenant) { ([string] $d.who).Replace('{user}', [string] $a.user).Replace('{tenant}', [string] $a.tenant) } else { [string] $a.user })
     $line = ([string] $d.account[$state].line).Replace('{who}', $who)
     $tone = [string] $d.account[$state].tone
-    if ($state -eq 'in' -and $a.other_user) { $line += ". $([string] $d.other_user)"; $tone = 'warn' }
+    if ($state -eq 'in' -and $a.desktop_user) { $line += ". $(([string] $d.desktop_user).Replace('{user}', [string] $a.desktop_user))" }
     return [ordered]@{ line = $line; tone = $tone }
 }
 
@@ -379,7 +379,7 @@ function Get-UiState {
         $hasButton = $d.confirm.buttons.ContainsKey($pending)
         if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
         elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { [string] $_ }) }
-        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }) }
+        $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { [string] $c.phrases[$pending] }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); no = [string] $(if ($d.confirm.no_buttons.ContainsKey($pending)) { $d.confirm.no_buttons[$pending] } else { $d.confirm.not_now }) }
     }
 
     # Every time of the card as the person's own time, worked out now: tomorrow it needs the day beside it.
@@ -416,10 +416,10 @@ function Get-UiState {
         screen    = $state.screen
         button    = $button
         problem   = $problem
-        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = $(if ($pending) { [string] $d.confirm.waiting } else { Get-UiRunTitle -Run $run }); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
+        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = $(if ($pending) { [string] $(if ($d.confirm.waiting_for.ContainsKey($pending)) { $d.confirm.waiting_for[$pending] } else { $d.confirm.waiting }) } else { Get-UiRunTitle -Run $run }); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
         confirm   = $confirm
         notice    = $Session.notice
-        signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $signin.text; tone = [string] $signin.tone }
+        signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $(if ($Session.signed_out) { $d.signin.signed_out } else { $signin.text }); tone = [string] $(if ($Session.signed_out) { 'info' } else { $signin.tone }); shared = [string] $(if ($null -ne $Session.account -and $Session.account.shared_folder) { $d.signin.shared } else { '' }) }
         plan      = (Get-UiPlanView -Session $Session)
         build     = $build
         can_build = [bool] ($null -ne $Session.plan -and -not $active)
@@ -427,17 +427,17 @@ function Get-UiState {
         desktop   = $desktop
         checked   = $checked
         read_seconds = (Get-UiReadSeconds -Session $Session)
-        read_first = [bool] ($null -eq $Session.account -and $Session.signin -eq 'unknown')
+        read_first = [bool] (-not $Session.read_once -and $null -eq $Session.account -and $Session.signin -eq 'unknown')
         account   = (Get-UiAccountView -Session $Session)
         built     = [bool] ($null -ne $current)
         remove    = [ordered]@{ about = [string] $c.prompts.undo; verify = $Session.verify }
         screens   = @($d.screens)
         tones     = $d.tones
-        texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
+        texts     = [ordered]@{ signin = [ordered]@{ about = $d.signin.about; button = $d.signin.button; signout = $d.signin.signout }; plan = [ordered]@{ about = $d.plan.about; button = $d.plan.button; again = $d.plan.again; none_yet = $d.plan.none_yet; removals_title = $d.plan.removals_title; settings_title = $d.plan.settings_title; settings_note = $d.plan.settings_note }
             build = [ordered]@{ about = $d.build.about; need_plan = $d.build.need_plan; button = $d.build.button }; check = [ordered]@{ about = $d.check.about; button = $d.check.button; none_yet = $d.check.none_yet }
             desktop = [ordered]@{ about = $d.desktop.about; device_rules_note = $d.desktop.device_rules_note; nothing_line = $d.desktop.nothing_line; none_yet = $d.desktop.none_yet; connect = $d.desktop.power.default.connect; connect_web = $d.desktop.connect_web; stop = $d.desktop.stop; stop_about = $d.desktop.stop_about; refresh = $d.desktop.refresh; not_ready_title = $d.desktop.not_ready_title; no_evidence_word = $d.desktop.no_evidence_word }
             remove = [ordered]@{ button = $d.remove.button; nothing_line = $d.remove.nothing_line; after_line = $d.remove.after_line; verify_ok = $d.remove.verify_ok; verify_title = $d.remove.verify_title }
-            confirm = [ordered]@{ title = $d.confirm.title; type_line = $d.confirm.type_line; send = $d.confirm.send; not_now = $d.confirm.not_now; must_be_typed = $d.confirm.must_be_typed }
+            confirm = [ordered]@{ title = $d.confirm.title; type_line = $d.confirm.type_line; send = $d.confirm.send; must_be_typed = $d.confirm.must_be_typed }
             log = [ordered]@{ show = $d.log.show; caution = $d.log.caution; empty = $d.log.empty; copy = $d.log.copy; copied = $d.log.copied }; see_log = $d.messages.see_log }
     }
 }
@@ -549,10 +549,13 @@ function Complete-UiRun {
     $proved = ($result -eq 'ok' -and $a.ContainsKey('proves_sign_in') -and [bool] $a.proves_sign_in)
     if ($null -ne $who -and ($proved -or [string] $who.state -ceq 'out' -or [string] $Session.signin -cne 'out')) {
         $Session.signin = [string] $who.state
-        $Session.account = @{ user = [string] $who['user']; tenant = [string] $who['tenant']; other_user = [bool] $who['other_user'] }
+        $Session.account = @{ user = [string] $who['user']; tenant = [string] $who['tenant']; desktop_user = [string] $who['desktop_user']; shared_folder = [bool] $who['shared_folder'] }
+        if ([string] $who.state -cne 'out') { $Session.signed_out = $false }
     }
     if ($proved) { $Session.signin = 'in' }
     if ($result -eq 'refused' -and $d.signin.refusals.ContainsKey($refusal)) { $Session.signin = [string] $d.signin.refusals[$refusal] }
+    if ($result -eq 'ok' -and [string] $Run.verb -ceq 'signout') { $Session.signed_out = $true }
+    if ([string] $Run.view -ceq 'card') { $Session.read_once = $true }   # asked once, whatever came back: without the Azure CLI it would be asked for ever
     if ([string] $Run.view -in 'card', 'build' -and -not $Run.quiet -or $a.ContainsKey('soon')) { $Session.soon = [System.Diagnostics.Stopwatch]::StartNew() }
     switch ([string] $Run.view) {
         'plan' {

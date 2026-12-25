@@ -48,6 +48,7 @@
   "actions": {
     "comment": "The only things the page can ask for: one name from this list (and a typed line when a verb asks for one). Each names the stamp.ps1 verb and the fixed arguments the server adds; the page sends no argument. state_while is the state shown while it runs. expect_plan: the server passes the run id of the plan this page has shown. quiet: a timed read; a click stops it, and it is skipped while anything else runs. then: the action started by itself after this one ends well. view: which part of the page the result fills (plan: the plan record; build: the progress list, build_kind build or remove; check: the read-back's objects; card: the read-back's card; verify: the result alone). proves_sign_in: a good end shows the operator is signed in to the right tenant.",
     "signin": { "verb": "signin", "arguments": [], "title": "Signing in", "state_while": "working", "proves_sign_in": true },
+    "signout": { "verb": "signout", "arguments": [], "title": "Signing out", "state_while": "working", "view": "card" },
     "plan": { "verb": "plan", "arguments": [], "title": "Making the plan", "state_while": "working", "proves_sign_in": true, "view": "plan" },
     "apply": { "verb": "apply", "arguments": [], "title": "Building", "state_while": "building", "expect_plan": true, "proves_sign_in": true, "view": "build", "build_kind": "build" },
     "readback": { "verb": "readback", "arguments": [], "title": "Checking what was built", "state_while": "working", "proves_sign_in": true, "view": "check" },
@@ -55,8 +56,8 @@
     "status": { "verb": "status", "arguments": [], "title": "Reading the desktop's status", "state_while": "working", "view": "card" },
     "status-timed": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "view": "card" },
     "status-front": { "verb": "status", "arguments": ["-Timed"], "title": "Reading the desktop's status", "state_while": "working", "quiet": true, "soon": true, "view": "card" },
-    "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "proves_sign_in": true, "view": "card" },
-    "connect-web": { "verb": "connect", "arguments": ["-Web"], "title": "Opening the desktop in the browser", "state_while": "working", "proves_sign_in": true, "view": "card" },
+    "connect": { "verb": "connect", "arguments": [], "title": "Opening the desktop", "state_while": "working", "view": "card" },
+    "connect-web": { "verb": "connect", "arguments": ["-Web"], "title": "Opening the desktop in the browser", "state_while": "working", "view": "card" },
     "stop": { "verb": "stop", "arguments": [], "title": "Turning the desktop off", "state_while": "working", "view": "card" },
     "undo": { "verb": "undo", "arguments": [], "title": "Removing", "state_while": "removing", "then": "verify-clean", "proves_sign_in": true, "view": "build", "build_kind": "remove" },
     "verify-clean": { "verb": "verify-clean", "arguments": [], "title": "Checking that everything is gone", "state_while": "removing", "proves_sign_in": true, "view": "verify" }
@@ -116,7 +117,7 @@
       "operator-not-signed-in": "out", "account-unreadable": "out", "signin-failed": "out", "az-cli-missing": "out",
       "wrong-tenant": "wrong", "tenant-mismatch": "wrong", "signin-subscription": "wrong"
     },
-    "account_comment": "The line at the top of every screen: who is signed in and where. The name is shown to the person at this PC and goes nowhere else: not into the log, a read-back, a bundle or a public picture. By the state above, for a name that is known; without one the state's own text stands there. other_user is added when the desktop belongs to another account.",
+    "account_comment": "The line at the top of every screen: who is signed in and where. The name is shown to the person at this PC and goes nowhere else: not into the log, a read-back, a bundle or a public picture. By the state above, for a name that is known; without one the state's own text stands there. desktop_user is added when the desktop belongs to another account: that is the good way, an admin account for changes and a daily one for the desktop.",
     "account": {
       "in": { "line": "Signed in as {who}", "tone": "" },
       "wrong": { "line": "Signed in as {who}. That is not the tenant or subscription this desktop belongs to", "tone": "warn" },
@@ -124,8 +125,11 @@
       "unknown": { "line": "Not checked yet who is signed in", "tone": "" }
     },
     "who": "{user}, {tenant}",
-    "other_user": "The desktop belongs to another account.",
-    "about": "Signing in opens your normal browser, not this window. Pick the account that belongs to this desktop. The page never sees your password. Stamp keeps this sign-in for itself: other work you do with Azure on this PC keeps its own.",
+    "desktop_user": "The desktop belongs to {user}.",
+    "about": "Signing in opens your normal browser, not this window. It is needed for changes: pick the account that may make them. Start, stop and connect work without it. The page never sees your password. Stamp keeps this sign-in for itself: other work you do with Azure on this PC keeps its own.",
+    "shared": "AZURE_CONFIG_DIR is set on this PC. This sign-in, and the subscription chosen with it, are shared with everything that uses that folder, so Stamp does not sign out there.",
+    "signed_out": "Stamp is signed out. You can still start, stop and connect. Windows App still remembers you: open it, click your picture at the top right, then Sign out.",
+    "signout": "Sign out",
     "button": "Sign in"
   },
   "plan": {
@@ -344,8 +348,10 @@
     "type_line": "To go on, type exactly this and press Enter:",
     "send": "Send",
     "not_now": "Not now",
-    "buttons": { "apply": "Yes, build it", "stop": "Yes, turn it off", "stop_open_session": "Yes, turn it off", "stop_sessions_unread": "Yes, turn it off" },
-    "button_about": { "apply": "This builds what the plan lists, in the tenant you are signed in to." },
+    "buttons": { "apply": "Yes, build it", "stop": "Yes, turn it off", "stop_open_session": "Yes, turn it off", "stop_sessions_unread": "Yes, turn it off", "signout_desktop_on": "Stop it too" },
+    "no_buttons": { "signout_desktop_on": "Leave it on" },
+    "waiting_for": { "signout_desktop_on": "You are signed out. One question is left below" },
+    "button_about": { "apply": "This builds what the plan lists, in the tenant you are signed in to.", "signout_desktop_on": "Your desktop is still on, and Azure charges for it. Turn it off too? An open session ends, and anything not saved on it is lost." },
     "must_be_typed": "These words must be typed by you."
   },
   "log": {
@@ -383,6 +389,8 @@
     "known": {
       "operator-not-signed-in": { "message": "You are not signed in.", "next": "Sign in, then try again.", "action": "signin", "label": "Sign in" },
       "account-unreadable": { "message": "The signed-in account could not be read.", "next": "Sign in again, then try again.", "action": "signin", "label": "Sign in" },
+      "signout-shared-folder": { "message": "Stamp does not sign out here: AZURE_CONFIG_DIR is set on this PC, and other work uses the same sign-in.", "next": "Sign out with az logout if that is what you want.", "calm": true },
+      "signout-failed": { "message": "The sign-out did not finish.", "next": "Try it again.", "action": "signout", "label": "Sign out" },
       "signin-failed": { "message": "The sign-in did not finish.", "next": "Try signing in again.", "action": "signin", "label": "Sign in" },
       "az-cli-missing": { "message": "The Azure command-line tool is not installed on this PC.", "next": "Install it, then sign in." },
       "wrong-tenant": { "message": "You are signed in to a different tenant or subscription than the values file names.", "next": "Sign in to the right one.", "action": "signin", "label": "Sign in" },

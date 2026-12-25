@@ -152,6 +152,12 @@
       "ready_late": "refused: the desktop runs, but Azure Virtual Desktop did not say it was ready within {minutes} minutes"
     }
   },
+  "signout": {
+    "comment": "stamp signout (lib/Connect.ps1 Invoke-StampSignOut). Status, start, stop and connect go on without a sign-in: they run with the stamp's own key. Windows App has no supported way to sign one account out from outside, so the words say how a person does it.",
+    "learn": "https://learn.microsoft.com/en-us/windows-app/user-account-settings-add-remove-manage",
+    "done": "signout: the stamp is signed out; start, stop and connect still work. Windows App still remembers you: open it, click your picture at the top right, then Sign out",
+    "left_on": "signout: the desktop stays on, and Azure charges for it"
+  },
   "remote_sign_in": {
     "comment": "Single sign-on to the desktop works only when the tenant allows it: isRemoteDesktopProtocolEnabled = true on the Windows Cloud Login service principal. The stamp does not set it (a tenant-wide setting; the write needs a permission the stamp does not hold). stamp plan and stamp status read it under the operator's sign-in and print the clicks when it is off or could not be read. A refused read says 'not checked', never 'off'.",
     "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/configure-single-sign-on (Enable Microsoft Entra authentication for RDP: isRemoteDesktopProtocolEnabled on the service principal's remoteDesktopSecurityConfiguration) and https://learn.microsoft.com/en-us/graph/api/remotedesktopsecurityconfiguration-get?view=graph-rest-1.0 (GET /servicePrincipals(appId='{appId}')/remoteDesktopSecurityConfiguration; delegated Application.Read.All)",

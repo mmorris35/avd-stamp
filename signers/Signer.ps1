@@ -26,6 +26,16 @@ function Test-StampTestHarness {
     return $false
 }
 
+function Remove-CertificateAndKey {
+    # The one place a certificate leaves the store together with its private key. -DeleteKey belongs to the certificate
+    # provider: PowerShell knows it only when the command names a Cert: path. Piped objects bring the path too late
+    # ("A parameter cannot be found that matches parameter name 'DeleteKey'", Windows, 2026-12-24). Nothing there: nothing to do.
+    # Learn: powershell/module/microsoft.powershell.security/about/about_certificate_provider (Remove-Item -Path Cert:\... -DeleteKey)
+    param([Parameter(Mandatory)][string] $StorePath, [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string] $Thumbprint)
+    $path = "$StorePath\$Thumbprint"
+    if (Test-Path -LiteralPath $path) { Remove-Item -Path $path -DeleteKey -Force }
+}
+
 # ---- The TPM signer's provider seam (used by signers/tpm.ps1, s2-spike/Test-S2TpmKey.ps1 and the tests).
 # Lives here because tpm.ps1 runs through & and keeps no functions. Every value is data/signers.json tpm.
 function New-PlatformKeyProvider {
@@ -50,7 +60,7 @@ function New-PlatformKeyProvider {
     $p | Add-Member -MemberType ScriptMethod -Name Remove -Value {
         param($Certificate)
         # The certificate and its private key leave the store together (-DeleteKey): S2's cleanup and the Windows test's.
-        Get-ChildItem -Path "Cert:\$([string] $this.StoreLocation)\$([string] $this.StoreName)" | Where-Object { $_.Thumbprint -eq $Certificate.Thumbprint } | Remove-Item -DeleteKey -Force
+        Remove-CertificateAndKey -StorePath "Cert:\$([string] $this.StoreLocation)\$([string] $this.StoreName)" -Thumbprint $Certificate.Thumbprint
     }
     $p | Add-Member -MemberType NoteProperty -Name StoreLocation -Value ([string] $Settings.store_location)
     $p | Add-Member -MemberType NoteProperty -Name StoreName -Value ([string] $Settings.store_name)
@@ -147,7 +157,7 @@ function Remove-LocalSignerCertificate {
     if ($mine.Count -eq 0) { throw "refused: signer-cert-not-local: certificate $Thumbprint is not one of the stamp's own certificates on this PC" }
     $s = (Get-SignerSettings).([string] $mine[0].Signer)
     $storePath = "Cert:\$($s.store_location)\$($s.store_name)"
-    Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $Thumbprint } | Remove-Item -DeleteKey -Force
+    Remove-CertificateAndKey -StorePath $storePath -Thumbprint $Thumbprint
     return (@(Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $Thumbprint }).Count -eq 0)
 }
 

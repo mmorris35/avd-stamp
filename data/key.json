@@ -39,7 +39,7 @@
   "remove": {
     "phrase": "key_remove",
     "proof_resource": "graph",
-    "by_hand": "Delete it by hand: certmgr.msc, Personal, Certificates, the certificate with thumbprint {thumbprint}; or in PowerShell: Get-ChildItem Cert:\\CurrentUser\\My\\{thumbprint} | Remove-Item -DeleteKey"
+    "by_hand": "Delete it by hand: certmgr.msc, Personal, Certificates, the certificate with thumbprint {thumbprint}; or in PowerShell: Remove-Item -Path Cert:\\CurrentUser\\My\\{thumbprint} -DeleteKey"
   },
   "lines": {
     "locks": "The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the same time; only Terraform's own lock holds between PCs.",
