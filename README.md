@@ -508,6 +508,7 @@ Use a test tenant. Stamp changes the sign-in rules of a whole tenant, and nothin
 - `ci/repo_gate.py` refuses Terraform state and plan files, tfvars files other than `example.tfvars.json`, and compliance practice identifiers.
 - `ci/strength_order.py` plans `modules/authstrength` with the real msgraph provider, no sign-in and no network, against a state that holds the strength's combinations in another order: the module must plan no change, and a copy without its `ignore_changes` line must plan one.
 - `ci/staged_moves.ps1` runs the client's stages with real Terraform against a state whose resources moved in the code: the stage must write the new addresses into the state first, change nothing else, and fail without that step.
+- `ci/settings_review.ps1` asks how old the settings review is. A daily job goes red from 20 days on (`-For watch`), and no version is released with a review older than 30 days (`-For release`).
 - Each gate has twins (`ci/test_*.py`) that must fail when the gate is removed.
 
 ## Status and roadmap
