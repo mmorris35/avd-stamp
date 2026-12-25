@@ -142,6 +142,17 @@
       },
       "allowed_exclusions": {}
     },
+    "block-device-code": {
+      "display_name": "Block device code sign-in",
+      "plain_name": "signing in with a code from another device is blocked",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-authentication-flows",
+      "users": { "include_users": ["All"] },
+      "applications": { "include_applications": ["All"] },
+      "client_app_types": ["all"],
+      "authentication_flows": ["deviceCodeFlow"],
+      "grant": { "operator": "OR", "built_in_controls": ["block"] },
+      "allowed_exclusions": {}
+    },
     "block-unknown-platforms": {
       "display_name": "Block unknown or unsupported device platforms", "plain_name": "unknown kinds of device are blocked",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
