@@ -304,8 +304,8 @@ resource "azurerm_role_assignment" "avd_power_on" {
 # The desktop's user. A directly assigned personal pool shows "No resources available" until a user is assigned to the
 # session host (Learn, configure-host-pool-personal-desktop-assignment-type). sessionHosts has no PUT, so this is one
 # PATCH (REST session-hosts/update), sent once, after the agent has registered the host: the host appears some time
-# after the run command returns, so a not-found answer is retried until the data timeout. The force parameter is never
-# sent: it would take a desktop that has a session. The action is tied to the VM's unique id, which changes when the VM
+# after the run command returns, so a not-found answer is retried until the data timeout. The force parameter is sent only
+# for a desktop that changes hands (var.desktop_user_takeover, decided and guarded by the wrapper, lib/DesktopUser.ps1). The action is tied to the VM's unique id, which changes when the VM
 # is rebuilt under the same name (its ARM id does not), so a rebuilt VM gets its user again. The unique id is kept in
 # state by terraform_data: it is replaced when a plan replaces the VM, and also when a VM that was rebuilt outside
 # Terraform is read again with another unique id (a change replace_triggered_by on the VM itself would not see, because
@@ -321,6 +321,9 @@ resource "azapi_resource_action" "assign_desktop_user" {
   resource_id = "${azurerm_virtual_desktop_host_pool.this.id}/sessionHosts/${azurerm_windows_virtual_machine.session_host.name}"
   method      = "PATCH"
   when        = "apply"
+
+  query_parameters = var.desktop_user_takeover ? { force = ["true"] } : null
+
   body = {
     properties = {
       assignedUser = var.desktop_user_upn

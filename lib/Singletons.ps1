@@ -160,13 +160,14 @@ function Get-StampTerraformVariables {
     # built from fewer variables than its apply left the Security Defaults write out of the plan (third live run, 2026-12-23).
     # allow_change is never set here: it is enforce's alone.
     # -EncryptionAtHost: plan passes what it decided, apply what the plan recorded (lib/EncryptionAtHost.ps1); mandatory, as -AgentRegistration is
-    # (lib/AgentRegistration.ps1), so
+    # (lib/AgentRegistration.ps1) and -DesktopUserTakeover (lib/DesktopUser.ps1), so
     # neither can leave it to the root module's default.
-    param([Parameter(Mandatory)][bool] $Enforced, [Parameter(Mandatory)] $Held, [Parameter(Mandatory)][bool] $EncryptionAtHost, [Parameter(Mandatory)][bool] $AgentRegistration)
+    param([Parameter(Mandatory)][bool] $Enforced, [Parameter(Mandatory)] $Held, [Parameter(Mandatory)][bool] $EncryptionAtHost, [Parameter(Mandatory)][bool] $AgentRegistration, [Parameter(Mandatory)][bool] $DesktopUserTakeover)
     $vars = [ordered]@{}
     foreach ($kv in (Get-CaEnforcedTerraformVariables -Enforced $Enforced).GetEnumerator()) { $vars[$kv.Key] = $kv.Value }
     foreach ($kv in (Get-EncryptionAtHostTerraformVariables -Enabled $EncryptionAtHost).GetEnumerator()) { $vars[$kv.Key] = $kv.Value }
     foreach ($kv in (Get-AgentRegistrationTerraformVariables -Needed $AgentRegistration).GetEnumerator()) { $vars[$kv.Key] = $kv.Value }
+    foreach ($kv in (Get-DesktopUserTakeoverVariables -Takeover $DesktopUserTakeover).GetEnumerator()) { $vars[$kv.Key] = $kv.Value }
     $singletons = (Get-StampData 'singletons').singletons
     foreach ($key in @($singletons.Keys)) {
         if (-not $Held.Contains($key)) { throw (New-Refusal 'singleton-not-read' "refused: no held value was read for singleton '$key'; Terraform is not run without it") }

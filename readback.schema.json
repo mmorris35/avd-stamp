@@ -46,7 +46,8 @@
         "stop",
         "workstation",
         "app",
-        "key"
+        "key",
+        "move-user"
       ]
     },
     "clients": {

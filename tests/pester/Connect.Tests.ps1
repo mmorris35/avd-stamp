@@ -146,9 +146,9 @@ Describe 'A3, A4, A6: the module text (what a plan with mocks cannot show)' {
         $Action | Should -Match '(?m)^\s*depends_on\s*=\s*\[azurerm_virtual_machine_run_command\.register_session_host\]'
         $Tf | Should -Not -Match 'azapi_update_resource'
     }
-    It 'force is never sent' {
-        $Action | Should -Not -Match '(?i)force'
-        $Action | Should -Not -Match 'query_parameters'
+    It 'force is sent only for a desktop that changes hands, and by nothing else in this module' {
+        [regex]::Matches($Action, '(?m)^\s*query_parameters\s*=.*$').Value.Trim() | Should -BeExactly 'query_parameters = var.desktop_user_takeover ? { force = ["true"] } : null'
+        [regex]::Matches($Tf, 'force\s*=').Count | Should -Be 1
     }
     It 'the action is tied to the VM''s unique id, not to its ARM id (a VM rebuilt under the same name keeps its ARM id)' {
         $Action | Should -Match '(?m)^\s*replace_triggered_by\s*=\s*\[terraform_data\.session_host_unique_id\]'
