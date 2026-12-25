@@ -276,6 +276,7 @@
       row.appendChild(button(d.refresh, '', function () { run('status'); }, !!S.running)); forAction(row.lastChild, 'status');
       var checked = el('span', 'soft', S.checked); checked.id = 'checked'; row.appendChild(checked);
       m.appendChild(row);
+      if (d.opens_as) { m.appendChild(el('p', 'soft', d.opens_as)); }
       if (!card) { m.appendChild(el('p', 'soft', d.none_yet)); return; }
       if (card.power.stop) { m.appendChild(el('p', 'soft', d.stop_about)); }
       if (!ready && card.reasons.length) {

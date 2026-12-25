@@ -518,6 +518,15 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         (& $view 'not-on').text | Should -Be 'Not on this desktop yet' -Because 'the button is there, so the command is not'
         (& $view 'on').Contains('button') | Should -BeFalse
     }
+    It 'under Connect stands who opens the desktop, and that the page''s sign-in is only for changes; twin: a values file without a name has no such line' {
+        $dir = Join-Path $TestDrive 'opens'; $null = New-Item -ItemType Directory -Path (Join-Path $dir 'state' 'ui') -Force
+        $values = Join-Path $dir 'values.json'
+        @{ state_dir = (Join-Path $dir 'state'); desktop_user_upn = 'c@b.example' } | ConvertTo-Json | Set-Content -LiteralPath $values
+        (Get-UiState -Session (New-UiSession -ValuesPath $values)).texts.desktop.opens_as | Should -Be 'The desktop opens for c@b.example: use that account when Windows asks. Signing in on this page is only for changes.'
+        @{ state_dir = (Join-Path $dir 'state') } | ConvertTo-Json | Set-Content -LiteralPath $values
+        (Get-UiState -Session (New-UiSession -ValuesPath $values)).texts.desktop.opens_as | Should -Be ''
+        Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' 'ui.js') -Raw | Should -Match 'if \(d\.opens_as\)'
+    }
     It 'the page never calls the desktop secure: the sign-in rules may still be in test mode' {
         foreach ($k in @($Data.states.Keys)) { if ($Data.states[$k] -is [System.Collections.IDictionary]) { [string] $Data.states[$k].sentence | Should -Not -Match '(?i)secure' } }
         $Data.title | Should -Not -Match '(?i)secure'
