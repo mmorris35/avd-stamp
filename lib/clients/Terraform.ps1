@@ -132,33 +132,42 @@ function ConvertTo-TerraformStageArguments {
     return @($base + $extra + @($PlanFile))
 }
 
+function Get-JsonMember {
+    # A member of a JSON object as it was written, or $null when it is not there. No list is unrolled and no time is read as one.
+    param([AllowNull()] $Element, [Parameter(Mandatory)][string] $Name)
+    $found = [System.Text.Json.JsonElement]::new()
+    if ($null -ne $Element -and $Element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object -and $Element.TryGetProperty($Name, [ref] $found)) { return , $found }
+    return $null
+}
+
 function Test-UnknownAnywhere {
     # Whether an after_unknown value marks anything in it as not known yet.
     param([AllowNull()] $Value)
-    if ($Value -is [bool]) { return $Value }
-    if ($Value -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $Value.PSObject.Properties) { if (Test-UnknownAnywhere -Value $p.Value) { return $true } } }
-    elseif ($Value -is [array]) { foreach ($v in $Value) { if (Test-UnknownAnywhere -Value $v) { return $true } } }
+    if ($null -eq $Value) { return $false }
+    if ($Value.ValueKind -eq [System.Text.Json.JsonValueKind]::True) { return $true }
+    if ($Value.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) { foreach ($p in $Value.EnumerateObject()) { if (Test-UnknownAnywhere -Value $p.Value) { return $true } } }
+    elseif ($Value.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) { foreach ($v in $Value.EnumerateArray()) { if (Test-UnknownAnywhere -Value $v) { return $true } } }
     return $false
 }
 
 function Get-ChangedAttributeNames {
     # The NAMES of what differs between before and after (data/terraform.json summary.attributes_comment). Values are compared
-    # here and go nowhere else. Callers wrap in @().
+    # here, as the JSON text Terraform wrote, and go nowhere else. Callers wrap in @().
     param([AllowNull()] $Before, [AllowNull()] $After, [AllowNull()] $Unknown, [int] $Depth = 0, [string] $Prefix = '')
     $rules = (Get-TerraformRules).summary
     $refused = @((Get-StampData 'gates').bundle.forbidden_patterns)
-    $keys = @(@($Before, $After, $Unknown) | Where-Object { $_ -is [System.Management.Automation.PSCustomObject] } | ForEach-Object { foreach ($p in $_.PSObject.Properties) { $p.Name } } | Sort-Object -Unique -CaseSensitive)
+    $object = [System.Text.Json.JsonValueKind]::Object
+    $keys = @(foreach ($e in $Before, $After, $Unknown) { if ($null -ne $e -and $e.ValueKind -eq $object) { foreach ($p in $e.EnumerateObject()) { $p.Name } } }) | Sort-Object -Unique -CaseSensitive
     foreach ($key in $keys) {
-        # Assigned, never returned by a function: that would turn a list of one into its item and an empty list into nothing.
-        $was = $will = $null
-        if (Test-LiveField $Before $key) { $was = $Before.PSObject.Properties[$key].Value }
-        if (Test-LiveField $After $key) { $will = $After.PSObject.Properties[$key].Value }
-        $open = Test-UnknownAnywhere -Value (Get-LiveField $Unknown $key)
-        if (-not $open -and (Test-LiveField $Before $key) -eq (Test-LiveField $After $key) -and (ConvertTo-Json -InputObject $was -Depth 64 -Compress) -ceq (ConvertTo-Json -InputObject $will -Depth 64 -Compress)) { continue }
+        $was = Get-JsonMember $Before $key
+        $will = Get-JsonMember $After $key
+        $unknownHere = Get-JsonMember $Unknown $key
+        $open = Test-UnknownAnywhere -Value $unknownHere
+        if (-not $open -and ($null -eq $was) -eq ($null -eq $will) -and ($null -eq $was -or $was.GetRawText() -ceq $will.GetRawText())) { continue }
         $name = "$Prefix$key"
         if ($key -cnotmatch [string] $rules.name_pattern -or @($refused | Where-Object { $name -match $_ }).Count -gt 0) { [string] $rules.name_left_out; continue }
-        $inside = ($Depth -gt 0 -or $key -cin @($rules.nested_attributes)) -and $Depth -lt [int] $rules.nested_depth -and $was -is [System.Management.Automation.PSCustomObject] -and $will -is [System.Management.Automation.PSCustomObject]
-        if ($inside) { Get-ChangedAttributeNames -Before $was -After $will -Unknown (Get-LiveField $Unknown $key) -Depth ($Depth + 1) -Prefix "$name." }
+        $inside = ($Depth -gt 0 -or $key -cin @($rules.nested_attributes)) -and $Depth -lt [int] $rules.nested_depth -and $null -ne $was -and $was.ValueKind -eq $object -and $null -ne $will -and $will.ValueKind -eq $object
+        if ($inside) { Get-ChangedAttributeNames -Before $was -After $will -Unknown $unknownHere -Depth ($Depth + 1) -Prefix "$name." }
         elseif ($open) { "$name $([string] $rules.unknown_state_label)" }
         else { $name }
     }
@@ -181,7 +190,12 @@ function Get-TerraformPlanSummary {
     $count = 0
     $ca = [System.Collections.Generic.List[object]]::new()
     $changes = [System.Collections.Generic.List[object]]::new()
+    # The same rows once more as the text Terraform wrote: ConvertFrom-Json reads a time as a time and makes two of them equal.
+    $rows = Get-JsonMember ([System.Text.Json.JsonDocument]::Parse($ShowJson).RootElement) 'resource_changes'
+    $written = @($(if ($null -ne $rows -and $rows.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) { $rows.EnumerateArray() | Where-Object { $_.ValueKind -ne [System.Text.Json.JsonValueKind]::Null } }))
+    $index = -1
     foreach ($rc in @(Get-LiveField $plan 'resource_changes' | Where-Object { $null -ne $_ })) {
+        $index++
         $change = Get-LiveField $rc 'change'
         $actions = @(Get-LiveField $change 'actions' | Where-Object { $null -ne $_ } | ForEach-Object { [string] $_ })
         if ($actions.Count -eq 0 -or ($actions.Count -eq 1 -and $actions[0] -eq $noOp)) { continue }
@@ -191,7 +205,11 @@ function Get-TerraformPlanSummary {
         # row, so no attribute value (and so no secret) can reach a log line or the plan record through this list.
         $actionKey = $actions -join ','
         $row = [ordered]@{ address = [string] (Get-LiveField $rc 'address'); action = $(if ($rules.action_names.ContainsKey($actionKey)) { [string] $rules.action_names[$actionKey] } else { [string] $rules.action_names.other }) }
-        if ($null -ne (Get-LiveField $change 'before') -and $null -ne (Get-LiveField $change 'after')) { $row['attributes'] = @(Get-ChangedAttributeNames -Before (Get-LiveField $change 'before') -After (Get-LiveField $change 'after') -Unknown (Get-LiveField $change 'after_unknown')) }
+        if ($null -ne (Get-LiveField $change 'before') -and $null -ne (Get-LiveField $change 'after')) {
+            $raw = Get-JsonMember $written[$index] 'change'
+            $names = @(Get-ChangedAttributeNames -Before (Get-JsonMember $raw 'before') -After (Get-JsonMember $raw 'after') -Unknown (Get-JsonMember $raw 'after_unknown'))
+            $row['attributes'] = @($(if ($names.Count -gt 0) { $names } else { [string] $rules.no_name_found }))   # never silent: that is the update nobody can explain
+        }
         $changes.Add($row)
         if ([string] (Get-LiveField $rc 'type') -ne [string] $rules.ca_policy_resource_type) { continue }
         $before = Get-LiveField $change 'before'

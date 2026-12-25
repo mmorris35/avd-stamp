@@ -442,6 +442,8 @@ Describe 'D2 and D4: the live client names each resource a plan changes by addre
         @{ case = 'inside the body'; before = @{ body = @{ properties = @{ assignedUser = 'SECRET-1'; other = 1 } } }; after = @{ body = @{ properties = @{ assignedUser = 'SECRET-2'; other = 1 } } }; unknown = @{}; names = @('body.properties.assignedUser') }
         @{ case = 'a list in the body is named, not opened'; before = @{ body = @{ settings = @(@{ v = 'SECRET-1' }) } }; after = @{ body = @{ settings = @(@{ v = 'SECRET-2' }) } }; unknown = @{}; names = @('body.settings') }
         @{ case = 'an empty list is not nothing'; before = @{ rules = @() }; after = @{ rules = $null }; unknown = @{}; names = @('rules') }
+        @{ case = 'the same moment written in another way'; before = @{ at = '2026-12-24T00:00:00Z'; size = 1 }; after = @{ at = '2026-12-24T00:00:00.000Z'; size = 2 }; unknown = @{}; names = @('at', 'size') }
+        @{ case = 'nothing differs, but Terraform calls it an update'; before = @{ size = 'SECRET-1' }; after = @{ size = 'SECRET-1' }; unknown = @{}; names = @('no name found: look more closely before you build') }
         @{ case = 'a map that is not a body is not opened: its keys are not ours'; before = @{ tags = @{ 'SECRET-1' = 'x' } }; after = @{ tags = @{ 'SECRET-2' = 'x' } }; unknown = @{}; names = @('tags') }
         @{ case = 'a name the bundle scan refuses'; before = @{ admin_password = 'SECRET-1' }; after = @{ admin_password = 'SECRET-2' }; unknown = @{}; names = @('(a name that is not written here)') }
         @{ case = 'a key that is no name'; before = @{ body = @{ 'SECRET 1!' = 1 } }; after = @{ body = @{ 'SECRET 1!' = 2 } }; unknown = @{}; names = @('(a name that is not written here)') }
