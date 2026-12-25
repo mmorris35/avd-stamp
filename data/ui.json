@@ -208,6 +208,7 @@
       "msgraph_resource.securityDefaults": { "group": "signin_rules", "name": "Basic sign-in protection setting" },
       "msgraph_update_resource": { "group": "signin_rules", "name": "Basic sign-in protection setting" },
       "msgraph_resource.compliance": { "group": "device_rules", "name": "Device rule set" },
+      "msgraph_resource.updates": { "group": "device_rules", "name": "Windows update rule" },
       "msgraph_resource.catalog": { "group": "device_rules", "name": "Device setting" }
     }
   },

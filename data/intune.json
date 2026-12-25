@@ -101,6 +101,16 @@
       "signatureOutOfDate": { "default": true, "setting": "Microsoft Defender Antimalware security intelligence up-to-date: Require", "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#defender" }
     }
   },
+  "updates": {
+    "comment": "A second compliance policy that holds one rule: Windows must not be older than os_minimum_version. It is a policy of its own because the days of grace belong to a whole policy: a desktop that has just missed an update gets grace_period_hours to put it in, while everything in the policy above counts at once. os_minimum_version is the security update (the B release, second Tuesday) of the month BEFORE the settings review, so that nobody is late who updates within a month; every settings review raises it. The three newer versions of Windows 11 have higher build numbers and pass. In the grace period Intune does not call the desktop non-compliant.",
+    "display_name": "Windows updates",
+    "description": "Stamped Windows update rule: Windows must not be older than the version named here. A desktop that is too old has some days to update.",
+    "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-properties",
+    "releases": "https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information",
+    "os_minimum_version": "10.0.26100.9974",
+    "os_minimum_released": "2026-11-10",
+    "grace_period_hours": 336
+  },
   "settings_catalog": {
     "comment": "settingDefinitionId is the OMA-URI below ./Device/Vendor/MSFT/, lowercased, with '/' as '_' (the convention every settings-catalog example uses, read from the microsoft365wp provider docs through Context7 on 2026-12-21); a choice value is '<settingDefinitionId>_<n>' where n is the CSP value. The convention is not always enough: Intune replaced the choice definition ..._interactivelogon_machineinactivitylimit (now marked deprecated) with the integer definition ..._interactivelogon_machineinactivitylimit_v2 (0-599940), so an integer value must use _v2. The three ids and their types were compared on 2026-12-23 with published copies of the live definitions (github.com/pl4nty/intune-change-tracking DCv2/Settings for the integer one, intunesettings.app for all three); only a live apply proves them.",
     "policies": {

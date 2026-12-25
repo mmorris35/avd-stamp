@@ -5,7 +5,7 @@
   "files": {
     "ca-templates": "1425f5ae0fe6cb7bd6af31f7239f5110e9ea70f080e0c26bfa6bae617a1e5739",
     "auth-strength": "c5fe46327caff9874f68a0441635cc3e5c88498f59622759899f7f190841caf3",
-    "intune": "4e068d3d29860889143c243eb9be7e4a070ec3481659401d73f62ec9cb4a6c3e",
+    "intune": "5bed736ef236b41e31e59fe7dcc6b2c813742352816a9799fca190de219d13bf",
     "avd": "355dc215363c534b95c99e544f5b8415a47935ef138f44257673d12dbc8060fa",
     "singletons": "d2330d0c373eeef965dd73c30ce03fd580d2c11a0122bfd110fecb360be3276d",
     "identity-permissions": "bee9741d1800aa38bda4fbc878be70a146535978baf81c8700446bfff37f7c29",
@@ -32,10 +32,6 @@
     {
       "what": "Token protection for the sign-in session",
       "learn": "https://learn.microsoft.com/en-us/azure/virtual-desktop/security-recommendations"
-    },
-    {
-      "what": "A minimum Windows version in the compliance policy: without one, a desktop without updates stays compliant",
-      "learn": "https://learn.microsoft.com/en-us/intune/intune-service/protect/compliance-policy-create-windows"
     },
     {
       "what": "A lock against deletion, a log of data requests and soft delete on the state account",
@@ -849,6 +845,25 @@
       "kind": "security",
       "learn": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#interactivelogon_machineinactivitylimit",
       "found": "900 seconds. The Azure Virtual Desktop security page recommends a screen lock without a number. With single sign-on a lock ends the connection by default (page configure-single-sign-on); whether coming back asks for MFA depends on the sign-in rules."
+    },
+    {
+      "path": "intune.updates",
+      "settings": 4,
+      "kind": "security",
+      "learn": "https://learn.microsoft.com/en-us/intune/device-security/compliance/ref-windows-settings#device-properties",
+      "found": "The page: a device with an earlier version than the minimum is reported as non-compliant. The version is the security update of 2026-11-10 for 24H2 (release information page, read today), the month before this review. Two weeks of grace: in that time Intune does not mark the desktop as non-compliant (actions for noncompliance page). RAISE IT IN EVERY REVIEW."
+    },
+    {
+      "path": "intune.updates.description",
+      "settings": 1,
+      "kind": "working",
+      "why": "words"
+    },
+    {
+      "path": "intune.updates.display_name",
+      "settings": 1,
+      "kind": "working",
+      "why": "a name"
     },
     {
       "path": "profiles.modes",

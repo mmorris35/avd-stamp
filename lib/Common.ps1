@@ -225,6 +225,7 @@ function Get-StampDisplayNames {
     foreach ($k in ($ca.templates.Keys | Sort-Object)) { $names += , ([ordered]@{ kind = 'conditional-access-policy'; name = "$prefix$($ca.templates[$k].display_name)" }) }
     $names += , ([ordered]@{ kind = 'authentication-strength'; name = [string] $strength.display_name })
     $names += , ([ordered]@{ kind = 'intune-compliance'; name = "$prefix$($intune.compliance.display_name)" })
+    $names += , ([ordered]@{ kind = 'intune-compliance'; name = "$prefix$($intune.updates.display_name)" })
     foreach ($k in ($intune.settings_catalog.policies.Keys | Sort-Object)) { $names += , ([ordered]@{ kind = 'intune-catalog'; name = "$prefix$($intune.settings_catalog.policies[$k].name)" }) }
     return @($names)
 }

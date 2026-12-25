@@ -517,7 +517,7 @@ function New-FakeClients {
         if ($names.Count -eq 0) { $names = @('all') }
         $before = @($s.stamp_objects)
         $a = Get-FakeTerraformAddresses -State $s
-        $identity = @($a.singleton, $a.compliance) + @($a.catalog.Values) + @($a.policies.Values) + @($a.strength)
+        $identity = @($a.singleton, $a.compliance, $a.updates) + @($a.catalog.Values) + @($a.policies.Values) + @($a.strength)
         $rows = @()
         foreach ($name in $names) {
             $scope = if ($name -eq 'identity') { $identity } else { @($s.tf_state) }
@@ -1204,6 +1204,7 @@ function Get-FakeTerraformAddresses {
         strength   = 'module.authstrength.msgraph_resource.strength'
         policies   = $policies
         compliance = (Get-FakeComplianceAddress -ProfileName $profileName)
+        updates    = 'module.intune.msgraph_resource.updates'
         catalog    = $catalog
         singleton  = 'module.tenant_singletons.msgraph_update_resource.security_defaults[0]'
         host_pool  = 'module.avd.azurerm_virtual_desktop_host_pool.this'
@@ -1269,7 +1270,7 @@ function Get-FakeTerraformStageChanges {
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
     if ($inScope -and $sdWrite) { $want += @($a.singleton) }
-    if ($Stage -eq 'all') { $want += @($a.compliance) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join, $a.agent_run) + @($a.roles.Values) + @($a.assign) }
+    if ($Stage -eq 'all') { $want += @($a.compliance, $a.updates) + @($a.catalog.Values) + @($a.password, $a.host_pool, $a.vm, $a.join, $a.agent_run) + @($a.roles.Values) + @($a.assign) }
     # The registration token: made only when the run asks for it, deleted when it is held and not asked for. agent_token_expired:
     # the service answers without a token any more, so a refresh drops it from the state (the provider's read).
     $tokenAsked = [string] $Vars['TF_VAR_agent_registration_needed'] -eq 'true'
@@ -1332,6 +1333,7 @@ function Get-FakeStampNames {
         policies   = $policies
         strength   = [ordered]@{ id = 'dddddddd-0000-0000-0000-000000000001'; displayName = [string] $strength.display_name }
         compliance = [ordered]@{ id = 'aaaaaaaa-1111-1111-1111-111111111111'; displayName = "$prefix$($intune.compliance.display_name)" }
+        updates    = [ordered]@{ id = 'aaaaaaaa-1111-1111-1111-222222222222'; displayName = "$prefix$($intune.updates.display_name)" }
         catalog    = $catalog
     }
 }
@@ -1414,6 +1416,12 @@ function Add-FakeStampDeviceObjects {
         $State.compliance_policies = @($State.compliance_policies) + @($row)
         $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $complianceId; type = 'deviceCompliancePolicy' })
     }
+    # The update rule: a second compliance policy with one setting. One that is there already is patched to data's version.
+    $rule = @($State.compliance_policies | Where-Object { $_.displayName -eq $names.updates.displayName })
+    if ($rule.Count -eq 0) {
+        $State.compliance_policies = @($State.compliance_policies) + @([ordered]@{ id = [string] $names.updates.id; '@odata.type' = $d.graph.compliance.odata_type; displayName = $names.updates.displayName; assignments = @(); osMinimumVersion = [string] $d.updates.os_minimum_version })
+        $State.stamp_objects = @($State.stamp_objects) + @(@{ id = [string] $names.updates.id; type = 'deviceCompliancePolicy' })
+    } else { $rule[0]['osMinimumVersion'] = [string] $d.updates.os_minimum_version }
     # The host pool's property string, as modules/avd builds it from data.
     if (-not $State.Contains('host_pool_rdp') -or $null -eq $State.host_pool_rdp) { $State['host_pool_rdp'] = Get-FakeRdpPropertyString }
     foreach ($k in $names.catalog.Keys) {

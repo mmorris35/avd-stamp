@@ -45,6 +45,15 @@ run "intune_plans_compliance_and_catalog_unassigned" {
     condition     = length(msgraph_resource.compliance["full"].body.scheduledActionsForRule) == 1 && msgraph_resource.compliance["full"].body.scheduledActionsForRule[0].ruleName == "PasswordRequired" && msgraph_resource.compliance["full"].body.scheduledActionsForRule[0].scheduledActionConfigurations[0].actionType == "block"
     error_message = "the create body carries the one required block scheduled action"
   }
+  # The update rule: a policy of its own with one setting, and days of grace; the other policy still counts at once.
+  assert {
+    condition = (msgraph_resource.updates.body.displayName == "stamp: Windows updates" && msgraph_resource.updates.body.osMinimumVersion == "10.0.26100.9974"
+      && sort(keys(msgraph_resource.updates.body)) == tolist(["@odata.type", "description", "displayName", "osMinimumVersion", "scheduledActionsForRule"])
+      && msgraph_resource.updates.body.scheduledActionsForRule[0].scheduledActionConfigurations[0].gracePeriodHours == 336
+    && msgraph_resource.compliance["full"].body.scheduledActionsForRule[0].scheduledActionConfigurations[0].gracePeriodHours == 0)
+    error_message = "the update rule holds the oldest Windows version alone, with two weeks of grace, and gives the other rules no grace"
+  }
+
   assert {
     condition     = length(output.compliance_values) == 20
     error_message = "twenty compliance settings are data (password 9, device health 3, encryption, TPM, firewall, antivirus, antispyware, Defender 3)"
@@ -82,8 +91,8 @@ run "intune_plans_compliance_and_catalog_unassigned" {
     error_message = "the assignment body enforce posts has exactly one target: the device group, as a groupAssignmentTarget"
   }
   assert {
-    condition     = sort(keys(output.assignment_urls)) == tolist(["block-microsoft-accounts", "compliance", "local-administrator-disabled", "screen-lock-inactivity"])
-    error_message = "one assign URL per object (compliance plus three catalog policies); the ids themselves are known only after apply"
+    condition     = sort(keys(output.assignment_urls)) == tolist(["block-microsoft-accounts", "compliance", "local-administrator-disabled", "screen-lock-inactivity", "updates"])
+    error_message = "one assign URL per object (compliance, the update rule and three catalog policies); the ids themselves are known only after apply"
   }
 }
 
@@ -96,7 +105,7 @@ run "intune_assign_urls_end_in_assign_after_apply" {
   }
 
   assert {
-    condition     = length(output.assignment_urls) == 4 && alltrue([for k, u in output.assignment_urls : endswith(u, "/assign")]) && output.assigned_count == 0
+    condition     = length(output.assignment_urls) == 5 && alltrue([for k, u in output.assignment_urls : endswith(u, "/assign")]) && output.assigned_count == 0
     error_message = "every enforce URL ends in /assign, and apply assigned nothing"
   }
   assert {
@@ -124,6 +133,20 @@ run "intune_compliance_override_is_an_input" {
 }
 
 # Twin (check 2): an override key that is not a data setting is refused by name.
+run "twin_update_rule_without_grace_or_with_half_a_version_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/intune"
+  }
+
+  variables {
+    twins_file = "tests/fixtures/intune-twins/updates-no-grace.json"
+  }
+
+  expect_failures = [msgraph_resource.updates]
+}
+
 run "twin_unknown_compliance_key_is_refused" {
   command = plan
 
@@ -165,7 +188,7 @@ run "twin_assignment_all_devices_is_refused" {
     twins_file = "tests/fixtures/intune-twins/assignment-all-devices.json"
   }
 
-  expect_failures = [msgraph_resource.compliance, msgraph_resource.catalog]
+  expect_failures = [msgraph_resource.compliance, msgraph_resource.updates, msgraph_resource.catalog]
 }
 
 # Twin (check 4): an assignment to All Users fails the plan by name.
@@ -180,7 +203,7 @@ run "twin_assignment_all_users_is_refused" {
     twins_file = "tests/fixtures/intune-twins/assignment-all-users.json"
   }
 
-  expect_failures = [msgraph_resource.compliance, msgraph_resource.catalog]
+  expect_failures = [msgraph_resource.compliance, msgraph_resource.updates, msgraph_resource.catalog]
 }
 
 # Twin (check 4, deny by default): a target type on neither list is refused.
@@ -195,7 +218,7 @@ run "twin_assignment_unlisted_type_is_refused" {
     twins_file = "tests/fixtures/intune-twins/assignment-unlisted-type.json"
   }
 
-  expect_failures = [msgraph_resource.compliance, msgraph_resource.catalog]
+  expect_failures = [msgraph_resource.compliance, msgraph_resource.updates, msgraph_resource.catalog]
 }
 
 # Twin (check 4): the group input is a GUID, never 'All' or empty.

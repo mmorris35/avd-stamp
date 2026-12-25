@@ -115,7 +115,7 @@ Screenshots: Microsoft, from the Microsoft Learn documentation, [CC BY 4.0](http
   - MFA for admins on the admin portals, and terms of use if you give one;
   - sign-ins only from Autopilot Windows devices and the stamped VM.
 - **Intune:**
-  - a Windows compliance policy;
+  - a Windows compliance policy, and a second one with the oldest Windows version that is let through, with two weeks to update;
   - three settings-catalog policies: screen lock after inactivity, local administrator disabled, Microsoft accounts blocked;
   - more settings, such as removable storage and FIPS, an update ring, Defender onboarding, antivirus and attack surface reduction *(planned)*;
   - the operator's own program on the desktop, as a Win32 app (`stamp app`).
