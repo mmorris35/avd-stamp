@@ -12,3 +12,22 @@ function Get-TestRunFaults {
     if (@($Result.Containers).Count -ne $Files) { "$(@($Result.Containers).Count) of $Files test files were found by the run" }
     if ([string] $Result.Result -cne 'Passed') { "the run's own result is '$($Result.Result)'" }
 }
+
+function Get-TestPart {
+    # The test files of part k of n ('2/3'): every file is in exactly one part, on every machine the same one. The longest
+    # file goes first, each to the part that has the least to do. $Times is tests/pester/parts.json.
+    param([Parameter(Mandatory)][string[]] $Files, [Parameter(Mandatory)][string] $Part, [Parameter(Mandatory)] $Times)
+    if ($Part -notmatch '^([1-9])/([1-9])$' -or [int] $Matches[1] -gt [int] $Matches[2]) { throw "part '$Part' is not k/n, for example 2/3" }
+    $k = [int] $Matches[1]; $n = [int] $Matches[2]
+    $load = [double[]]::new($n); $load[0] = [double] $Times.first_part_minutes
+    $rows = @(foreach ($f in $Files) {
+            $name = (Split-Path -Leaf $f) -replace '\.Tests\.ps1$', ''
+            [pscustomobject]@{ File = $f; Name = $name; Minutes = [double] $(if ($Times.minutes.ContainsKey($name)) { $Times.minutes[$name] } else { $Times.other_minutes }) }
+        })
+    foreach ($r in @($rows | Sort-Object -Property @{ Expression = 'Minutes'; Descending = $true }, @{ Expression = 'Name' } -Culture 'en-US')) {
+        $least = 0
+        for ($i = 1; $i -lt $n; $i++) { if ($load[$i] -lt $load[$least]) { $least = $i } }
+        $load[$least] += $r.Minutes
+        if ($least -eq $k - 1) { $r.File }
+    }
+}

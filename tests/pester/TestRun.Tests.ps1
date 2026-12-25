@@ -38,3 +38,35 @@ Describe 'a run in which something did not run is a bad run' {
         @(Get-FaultsOf @{ a = $Good } -NothingSkipped).Count | Should -Be 0
     }
 }
+
+Describe 'the parts of the test run (Invoke-Tests.ps1 -Part k/n) are all test files together' {
+    BeforeAll {
+        . $Rules
+        $script:Times = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'parts.json') -Raw | ConvertFrom-Json -AsHashtable
+        $script:All = @(Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Filter '*.Tests.ps1' | ForEach-Object FullName)
+        $script:Workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' '..' '.github' 'workflows' 'ci.yml') -Raw
+    }
+    It 'every file is in exactly one of <n> parts, also one without a row in parts.json, and in whatever order the files come' -ForEach @(@{ n = 1 }, @{ n = 2 }, @{ n = 3 }, @{ n = 5 }) {
+        $files = @($All) + '/x/NobodyMeasuredThis.Tests.ps1'
+        $parts = @(foreach ($k in 1..$n) { , @(Get-TestPart -Files $files -Part "$k/$n" -Times $Times) })
+        @($parts | ForEach-Object { $_ } | Sort-Object) | Should -Be @($files | Sort-Object)
+        $turned = @($files); [array]::Reverse($turned)
+        foreach ($k in 1..$n) { @(Get-TestPart -Files $turned -Part "$k/$n" -Times $Times) | Should -Be $parts[$k - 1] }
+    }
+    It 'a part that is not k/n is refused: <part>' -ForEach @(@{ part = '0/3' }, @{ part = '4/3' }, @{ part = '3' }, @{ part = '1/3/5' }, @{ part = '' }) {
+        { Get-TestPart -Files $All -Part $part -Times $Times } | Should -Throw
+    }
+    It 'CI runs every part, on both systems; twin: a list without one of them is found' {
+        $complete = {
+            param([string] $Text)
+            $found = [regex]::Match($Text, "(?m)^\s+part: \[([^\]]+)\]")
+            $list = @($found.Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") })
+            ($list -join ' ') -ceq (@(1..$list.Count | ForEach-Object { "$_/$($list.Count)" }) -join ' ')
+        }
+        & $complete $Workflow | Should -BeTrue
+        & $complete ($Workflow.Replace("'2/3', ", '')) | Should -BeFalse
+        $Workflow | Should -Match '(?m)^\s+os: \[ubuntu-latest, windows-latest\]'
+        [regex]::Matches($Workflow, 'Invoke-Tests\.ps1 -Part \$\{\{ matrix\.part \}\}').Count | Should -Be 1
+        [regex]::Matches($Workflow, "matrix\.part, '1/'").Count | Should -Be 5 -Because 'the steps that run once run with the first part'
+    }
+}
