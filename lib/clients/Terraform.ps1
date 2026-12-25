@@ -76,12 +76,13 @@ function ConvertTo-TerraformVariableValue {
 
 function Get-TerraformRootVariables {
     # TF_VAR_<name> for every root input data names, from the values file. A required key missing refuses by name BEFORE any
-    # process starts. Callers wrap nothing: this is an ordered dictionary.
-    param([Parameter(Mandatory)][hashtable] $Values)
+    # process starts. Callers wrap nothing: this is an ordered dictionary. -ForDestroy leaves out what data marks not_for_destroy.
+    param([Parameter(Mandatory)][hashtable] $Values, [switch] $ForDestroy)
     $rules = (Get-TerraformRules).root_variables
     $out = [ordered]@{}
     foreach ($name in @($rules.variables.Keys | Sort-Object)) {
         $def = $rules.variables[$name]
+        if ($ForDestroy -and $def.ContainsKey('not_for_destroy') -and [bool] $def.not_for_destroy) { continue }
         $key = [string] $def.values_key
         $present = $Values.ContainsKey($key) -and $null -ne $Values[$key] -and -not ($Values[$key] -is [string] -and [string]::IsNullOrWhiteSpace([string] $Values[$key]))
         if (-not $present) {
@@ -575,7 +576,7 @@ function New-LiveTerraformClient {
     $client | Add-Member -MemberType ScriptMethod -Name Destroy -Value {
         param($stages)
         $self = $this
-        $rootVars = Get-TerraformRootVariables -Values $self.Values
+        $rootVars = Get-TerraformRootVariables -Values $self.Values -ForDestroy
         $list = @($stages | Where-Object { $null -ne $_ })
         if ($list.Count -eq 0) { throw (New-Refusal 'terraform-stage-arguments' 'refused: Destroy was given no stages') }
         return (Invoke-WithTerraformSession -Client $self -Body {

@@ -21,8 +21,18 @@
       { "id": "redirections", "label": "What crosses between the PC and the desktop", "read_from": "the host pool's property string (ARM), compared with data/avd.json rdp_properties, property by property" },
       { "id": "disk", "label": "Disk", "read_from": "the virtual machine's securityProfile.encryptionAtHost (ARM)" },
       { "id": "policies", "label": "Device policies", "read_from": "the desktop's Entra device in the stamp's device group, and each stamped Intune policy assigned to that group (Graph)" },
-      { "id": "stamp_sign_in", "label": "Stamp's own sign-in", "read_from": "the certificate of the stamp's own key on this PC (no network call, so it shows also when the sign-in has ended) and, for the last sentence, <state_dir>/key.json and the newest plan on file" }
+      { "id": "stamp_sign_in", "label": "Stamp's own sign-in", "read_from": "the certificate of the stamp's own key on this PC (no network call, so it shows also when the sign-in has ended) and, for the last sentence, <state_dir>/key.json and the newest plan on file" },
+      { "id": "settings_review", "label": "Settings checked", "read_from": "the settings review that ships with the stamp (data/settings-review.json) against this copy's data files; no network call" }
     ],
+    "settings_review": {
+      "comment": "lib/Freshness.ps1 Get-SettingsReviewRow. {day} is the review's day, {until} the last day it counts as fresh (data/freshness.json max_age_days); ends_soon from warn_days before that. It informs and never changes connect_ready.",
+      "good": { "value": "review-good", "text": "On {day}, good until {until}" },
+      "ends_soon": { "value": "review-ends-soon", "text": "On {day}, good until {until}. Update Stamp soon" },
+      "old": { "value": "review-old", "text": "Last on {day}. Update Stamp" },
+      "changed": { "value": "review-changed", "text": "Settings of this copy were changed without a review" },
+      "own": " (partly by you)",
+      "unread_reason": "the review that comes with Stamp is missing, can't be read or is dated in the future"
+    },
     "stamp_sign_in": {
       "comment": "lib/identity/Key.ps1 Get-StampSignInRow. {date} is the certificate's last day (UTC, yyyy-MM-dd). warn_days before it the row says that it ends; after it, that it ended; both name the line to type. old_can_go is added once the newest plan on file was made with a new key and the old one is still there.",
       "warn_days": 14,

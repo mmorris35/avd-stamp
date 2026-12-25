@@ -156,6 +156,20 @@ function Get-SettingsReviewLines {
     }
 }
 
+function Get-SettingsReviewRow {
+    # The status card's row about the review (data/connect.json card.settings_review).
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)][datetime] $ReadUtc)
+    $w = (Get-StampData 'connect').card.settings_review
+    $now = $Clients.clock.Today()
+    $status = $null
+    try { $status = Get-SettingsReviewStatus -ValuesPath ([string] $V['values_path']) -Now $now } catch { Write-Debug 'no row can be made' }
+    if ($null -eq $status -or $status.state -cin 'missing', 'future') { return (New-CardRow -Id 'settings_review' -Value $null -Text $null -Reason ([string] $w.unread_reason) -ReadUtc $ReadUtc) }
+    $key = [string] $status.state
+    if ($key -ceq 'good' -and ((ConvertTo-ReviewDay $status.good_until) - $now).TotalDays -le [int] (Get-ReviewRules).warn_days) { $key = 'ends_soon' }
+    $text = ([string] $w[$key].text).Replace('{day}', [string] $status.day).Replace('{until}', [string] $status.good_until) + $(if (@($status.own).Count -gt 0 -and $key -cne 'changed') { [string] $w.own } else { '' })
+    return (New-CardRow -Id 'settings_review' -Value ([string] $w[$key].value) -Text $text -Reason $null -ReadUtc $ReadUtc)
+}
+
 function Assert-SettingsReviewed {
     <#
       .SYNOPSIS

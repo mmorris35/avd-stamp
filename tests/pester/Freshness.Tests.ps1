@@ -119,6 +119,16 @@ Describe 'how old it is' {
     }
 }
 
+Describe 'the row on the status card' {
+    It '<days> day(s) after the review: <value>' -ForEach @(@{ days = 0; value = 'review-good' }, @{ days = 22; value = 'review-good' }, @{ days = 23; value = 'review-ends-soon' }, @{ days = 30; value = 'review-ends-soon' }, @{ days = 31; value = 'review-old' }) {
+        $w = New-TestWorld; Edit-FakeState { param($s) $s.review_age_days = $days }
+        $row = Get-SettingsReviewRow -Clients (New-FakeClients) -V @{ values_path = $w.values } -ReadUtc ([datetime]::UtcNow)
+        $row.value | Should -Be $value
+        $row.text | Should -Match ([regex]::Escape([string] $Record.day))
+        (Get-StampData 'ui').desktop.value_tones[$value] | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'the gate, from end to end' {
     BeforeEach { $script:w = New-TestWorld }
     It 'nothing changed and in time: no word about it, and the run''s record holds the day; twin: 31 days asks for the words with the day' {

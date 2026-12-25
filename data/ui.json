@@ -318,7 +318,8 @@
       "on": "ok", "off": "warn", "not-on": "warn",
       "closed": "ok", "open": "warn", "changed": "problem",
       "encrypted-at-host": "ok", "not-encrypted-at-host": "warn",
-      "sign-in-chip": "ok", "sign-in-file": "info", "sign-in-ends-soon": "warn", "sign-in-ended": "problem"
+      "sign-in-chip": "ok", "sign-in-file": "info", "sign-in-ends-soon": "warn", "sign-in-ended": "problem",
+      "review-good": "ok", "review-ends-soon": "warn", "review-old": "warn", "review-changed": "warn"
     },
     "row_buttons": {
       "comment": "By row id, then by value word: a button beside a row whose text names a verb the page can start. text, when given, is what the page shows instead: the button is there, so the command is not.",

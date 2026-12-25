@@ -64,6 +64,8 @@ resource "azurerm_subnet" "session_hosts" {
   resource_group_name  = local.resource_group_name
   virtual_network_name = azurerm_virtual_network.this.name
   address_prefixes     = [local.built.network.subnet_prefix]
+  # Always sent, never left to the provider or the API version: see data/avd.json built.network.
+  default_outbound_access_enabled = local.built.network.default_outbound_access
 }
 
 resource "azurerm_network_security_group" "session_hosts" {

@@ -6,7 +6,7 @@
     "ca-templates": "e5de8ba0011250304665e1aca792fd408ddb5071c127c2044798c45c403edbe3",
     "auth-strength": "c5fe46327caff9874f68a0441635cc3e5c88498f59622759899f7f190841caf3",
     "intune": "4e068d3d29860889143c243eb9be7e4a070ec3481659401d73f62ec9cb4a6c3e",
-    "avd": "edaf5d10b8eb76c464ac3c817f017a79bb7c13598c31b1d5cb8e13c864ca1ebf",
+    "avd": "355dc215363c534b95c99e544f5b8415a47935ef138f44257673d12dbc8060fa",
     "singletons": "d2330d0c373eeef965dd73c30ce03fd580d2c11a0122bfd110fecb360be3276d",
     "identity-permissions": "bee9741d1800aa38bda4fbc878be70a146535978baf81c8700446bfff37f7c29",
     "bootstrap": "b03442e39b84c44b437482acc38073143625410eef66add3a6c810c7db6a1fd2",
@@ -103,10 +103,10 @@
     },
     {
       "path": "avd.built.network",
-      "settings": 3,
+      "settings": 4,
       "kind": "security",
       "learn": "https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/default-outbound-access",
-      "found": "No inbound rule at all: Azure Virtual Desktop needs none (reverse connect). LEFT DIFFERENT: the desktop reaches the internet through Azure's default outbound access, and the page recommends an explicit way out. Networks made with an API version after 2026-03-31 no longer get it by themselves; the provider's subnet asks for it by name (azurerm 5.16.0, default_outbound_access_enabled, default true). A NAT gateway costs money every hour, so it is on the list and not in the stamp."
+      "found": "No inbound rule at all: Azure Virtual Desktop needs none (reverse connect). LEFT DIFFERENT: the desktop reaches the internet through Azure's default outbound access, and the page recommends an explicit way out. Networks made with an API version after 2026-03-31 no longer get it by themselves; the provider's subnet asks for it by name (azurerm 5.16.0, default_outbound_access_enabled, default true). A NAT gateway costs money every hour, so it is a question for the owner and stands on the list for CMMC."
     },
     {
       "path": "avd.built.vm.admin_password",

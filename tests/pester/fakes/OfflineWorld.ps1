@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 function New-OfflineStampWorld {
     # Returns @{ root; values; state_dir; fake_dir }. Sets STAMP_FAKE_STATE_DIR and STAMP_FAKE_CLIENTS for this process and
     # the stamp.ps1 processes it starts.
-    param([Parameter(Mandatory)][string] $Root, [string] $Reviewer = 'cycle')
+    param([Parameter(Mandatory)][string] $Root)
     $repo = Get-RepoRoot
     if (-not (Test-Path -LiteralPath $Root)) { New-Item -ItemType Directory -Path $Root | Out-Null }
     $env:STAMP_FAKE_STATE_DIR = Join-Path $Root 'fake'

@@ -416,13 +416,13 @@
         "stamped": { "type": "boolean" },
         "rows": {
           "type": "array",
-          "maxItems": 9,
+          "maxItems": 10,
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["id", "label", "value", "text", "reason", "read_utc"],
             "properties": {
-              "id": { "enum": ["power", "desktop_ready", "assigned", "device_rules", "remote_sign_in", "redirections", "disk", "policies", "stamp_sign_in"] },
+              "id": { "enum": ["power", "desktop_ready", "assigned", "device_rules", "remote_sign_in", "redirections", "disk", "policies", "stamp_sign_in", "settings_review"] },
               "label": { "type": "string", "maxLength": 80 },
               "value": { "type": "string", "maxLength": 64, "description": "a value word, or no-evidence when the read failed or held nothing" },
               "text": { "type": ["string", "null"], "maxLength": 120 },

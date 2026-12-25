@@ -238,6 +238,20 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         (Get-TerraformRootVariables -Values (New-TfValues)).Contains('TF_VAR_vm_size') | Should -BeFalse
         Get-Content -LiteralPath (Join-Path $RepoRoot 'main.tf') -Raw | Should -Match '(?m)^\s*vm_size\s*=\s*var\.vm_size\s*$'
     }
+    It 'a size or a region that is on no list any more never stops a destroy: neither is passed; twin: a plan passes both' {
+        $values = New-TfValues -Changes @{ vm_size = 'Standard_Gone'; location = 'goneregion' }
+        $plan = Get-TerraformRootVariables -Values $values
+        "$($plan['TF_VAR_vm_size']) $($plan['TF_VAR_location'])" | Should -Be 'Standard_Gone goneregion'
+        $destroy = Get-TerraformRootVariables -Values $values -ForDestroy
+        $destroy.Contains('TF_VAR_vm_size') -or $destroy.Contains('TF_VAR_location') | Should -BeFalse
+        @($destroy.Keys).Count | Should -Be (@($plan.Keys).Count - 2)
+        # through the client: what the destroy's own processes get
+        $tf = New-ScriptedTerraform; $set = New-TfSet -Values $values -Terraform $tf
+        $null = $set.clients.terraform.Destroy(@([ordered]@{ name = 'all'; arguments = @('destroy', '-input=false', '-auto-approve') }))
+        @($tf.Calls | Where-Object { $_.environment.ContainsKey('TF_VAR_vm_size') -or $_.environment.ContainsKey('TF_VAR_location') }).Count | Should -Be 0
+        $null = $set.clients.terraform.Plan($set.values, @{})
+        @($tf.Calls | Where-Object { $_.environment.ContainsKey('TF_VAR_vm_size') }).Count | Should -BeGreaterThan 0
+    }
     It 'a plan that changes the size of a desktop that exists says what that does: <case>' -ForEach @(
         @{ case = 'the size'; action = 'update'; names = @('size'); said = $true }
         @{ case = 'the size among others'; action = 'update'; names = @('encryption_at_host_enabled', 'size'); said = $true }

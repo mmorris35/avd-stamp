@@ -230,14 +230,14 @@ sequenceDiagram
     autonumber
     actor O as Operator
     participant S as stamp
-    participant F as Freshness gate
+    participant F as Settings review
     participant E as Entra / Intune / Azure
     O->>S: stamp plan (writes nothing)
     S->>E: read tenant, licences, emergency group, existing objects
     S-->>O: plan + preconditions (named refusals) + gates
     O->>S: stamp apply (say yes to the plan)
-    S->>F: dated security review on file and matching this catalog?
-    F-->>S: OK, or refuse by name
+    S->>F: were these settings reviewed, and how long ago?
+    F-->>S: OK, ask for the words, or refuse by name
     S->>E: create everything, Conditional Access REPORT-ONLY
     S->>E: read back every object
     S-->>O: read-back OK / MISSING (non-zero on any MISSING)
@@ -247,6 +247,18 @@ sequenceDiagram
     S->>E: read back
     S-->>O: read-back, mode, profile
 ```
+
+### The settings review
+
+What the desktop, the sign-in rules, the device rules and the stamp's own rights are built with is looked at setting by setting against the makers' own pages. That review ships with the stamp: `data/settings-review.json` holds its day, what was found for every setting, and a fingerprint of each data file that holds settings.
+
+- **A changed setting without a review** refuses `stamp apply`, `stamp enforce` and `stamp bootstrap` by name. `stamp plan` only says it.
+- **A review older than 30 days** does not refuse: `stamp apply` and `stamp enforce` ask you to type `build with settings last checked on <day>`. Update Stamp first. If there is no newer version, the delay is on our side and nothing on your desktop is wrong. `stamp bootstrap` asks nothing and only says it.
+- **You changed a setting for your own use.** The licence allows it. Look at the setting yourself, then write an entry into `own-settings-review.json` beside your values file: `{ "entries": [ { "file": "avd", "fingerprint": "...", "day": "2026-12-25", "checked": "what you checked, in your words" } ] }`. The refusal prints the file, its fingerprint and the place. No command writes it. It holds until the next change, and the plan and the run's record then say "reviewed by you, not by the makers of Stamp".
+- **After a plan** the settings must stay as they are: `stamp apply` refuses `settings-changed-since-plan`.
+- `start`, `stop`, `connect`, `status`, `undo`, `key`, `breakglass` and `workstation` never ask. They have to work always, or build nothing new from the settings. The status card shows when the settings were last checked.
+
+It is a gate against an accident, not against somebody who changes a setting and the review together. What you set in the values file (the compliance overrides, the size, the optional phone sign-in) is outside every review.
 
 ### The gates, enforce, undo and the cycle (J7)
 
@@ -332,7 +344,7 @@ stateDiagram-v2
 
 - **customer-enclave** *(closed until the location fence is built)*: long-lived, and only in a new tenant. Handover *(planned)* moves administration to the customer's own admins and break-glass custodians, and the operator's access is removed only after the customer's admins are proven to sign in.
 - **personal-research:** temporary. Destroy when done, with a final check that nothing the stamp created is left. An optional expiry date, as a reminder that never destroys anything, is *(planned)*.
-- **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings from the pre-run freshness review, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
+- **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings from the settings review, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
 
 ## Opening the desktop
 

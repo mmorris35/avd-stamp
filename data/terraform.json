@@ -58,7 +58,7 @@
     "stage_flags_dropped": ["-auto-approve"]
   },
   "root_variables": {
-    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced, encryption_at_host_enabled, agent_registration_needed, desktop_user_takeover) arrive per call from lib/TerraformArgs.ps1, lib/Singletons.ps1, lib/EncryptionAtHost.ps1, lib/AgentRegistration.ps1 and lib/DesktopUser.ps1, not from here.",
+    "comment": "The root module's inputs (variables.tf) and the values-file key each is read from, as TF_VAR_<name> in the child environment (CLI docs: TF_VAR_name). A required key missing from the values file is the named refusal values-missing-key BEFORE any process starts. not_for_destroy: checked against a list in data that can get shorter with an update of Stamp. Terraform checks its inputs also when it destroys, so a desktop whose size or region is no longer on the list could never be removed. A destroy goes by the state and needs neither: they are left out, and the root's own defaults stand in. kind string is passed as is; bool as true/false; list and object as JSON (valid HCL for TF_VAR_). The wrapper-set variables (security_defaults_current, security_defaults_is_enabled, allow_change, ca_enforced, encryption_at_host_enabled, agent_registration_needed, desktop_user_takeover) arrive per call from lib/TerraformArgs.ps1, lib/Singletons.ps1, lib/EncryptionAtHost.ps1, lib/AgentRegistration.ps1 and lib/DesktopUser.ps1, not from here.",
     "learn": "https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_var_name",
     "variables": {
       "tenant_id": { "values_key": "tenant_id", "required": true, "kind": "string" },
@@ -70,8 +70,8 @@
       "device_group_id": { "values_key": "device_group_id", "required": true, "kind": "string" },
       "vm_device_ids": { "values_key": "vm_device_ids", "required": false, "kind": "list" },
       "resource_group_name": { "values_key": "resource_group_name", "required": true, "kind": "string" },
-      "location": { "values_key": "location", "required": false, "kind": "string" },
-      "vm_size": { "values_key": "vm_size", "required": false, "kind": "string" },
+      "location": { "values_key": "location", "required": false, "kind": "string", "not_for_destroy": true },
+      "vm_size": { "values_key": "vm_size", "required": false, "kind": "string", "not_for_destroy": true },
       "operator_user_object_id": { "values_key": "operator_user_object_id", "required": false, "kind": "string" },
       "desktop_user_object_id": { "values_key": "desktop_user_object_id", "required": true, "kind": "string" },
       "desktop_user_upn": { "values_key": "desktop_user_upn", "required": true, "kind": "string" },
