@@ -16,7 +16,7 @@ internal sealed class MainForm : Form
     /// <summary>Why the app has said close and is waiting for "running" or for the server's end.</summary>
     private enum Asked { Nothing, Close, Values, LeavePractice, Shutdown, Notice }
 
-    private enum Screen { Start, Starting, Ended, Earlier, NoWebView, Page }
+    private enum Screen { Start, Starting, Ended, Earlier, NoWebView, NoPage, Page }
 
     private readonly Words words;
     private readonly Settings settings;
@@ -25,6 +25,8 @@ internal sealed class MainForm : Form
     private readonly Icon? icon;
     private readonly NotifyIcon tray;
     private readonly System.Windows.Forms.Timer retry = new();
+    private readonly System.Windows.Forms.Timer goodbye = new();
+    private readonly Look look;
     private readonly Panel pageHost = new() { Dock = DockStyle.Fill, Name = "pagehost" };
     private readonly TableLayoutPanel message = new() { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(32), AutoScroll = true, Name = "message" };
     private readonly Label sentence = new() { AutoSize = true, Name = "sentence", Margin = new Padding(0, 0, 0, 12) };
@@ -33,13 +35,16 @@ internal sealed class MainForm : Form
     private readonly Button first = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 6, 10, 6) };
     private readonly Button other = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 6, 10, 6) };
     private readonly Label third = new() { AutoSize = true, Name = "third", Margin = new Padding(0, 0, 0, 4) };
-    private readonly Label fourth = new() { AutoSize = true, Name = "fourth", Margin = new Padding(0, 0, 0, 12) };
+    private readonly LinkLabel fourth = new() { AutoSize = true, Name = "fourth", Margin = new Padding(0, 0, 0, 12) };
     private readonly TextBox detailsBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, MinimumSize = new Size(480, 280), Visible = false, Name = "detailsbox" };
     private readonly ToolStripMenuItem leavePractice = new() { Name = "leavepractice" };
 
     private Server? server;
     private int generation;
     private Asked asked;
+    private long askedAt;
+    private bool asking;
+    private ServerEvent? held;
     private Screen screen;
     private bool practice;
     private bool windowClosed;
@@ -70,7 +75,9 @@ internal sealed class MainForm : Form
         tray = new NotifyIcon { Icon = icon ?? SystemIcons.Application, Text = words.Text("shell", "tray", "working"), Visible = false };
         tray.MouseClick += (_, _) => ShowAgain();
         tray.BalloonTipClicked += (_, _) => ShowAgain();
-        retry.Tick += (_, _) => { retry.Stop(); if (server == null && !exiting) { StartServer(false); } };
+        // P1: the tries are silent. The sentence about the earlier Stamp stays until the page or another answer comes.
+        retry.Tick += (_, _) => { retry.Stop(); if (server == null && !exiting) { StartServer(!Twin.On); } };
+        goodbye.Tick += (_, _) => { goodbye.Stop(); ExitApp(); };
 
         var menu = new MenuStrip { Name = "menu" };
         var top = new ToolStripMenuItem(words.Text("shell", "menu", "top")) { Name = "menutop" };
@@ -83,7 +90,15 @@ internal sealed class MainForm : Form
         menu.Items.Add(top);
         MainMenuStrip = menu;
 
-        sentence.Font = new Font(Font.FontFamily, Font.Size * 1.6f);
+        // The plain screens look like the page: its ground, its text sizes, its main button (data/ui.json shell.look).
+        look = new Look(words);
+        look.Paint(message);
+        foreach (var l in new Label[] { second, third, fourth }) { l.Font = look.TextFont; }
+        sentence.Font = look.SentenceFont;
+        look.Dress(first, true); look.Dress(other, false);
+        if (!look.Plain) { fourth.LinkColor = look.Accent; fourth.ActiveLinkColor = look.Accent; fourth.VisitedLinkColor = look.Accent; }
+        // P2: the README's address is a link. It opens in the normal browser, https only, and the address is data's.
+        fourth.LinkClicked += (_, _) => Later(() => OpenAddress(words.Text("shell", "start", "readme")));
         first.Click += (_, _) => Later(FirstButton);
         other.Click += (_, _) => Later(OtherButton);
         buttons.Controls.Add(first); buttons.Controls.Add(other);
@@ -105,6 +120,14 @@ internal sealed class MainForm : Form
         // B2: with no values file known, the plain window with two buttons.
         if (settings.Values is { Length: > 0 } path && File.Exists(path)) { StartServer(false); } else { Show(Screen.Start); }
         Log.Write("window shown");
+        Log.Write("look: " + look.ReadBack(message, sentence, first, other));
+    }
+
+    /// <summary>Data's word for close goes to the server; the app remembers why it waits for the answer, and since when.</summary>
+    private void SendClose(Asked why)
+    {
+        asked = why; askedAt = Environment.TickCount64;
+        server?.Send(words.Text("app", "lines", "close"));
     }
 
     private void StartServer(bool silent)
@@ -169,25 +192,22 @@ internal sealed class MainForm : Form
                     // B2: refused while something runs. Nothing has changed: the server went on.
                     chosenValues = null;
                     Log.Write("refused while something runs");
-                    Later(() => Choice.Ask(this, Text, words.Text("messages", "busy"), [words.Text("shell", "menu", "ok")], icon));
+                    Later(() => Choice.Ask(this, Text, words.Text("messages", "busy"), [words.Text("shell", "menu", "ok")], icon, look));
                 }
                 else if (why == Asked.Shutdown) { shutdownSentence = ServerLines.Field(e.Json, "sentence"); }
                 shutdownAnswerLate = false;   // something does run: asking Windows to wait was right
                 break;
             case LineKind.Question:
                 // With the window open the page shows the question. With it closed: its sentence once, and a click brings the window back.
-                if (windowClosed) { Notice(ServerLines.Field(e.Json, "sentence")); Log.Write("notice: question"); }
+                // F1: while the window asks whether it may close, the line is kept for the answer.
+                if (asking) { if (!Twin.On) { held = e; } }
+                else if (windowClosed) { NoticeQuestion(e.Json); }
                 break;
             case LineKind.Ended:
                 if (asked != Asked.Nothing) { break; }   // it belongs to our own close: a question got its "no", or a sign-in was ended
                 Unblock();
-                if (windowClosed)
-                {
-                    Notice(ServerLines.Field(e.Json, "sentence"));
-                    Log.Write("notice: ended " + Log.Plain(ServerLines.Field(e.Json, "result")));
-                    asked = Asked.Notice;
-                    server?.Send(words.Text("app", "lines", "close"));
-                }
+                if (asking) { if (!Twin.On) { held = e; } }
+                else if (windowClosed) { NoticeEnded(e.Json); }
                 break;
             case LineKind.Refused:
                 refusedName = Log.Plain(ServerLines.Field(e.Json, "name"));
@@ -197,6 +217,20 @@ internal sealed class MainForm : Form
                 ServerEnded();
                 break;
         }
+    }
+
+    /// <summary>A run has ended with the window closed: its sentence once, then the app's own close.</summary>
+    private void NoticeEnded(JsonElement? ended)
+    {
+        Notice(ServerLines.Field(ended, "sentence"));
+        Log.Write("notice: ended " + Log.Plain(ServerLines.Field(ended, "result")));
+        SendClose(Asked.Notice);
+    }
+
+    private void NoticeQuestion(JsonElement? question)
+    {
+        Notice(ServerLines.Field(question, "sentence"));
+        Log.Write("notice: question");
     }
 
     private void ServerEnded()
@@ -224,10 +258,15 @@ internal sealed class MainForm : Form
         switch (why)
         {
             case Asked.Close:
-                ExitApp(0);
+                ExitApp();
                 break;
             case Asked.Notice:
-                ExitApp(Math.Max(0, words.Number(8, "shell", "notice_seconds")) * 1000);
+                // F3: the sentence about the run's end stays readable for a while, and for that while a click on it, on
+                // the icon or a second start still brings the window back (ShowAgain). Only then the app ends.
+                if (!windowClosed) { StartServer(false); break; }   // the person came back before the server had stopped
+                goodbye.Interval = Math.Max(1, words.Number(8, "shell", "notice_seconds")) * 1000;
+                goodbye.Start();
+                Log.Write("the app ends after the sentence");
                 break;
             case Asked.Values:
                 UseChosenValues();
@@ -241,7 +280,7 @@ internal sealed class MainForm : Form
                 break;
             default:
                 // B3: the server ended by itself. The window says so and does not close.
-                if (windowClosed) { windowClosed = false; tray.Visible = false; Show(); }
+                if (windowClosed) { Reveal(); }
                 Show(Screen.Ended);
                 break;
         }
@@ -286,6 +325,11 @@ internal sealed class MainForm : Form
                 sentence.Text = words.Text("shell", "no_webview", "sentence");
                 Button(first, "download", words.Text("shell", "no_webview", "button"));
                 break;
+            case Screen.NoPage:
+                // S2: WebView2 is there and did not start. That is another sentence, and the way on is to try again.
+                sentence.Text = words.Text("shell", "no_page", "sentence");
+                Button(first, "again", words.Text("shell", "no_page", "again"));
+                break;
         }
         message.BringToFront();
         Log.Write("screen: " + which.ToString().ToLowerInvariant());
@@ -307,6 +351,10 @@ internal sealed class MainForm : Form
                 break;
             case Screen.NoWebView:
                 OpenAddress(words.Text("shell", "no_webview", "address"));
+                break;
+            case Screen.NoPage:
+                if (server == null) { StartServer(false); }
+                else if (asked == Asked.Nothing) { Show(Screen.Starting); server.Send(""); }   // a new one-time address, and WebView2 once more
                 break;
         }
     }
@@ -333,7 +381,7 @@ internal sealed class MainForm : Form
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) { return; }
         Native.AllowSetForegroundWindow(Native.AsfwAny);
         try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
-        catch (System.ComponentModel.Win32Exception) { Log.Write("the download page did not open"); }
+        catch (System.ComponentModel.Win32Exception) { Log.Write("the address did not open"); }
     }
 
     // ---- the menu (B2) -------------------------------------------------------------------------------------------------
@@ -347,8 +395,7 @@ internal sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) { Log.Write("no file chosen"); return; }
         chosenValues = dialog.FileName;
         if (server == null) { retry.Stop(); UseChosenValues(); return; }
-        asked = Asked.Values;
-        server.Send(words.Text("app", "lines", "close"));
+        SendClose(Asked.Values);
     }
 
     private void UseChosenValues()
@@ -365,8 +412,7 @@ internal sealed class MainForm : Form
     {
         if (!practice || asked != Asked.Nothing) { return; }
         if (server == null) { practice = false; leavePractice.Visible = false; Show(Screen.Start); return; }
-        asked = Asked.LeavePractice;
-        server.Send(words.Text("app", "lines", "close"));
+        SendClose(Asked.LeavePractice);
     }
 
     // ---- closing the window (B6) -----------------------------------------------------------------------------------
@@ -377,13 +423,19 @@ internal sealed class MainForm : Form
         if (!exiting && e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.ApplicationExitCall)
         {
             e.Cancel = true;
-            if (server == null) { ExitApp(0); }
+            if (server == null) { ExitApp(); }
             else if (asked == Asked.Nothing)
             {
                 // Nothing running: the server stops and the app ends. Something running: "running" comes back with the words.
-                asked = Asked.Close;
-                server.Send(words.Text("app", "lines", "close"));
+                SendClose(Asked.Close);
                 Log.Write("close asked");
+            }
+            else if (!Twin.On && Environment.TickCount64 - askedAt >= Math.Max(1, words.Number(10, "shell", "close_wait_seconds")) * 1000L)
+            {
+                // S1: the server has not answered the app's close for that long. The window must not stay for ever: the app
+                // ends, and the server, whose owner is then gone, finishes what it does by itself.
+                Log.Write("close: the server did not answer, the app ends");
+                ExitApp();
             }
         }
         base.OnFormClosing(e);
@@ -392,25 +444,49 @@ internal sealed class MainForm : Form
     private void AskClose(JsonElement? running)
     {
         Log.Write("something runs: the window asks");
-        var answer = Choice.Ask(this, Text, ServerLines.Field(running, "sentence"), [ServerLines.Field(running, "keep"), ServerLines.Field(running, "leave")], icon);
+        // F1: the server writes "ended" and "question" once. One that comes while this question stands is kept (Take).
+        asking = true; held = null;
+        int answer;
+        try { answer = Choice.Ask(this, Text, ServerLines.Field(running, "sentence"), [ServerLines.Field(running, "keep"), ServerLines.Field(running, "leave")], icon, look); }
+        finally { asking = false; }
+        var seen = held; held = null;
         if (answer != 1) { Log.Write("window kept"); return; }
+        // O2: the server may have ended while the question stood. Then nothing goes on, and the window stays to say so.
+        if (!Twin.On && (server == null || server.HasEnded)) { Log.Write("window kept: the server has ended"); return; }
         // The work goes on. The icon near the clock says so; a click brings the window back.
         windowClosed = true;
         tray.Visible = true;
         Hide();
         Log.Write("window closed, the work goes on");
+        // What a closed window does with the line that came meanwhile. No second close to find out: a waiting question
+        // would get its "no".
+        if (seen is { Kind: LineKind.Ended } e) { NoticeEnded(e.Json); }
+        else if (seen is { Kind: LineKind.Question } q) { NoticeQuestion(q.Json); }
+    }
+
+    /// <summary>The closed window is there again, with a new one-time address when the server can give one.</summary>
+    private void Reveal()
+    {
+        windowClosed = false;
+        tray.Visible = false;
+        Show();
+        if (server != null && asked == Asked.Nothing) { server.Send(""); }
     }
 
     public void ShowAgain()
     {
         if (exiting) { return; }
-        if (windowClosed)
+        if (goodbye.Enabled && !Twin.On)
         {
-            windowClosed = false;
-            tray.Visible = false;
-            Show();
-            if (server != null && asked == Asked.Nothing) { server.Send(""); }   // a new one-time address
+            // F3: the run has ended, its sentence is still there, and the person wants to see what happened: the app does
+            // not end, and the server starts again with the window.
+            goodbye.Stop();
+            Log.Write("the end is cancelled, the server starts again");
+            Reveal();
+            StartServer(false);
         }
+        else if (goodbye.Enabled) { return; }
+        else if (windowClosed) { Reveal(); }
         if (WindowState == FormWindowState.Minimized) { WindowState = FormWindowState.Normal; }
         Activate();
         Native.SetForegroundWindow(Handle);
@@ -424,14 +500,13 @@ internal sealed class MainForm : Form
         tray.ShowBalloonTip(Math.Max(1, words.Number(8, "shell", "notice_seconds")) * 1000, Text, text, ToolTipIcon.None);
     }
 
-    private async void ExitApp(int afterMilliseconds)
+    private async void ExitApp()
     {
         if (exiting) { return; }
         exiting = true;
-        retry.Stop();
+        retry.Stop(); goodbye.Stop();
         SavePlace();
         Hide();
-        if (afterMilliseconds > 0) { await Task.Delay(afterMilliseconds); }   // the sentence about the run's end stays readable
         await CloseView();
         tray.Visible = false;
         tray.Dispose();
@@ -442,7 +517,8 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == Native.WmQueryEndSession && !Twin.On) { m.Result = MayEndSession() ? 1 : 0; return; }
+        // The twin leaves the question to Windows while its window is open, and answers it without the window when it is closed.
+        if (m.Msg == Native.WmQueryEndSession && (!Twin.On || windowClosed)) { m.Result = MayEndSession() ? 1 : 0; return; }
         if (m.Msg == Native.WmEndSession && !Twin.On) { SessionEnd(m.WParam != IntPtr.Zero); m.Result = IntPtr.Zero; return; }
         base.WndProc(ref m);
     }
@@ -451,13 +527,17 @@ internal sealed class MainForm : Form
     {
         if (server == null) { return true; }
         // The same question as for a closed window, and the answer is needed before this message returns.
-        asked = Asked.Shutdown; shutdownSentence = null;
-        server.Send(words.Text("app", "lines", "close"));
+        shutdownSentence = null;
+        SendClose(Asked.Shutdown);
         var until = Environment.TickCount64 + Math.Max(500, words.Number(3000, "shell", "shutdown_wait_ms"));
         while (Environment.TickCount64 < until && shutdownSentence == null && server != null) { Drain(); Thread.Sleep(20); }
         if (server == null) { Log.Write("shutdown: nothing runs, allowed"); return true; }
         if (asked == Asked.Shutdown) { asked = Asked.Nothing; shutdownAnswerLate = true; }
         // Something runs (or the server did not say in time): ask Windows to wait, with the server's sentence as the reason.
+        // O1: Windows lets only a program with a visible window hold a shutdown back; one without is ended at this answer.
+        // So a closed window is shown first. "The system does not allow console applications or applications without a
+        // visible window to cancel shutdown": https://learn.microsoft.com/windows/win32/shutdown/shutdown-changes-for-windows-vista
+        if (windowClosed && !Twin.On) { Reveal(); Log.Write("shutdown: the closed window is shown"); }
         var reason = shutdownSentence is { Length: > 0 } s ? s : words.Text("app", "close", "sentence");
         blocksShutdown = Native.ShutdownBlockReasonCreate(Handle, reason);
         Log.Write("shutdown: something runs, Windows is asked to wait");
@@ -502,10 +582,11 @@ internal sealed class MainForm : Form
         }
         catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
+            // S2: only WebView2RuntimeNotFoundException means that this PC does not have it.
             creating = null;
             Log.Write("webview2 did not start: " + e.GetType().Name);
             details.Add(e.GetType().Name);
-            Show(Screen.NoWebView);
+            Show(Twin.On ? Screen.NoWebView : Screen.NoPage);
             return;
         }
         if (nextAddress is { } go && view?.CoreWebView2 is { } core)
@@ -528,7 +609,8 @@ internal sealed class MainForm : Form
         options.IsInPrivateModeEnabled = !Twin.On;
         var control = new WebView2 { Dock = DockStyle.Fill, Name = "page" };
         pageHost.Controls.Add(control);
-        await control.EnsureCoreWebView2Async(made, options);
+        try { await control.EnsureCoreWebView2Async(made, options); }
+        catch { pageHost.Controls.Remove(control); control.Dispose(); throw; }   // nothing half made stays for the next try
         var core = control.CoreWebView2;
         if (!Twin.On) { WebRules.Apply(core, () => origin); }
         core.ProcessFailed += (_, a) =>

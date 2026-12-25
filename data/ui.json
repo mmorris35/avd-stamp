@@ -375,7 +375,7 @@
     "server_lock": "server.lock"
   },
   "shell": {
-    "comment": "The Windows app (app/): one window around this page. It starts ui.ps1 -App as a hidden child, shows the page and decides nothing about a run. These are the words it needs before the server answers or after the server has gone; every other word it shows is one of the server's lines (app). start: the first window, with no values file known. setup_line and readme: what a real desktop needs that the app can't do yet. dialog: Windows' own file dialog. menu: the window's menu; while something runs, both entries are refused with messages.busy. starting: while the server starts. ended: the server ended by itself; details are shown only on a click, under details_caution. earlier: the server refused ui-already-running, so an earlier Stamp is still finishing a run; the app tries again every retry_seconds. no_webview: the Microsoft Edge WebView2 Runtime is missing; address is Microsoft's download page. tray: the icon near the clock while the window is closed and the work goes on. notice_seconds: how long the icon stays after the sentence about the run's end. shutdown_wait_ms: how long the app waits for the server's answer when Windows asks whether it may sign out. size: the window's first width and height. keep_lines: how many of the server's lines for people are kept for the details.",
+    "comment": "The Windows app (app/): one window around this page. It starts ui.ps1 -App as a hidden child, shows the page and decides nothing about a run. These are the words it needs before the server answers or after the server has gone; every other word it shows is one of the server's lines (app). start: the first window, with no values file known. setup_line and readme: what a real desktop needs that the app can't do yet. dialog: Windows' own file dialog. menu: the window's menu; while something runs, both entries are refused with messages.busy. starting: while the server starts. ended: the server ended by itself; details are shown only on a click, under details_caution. earlier: the server refused ui-already-running, so an earlier Stamp is still finishing a run; the app tries again every retry_seconds. no_webview: the Microsoft Edge WebView2 Runtime is missing; address is Microsoft's download page. tray: the icon near the clock while the window is closed and the work goes on. notice_seconds: how long the icon stays after the sentence about the run's end. shutdown_wait_ms: how long the app waits for the server's answer when Windows asks whether it may sign out. size: the window's first width and height. keep_lines: how many of the server's lines for people are kept for the details. no_page: WebView2 is there and did not start; again asks for a new address and tries once more. close_wait_seconds: after this long without the server's answer to close, closing the window once more ends the app, and the server finishes by itself. last_lines_seconds: how long the app waits for the server's last lines after the server's process has ended. look: how the plain windows and the app's questions look, like the page (ui/ui.css): font, the text sizes in the page's pixels (text_px is the page's normal text, sentence_px the large sentence, button_px the buttons), ground and ink, and accent with accent_ink for the main button, which is filled; the other buttons have the accent as border and text. With Windows' high contrast on, the colours are Windows' own.",
     "start": {
       "sentence": "Stamp builds and runs your desktop in Azure.",
       "practice": "Look around in practice mode",
@@ -398,11 +398,24 @@
       "button": "Open Microsoft's download page",
       "address": "https://developer.microsoft.com/microsoft-edge/webview2/"
     },
+    "no_page": { "sentence": "Stamp could not open its page.", "again": "Start again" },
     "tray": { "working": "Stamp is working. Click to open the window." },
     "notice_seconds": 8,
     "shutdown_wait_ms": 4500,
+    "close_wait_seconds": 10,
+    "last_lines_seconds": 2,
     "size": [1180, 940],
-    "keep_lines": 400
+    "keep_lines": 400,
+    "look": {
+      "font": "Segoe UI",
+      "text_px": 18,
+      "sentence_px": 26,
+      "button_px": 18,
+      "ground": "#ffffff",
+      "ink": "#16202e",
+      "accent": "#1f5fbf",
+      "accent_ink": "#ffffff"
+    }
   },
   "update": {
     "comment": "The daily look for a new version. The server starts the action new-version (stamp.ps1 new-version, a quiet run like a timed read) when nothing else runs; the verb asks at most once a day and writes what it saw into the state folder (data/live-clients.json releases). The server waits first_after_seconds after its start, so that the page's first read of the desktop is not held up, and tries again no sooner than retry_minutes after a try. Only the tag of the answer is used, only when it matches tag_pattern (three numbers) and is higher than data/version.json; the line shows those three numbers and nothing else of the answer. The button opens release_page from data/live-clients.json releases in the normal browser, never an address from the answer. No answer: no line. Switch it off with values_key set to false in the values file. practice: whether practice mode looks (it does not: practice mode needs no network).",
@@ -485,6 +498,7 @@
       "terraform-state-locked": { "message": "The stamp's records are locked by another run.", "next": "If a run is still going, let it finish. If the last run was killed, see the log for the lock to release." },
       "terraform-missing": { "message": "Terraform is not installed on this PC.", "next": "Install the version the README names." },
       "terraform-version": { "message": "The Terraform on this PC is not the version the stamp needs.", "next": "Install the version the README names." },
+      "state-dir-not-full": { "message": "The values file names the state folder without its whole path.", "next": "Write the whole path of the state folder into the values file, then start again." },
       "ui-already-running": { "message": "An earlier Stamp is still working with these records.", "next": "Wait for it to finish. Stamp tries again by itself." },
       "signin-not-finished": { "message": "The sign-in was not finished in time, so it was ended. Nothing was changed.", "next": "Sign in again when you are ready.", "action": "signin", "label": "Sign in" },
       "state-run-in-progress": { "message": "Another run is using the stamp's records.", "next": "Wait for it to finish, then try again." },

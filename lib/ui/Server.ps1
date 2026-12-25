@@ -47,7 +47,7 @@ function New-UiSession {
     $port = Get-FreeLoopbackPort
     $u = (Get-UiData).update
     return @{
-        values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; run_dir = (Join-Path $stateDir 'ui')
+        values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; state_dir_given = [string] $values['state_dir']; run_dir = (Join-Path $stateDir 'ui')
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
         signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
@@ -1020,6 +1020,9 @@ function Start-UiServer {
     param([Parameter(Mandatory)] $Session, [switch] $NoBrowser, [switch] $App)
     $d = Get-UiData
     $Session.app = [bool] $App
+    # A program that owns the server starts it in a folder of its own, and the verbs run in the repository's folder: a
+    # state_dir that is no whole path would be two different folders. So it is refused before any folder is made.
+    if ($App -and -not [System.IO.Path]::IsPathFullyQualified([string] $Session.state_dir_given)) { throw (New-Refusal 'state-dir-not-full' 'refused: the values file names state_dir without its whole path; under -App it must be a full path') }
     Lock-UiServer -Session $Session
     $opened = Open-LoopbackListener -First $Session.port
     $listener = $opened.listener

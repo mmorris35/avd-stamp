@@ -4,7 +4,8 @@
 # or around a stand-in server that speaks the server's lines and serves a page of the test's own. The window, its buttons
 # and the page inside are driven through Windows' UI Automation. The twin is the same program built with StampTwin=true
 # (app/Twin.cs): without the lines under test. No tenant, no sign-in, and nothing here reaches the network but the build's
-# package restore. Pictures (practice mode and stand-in pages only) go to a folder outside the repo.
+# package restore. Pictures go to a folder outside the repo and are taken by ONE function, Save-AppPicture, which refuses
+# a page without the practice banner (named exceptions: the plain windows and the stand-in page).
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:Data = Get-StampData 'ui'
@@ -223,22 +224,52 @@ BeforeAll {
         $null = Wait-PageSentence -App $App -Text ([string] $s.building.sentence)
     }
     function Save-AppPicture {
-        # A picture of the app's window as the screen shows it. Practice mode and stand-in pages only; never into the repo.
+        # F2. The ONE way a picture is taken; an uploaded picture is public. Never into the repo. It is refused unless
+        # 1. the page shows the practice banner. Named exceptions: the plain windows (no page is shown) and the stand-in page;
+        # 2. the window in front belongs to the app, so no other window lies on top.
+        # What is copied is the window's visible frame (DWMWA_EXTENDED_FRAME_BOUNDS), not its rectangle with the invisible
+        # border, at whose edge the window behind would show.
+        # https://learn.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
         param($App, [string] $Name)
-        $null = New-Item -ItemType Directory -Path $Pictures -Force
+        $exceptions = @{ '1-first-start' = 'plain'; '6-server-ended-details' = 'plain'; '7-stand-in-page' = 'stand-in' }
+        $kind = $(if ($exceptions.ContainsKey($Name)) { $exceptions[$Name] } else { 'practice' })
         $w = Get-AppWindow -App $App
-        $r = $w.Current.BoundingRectangle
-        $bitmap = [System.Drawing.Bitmap]::new([int] $r.Width, [int] $r.Height)
+        if ($kind -ceq 'practice') {
+            if ($null -eq (Find-AppElement -App $App -Name ([string] $Data.practice.banner) -Optional)) { throw "no picture '$Name': the page does not show the practice banner" }
+        } elseif ($kind -ceq 'plain') {
+            # No page at all: neither the place of the page, nor WebView2, nor a document inside it.
+            $document = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+            if ($null -ne $w.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $document)) { throw "no picture '$Name': a page is shown, and this name is for a plain window" }
+            foreach ($id in 'page', 'pagehost') { if ($null -ne (Find-AppElement -App $App -Id $id -Optional)) { throw "no picture '$Name': a page is shown, and this name is for a plain window" } }
+        } else {
+            $e = Find-AppElement -App $App -Id 'sentence' -Optional
+            if ($null -eq $e -or [string] $e.Current.Name -cne 'stand-in page') { throw "no picture '$Name': this is not the stand-in page" }
+        }
+        $until = [datetime]::UtcNow.AddSeconds(10); $owner = [uint32] 0
+        do {
+            $null = [StampTest.Win]::GetWindowThreadProcessId([StampTest.Win]::GetForegroundWindow(), [ref] $owner)
+            if ([int] $owner -eq [int] $App.Id) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([datetime]::UtcNow -lt $until)
+        if ([int] $owner -ne [int] $App.Id) { throw "no picture '$Name': the window in front does not belong to the app" }
+        $r = [StampTest.Win+RECT]::new()
+        $hr = [StampTest.Win]::DwmGetWindowAttribute([IntPtr] [int] $w.Current.NativeWindowHandle, 9, [ref] $r, 16)
+        if ($hr -ne 0 -or $r.Right -le $r.Left -or $r.Bottom -le $r.Top) { throw "no picture '$Name': the window's visible frame is not known" }
+        $null = New-Item -ItemType Directory -Path $Pictures -Force
+        $bitmap = [System.Drawing.Bitmap]::new($r.Right - $r.Left, $r.Bottom - $r.Top)
         $g = [System.Drawing.Graphics]::FromImage($bitmap)
-        try { $g.CopyFromScreen([int] $r.X, [int] $r.Y, 0, 0, $bitmap.Size); $bitmap.Save((Join-Path $Pictures "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png) } finally { $g.Dispose(); $bitmap.Dispose() }
+        try { $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bitmap.Size); $bitmap.Save((Join-Path $Pictures "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png) } finally { $g.Dispose(); $bitmap.Dispose() }
     }
     function Get-AppHandle { param($App) return [IntPtr] [int] (Get-AppWindow -App $App).Current.NativeWindowHandle }
+    function Test-WindowVisible { param([IntPtr] $Handle) return [bool] [StampTest.Win]::IsWindowVisible($Handle) }
+    function Send-StandIn { param($StandIn, [string] $What) Set-Content -LiteralPath (Join-Path $StandIn.Out $What) -Value 'go' }
     function Close-AppWindow { param($App) $null = [StampTest.Win]::PostMessage((Get-AppHandle -App $App), 0x0112, [IntPtr] 0xF060, [IntPtr]::Zero) }   # WM_SYSCOMMAND with SC_CLOSE: what the window's own X sends
     function Send-AppMessage {
         # A message Windows itself would send (0x0011: may the session end? 0x0016: it ends, or it does not). Returns the window's answer.
-        param($App, [int] $Message, [int] $W = 0)
+        param($App, [int] $Message, [int] $W = 0, [IntPtr] $Handle = [IntPtr]::Zero)   # -Handle: a window that is closed (hidden) now
         $answer = [IntPtr]::Zero
-        $sent = [StampTest.Win]::SendMessageTimeout((Get-AppHandle -App $App), [uint32] $Message, [IntPtr] $W, [IntPtr]::Zero, 0, 20000, [ref] $answer)
+        if ($Handle -eq [IntPtr]::Zero) { $Handle = Get-AppHandle -App $App }
+        $sent = [StampTest.Win]::SendMessageTimeout($Handle, [uint32] $Message, [IntPtr] $W, [IntPtr]::Zero, 0, 20000, [ref] $answer)
         if ($sent -eq [IntPtr]::Zero) { throw 'the window did not answer the message' }
         return [int] $answer
     }
@@ -250,7 +281,7 @@ BeforeAll {
         foreach ($d in (Join-Path $dir 'data'), (Join-Path $dir 'ui'), $out) { $null = New-Item -ItemType Directory -Path $d -Force }
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'data' 'ui.json') -Destination (Join-Path $dir 'data' 'ui.json')
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'ui' 'icon.png') -Destination (Join-Path $dir 'ui' 'icon.png')
-        $all = @{ out = $out; page = 'plain'; refuse_first = 0; exit_after_ms = 0 }
+        $all = @{ out = $out; page = 'plain'; refuse_first = 0; refuse_name = 'ui-already-running'; exit_after_ms = 0; on_close = 'stop'; child_seconds = 0 }
         foreach ($k in @($Config.Keys)) { $all[$k] = $Config[$k] }
         $all | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'standin.json')
         Set-Content -LiteralPath (Join-Path $dir 'ui.ps1') -Value $StandInServer
@@ -267,6 +298,10 @@ BeforeAll {
 
     # The stand-in server: the lines of ui.ps1 -App (an address alone on a line; an empty line asks for a new one; 'close'
     # ends it), one page, and a second port that notes every request that should never arrive.
+    # on_close 'running': a run is in progress, so close is answered with the line 'running' until the run has ended;
+    # 'hang': close is never answered. A file in 'out' makes it act once: go-ended (the run ends: the line 'ended'),
+    # go-question (the line 'question'), go-exit (it ends by itself). child_seconds: it starts a program below itself, with
+    # nothing redirected, that lives that long: such a program inherits the server's output pipe.
     $script:StandInServer = @'
 param([switch] $App, [string] $Values, [switch] $Offline)
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'standin.json') -Raw | ConvertFrom-Json
@@ -275,7 +310,14 @@ function Say([string] $t) { [Console]::Out.WriteLine($t); [Console]::Out.Flush()
 function Note([string] $t) { [System.IO.File]::AppendAllText((Join-Path $out 'did.txt'), "$t`n") }
 Note ("start:" + $(if ($Offline) { 'practice' } elseif ($Values) { 'values' } else { 'none' }))
 $starts = @(Get-Content -LiteralPath (Join-Path $out 'did.txt') | Where-Object { $_ -like 'start:*' }).Count
-if ($starts -le [int] $cfg.refuse_first) { Say 'refused {"name":"ui-already-running"}'; exit 2 }
+if ($starts -le [int] $cfg.refuse_first) { Say ('refused ' + (@{ name = [string] $cfg.refuse_name } | ConvertTo-Json -Compress)); exit 2 }
+$ui = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'data' 'ui.json') -Raw | ConvertFrom-Json
+$busy = ([string] $cfg.on_close -ceq 'running')
+if ([int] $cfg.child_seconds -gt 0) {
+    $ci = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path); $ci.UseShellExecute = $false; $ci.CreateNoWindow = $true
+    foreach ($a in '-NoProfile', '-NonInteractive', '-Command', "Start-Sleep -Seconds $([int] $cfg.child_seconds)") { $ci.ArgumentList.Add($a) }
+    Note ("child:" + [System.Diagnostics.Process]::Start($ci).Id)
+}
 function Get-FreePort { $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0); $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); return $p }
 $port = Get-FreePort; $other = Get-FreePort
 $listener = [System.Net.HttpListener]::new(); $listener.Prefixes.Add("http://127.0.0.1:$port/"); $listener.Prefixes.Add("http://127.0.0.1:$other/"); $listener.Start()
@@ -315,7 +357,12 @@ while ($true) {
     if ($line.Wait(15)) {
         $text = $line.Result
         if ($null -eq $text) { Note 'input-ended'; break }
-        if ($text -ceq 'close') { Note 'close'; break }
+        if ($text -ceq 'close') {
+            Note 'close'
+            if ([string] $cfg.on_close -ceq 'hang') { Note 'close-not-answered' }
+            elseif ($busy) { Say ('running ' + ([ordered]@{ action = 'apply'; sentence = [string] $ui.app.close.sentence; keep = [string] $ui.app.close.keep; leave = [string] $ui.app.close.leave } | ConvertTo-Json -Compress)); Note 'said-running' }
+            else { break }
+        }
         if ($text -ceq '') { Note 'new-address'; Say "http://127.0.0.1:$port/?t=again" }
         $line = $stdin.ReadLineAsync()
     }
@@ -338,6 +385,14 @@ while ($true) {
         $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path); $si.UseShellExecute = $false; $si.CreateNoWindow = $true
         foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'window.ps1'), '-Out', (Join-Path $out 'window.txt')) { $si.ArgumentList.Add($a) }
         $null = [System.Diagnostics.Process]::Start($si)
+    }
+    foreach ($go in 'go-ended', 'go-question', 'go-exit') {
+        $file = Join-Path $out $go
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        Remove-Item -LiteralPath $file
+        if ($go -ceq 'go-ended') { $busy = $false; Say ('ended ' + ([ordered]@{ result = 'ok'; sentence = [string] $ui.app.ended.ok } | ConvertTo-Json -Compress)); Note 'said-ended' }
+        elseif ($go -ceq 'go-question') { Say ('question ' + (@{ sentence = [string] $ui.app.question } | ConvertTo-Json -Compress)); Note 'said-question' }
+        else { Note 'ends-by-itself'; exit 1 }
     }
     if ([int] $cfg.exit_after_ms -gt 0 -and ([datetime]::UtcNow - $began).TotalMilliseconds -gt [int] $cfg.exit_after_ms) { Note 'ends-by-itself'; exit 1 }
 }
@@ -370,6 +425,9 @@ $form.Add_Shown({
 [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+[DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT rect, int size);
 '@
         }
     }
@@ -390,11 +448,30 @@ Describe 'The app''s code and words (static)' {
         Test-UiWord -Root $Data -Path 'shell', 'ended', 'not_there' | Should -BeFalse
     }
     It 'the words the app needs before the server answers are one section of data/ui.json, and none says "secure", "compliant" or "certified"' {
-        foreach ($k in 'start', 'dialog', 'menu', 'starting', 'ended', 'earlier', 'no_webview', 'tray') { $Data.shell.ContainsKey($k) | Should -BeTrue -Because $k }
+        foreach ($k in 'start', 'dialog', 'menu', 'starting', 'ended', 'earlier', 'no_webview', 'no_page', 'tray', 'look') { $Data.shell.ContainsKey($k) | Should -BeTrue -Because $k }
         ($Data.shell | ConvertTo-Json -Depth 8) | Should -Not -Match '(?i)\bsecure\b|\bcompliant\b|\bcertified\b'
         [string] $Data.shell.ended.details_caution | Should -Match 'tenant names'
         [string] $Data.shell.start.readme | Should -Match '^https://github\.com/.+#readme$'
         [string] $Data.shell.no_webview.address | Should -Match '^https://developer\.microsoft\.com/'
+    }
+    It 'the look of the plain windows is data: white ground, text no smaller than the page''s, the sentence larger than the buttons, and no colour or size in the code' {
+        $l = $Data.shell.look
+        [string] $l.ground | Should -Be '#ffffff'
+        $css = Get-Content -LiteralPath (Join-Path $RepoRoot 'ui' 'ui.css') -Raw
+        $pageText = [int] [regex]::Match($css, '(?m)^\s*font-size: (\d+)px').Groups[1].Value
+        $pageText | Should -BeGreaterThan 0
+        foreach ($k in 'text_px', 'button_px', 'sentence_px') { [int] $l[$k] | Should -BeGreaterOrEqual $pageText -Because "$k is no smaller than the page's normal text" }
+        [int] $l.sentence_px | Should -BeGreaterThan ([int] $l.button_px)
+        # The page's own colours (ui/ui.css, the light theme), so the plain windows and the page are one look.
+        foreach ($pair in @(@('ink', 'ink'), @('accent', 'accent'), @('accent_ink', 'accent-ink'))) { [string] $l[$pair[0]] | Should -Be ([regex]::Match($css, "--$($pair[1]): (#[0-9a-f]{6});").Groups[1].Value) }
+        $code = (@(Get-AppCode) | ForEach-Object Text) -join "`n"
+        $code | Should -Not -Match '#[0-9a-fA-F]{6}\b|\bColor\.(?!FromArgb\(255, \(rgb >> 16\))[A-Z]' -Because 'no colour of ours stands in the code'
+        [regex]::Matches($code, 'new Font\(').Count | Should -Be 2 -Because 'the one place that makes a font from data''s size, and its fallback family'
+    }
+    It 'P2: the README''s address on the first window is a link that goes through the one function that opens an address (https only, from data)' {
+        $form = Get-Content -LiteralPath (Join-Path $AppDir 'MainForm.cs') -Raw
+        $form | Should -Match 'LinkLabel fourth'
+        $form | Should -Match 'fourth\.LinkClicked \+= \(_, _\) => Later\(\(\) => OpenAddress\(words\.Text\("shell", "start", "readme"\)\)\);'
     }
     It 'R1: the app starts ui.ps1 and nothing else: no verb, no Graph, no ARM, no Terraform, no HTTP client of its own' {
         $code = (@(Get-AppCode) | ForEach-Object Text) -join "`n"
@@ -456,6 +533,74 @@ Describe 'B7: there is no console, so every question a verb asks is one the page
     }
 }
 
+Describe 'O4: under -App a state folder without its whole path is refused before any folder is made' {
+    BeforeAll {
+        function Start-OwnedServer {
+            # ui.ps1 -App with a values file of the test's own, started in a folder of its own as the app starts it. No verb
+            # runs and nothing is looked up: the look for a new version is off, and the Azure CLI's folder is empty.
+            param([string] $Name, [string] $StateDir)
+            $dir = Join-Path $TestDrive $Name; $cwd = Join-Path $dir 'started-here'; $empty = Join-Path $dir 'no-azure'
+            foreach ($d in $cwd, $empty) { $null = New-Item -ItemType Directory -Path $d -Force }
+            $values = Join-Path $dir 'values.json'
+            @{ state_dir = $StateDir; check_for_new_version = $false } | ConvertTo-Json | Set-Content -LiteralPath $values
+            $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+            $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true; $si.CreateNoWindow = $true
+            $si.WorkingDirectory = $cwd
+            foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $RepoRoot 'ui.ps1'), '-App', '-Values', $values) { $si.ArgumentList.Add($a) }
+            foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+            $si.Environment['AZURE_CONFIG_DIR'] = $empty
+            $p = [System.Diagnostics.Process]::Start($si)
+            return [pscustomobject]@{ Process = $p; Cwd = $cwd; Dir = $dir; Errors = $p.StandardError.ReadToEndAsync() }
+        }
+        function Read-OwnedLines {
+            # The server's lines until one matches, the server ends, or the time is over.
+            param($Server, [string] $Until, [int] $Seconds = 90)
+            $lines = [System.Collections.Generic.List[string]]::new(); $deadline = [datetime]::UtcNow.AddSeconds($Seconds)
+            $pending = $Server.Process.StandardOutput.ReadLineAsync()
+            while ([datetime]::UtcNow -lt $deadline) {
+                if (-not $pending.Wait(200)) { continue }
+                if ($null -eq $pending.Result) { break }
+                $lines.Add([string] $pending.Result)
+                if ($pending.Result -match $Until) { break }
+                $pending = $Server.Process.StandardOutput.ReadLineAsync()
+            }
+            return , @($lines.ToArray())
+        }
+    }
+    It 'a relative state_dir is refused by name, with the row in data, and no folder is made' {
+        $server = Start-OwnedServer -Name 'relative' -StateDir 'state-here'
+        try {
+            $lines = Read-OwnedLines -Server $server -Until '^refused '
+            $server.Process.WaitForExit(60000) | Should -BeTrue -Because "the server refuses and ends. It wrote: $($lines -join ' | ')"
+            $server.Process.ExitCode | Should -Be 2
+            $lines | Should -Contain 'refused {"name":"state-dir-not-full"}'
+            @($lines | Where-Object { $_ -match '^http://' }) | Should -BeNullOrEmpty
+            Test-Path -LiteralPath (Join-Path $server.Cwd 'state-here') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $RepoRoot 'state-here') | Should -BeFalse
+            @(Get-ChildItem -LiteralPath $server.Cwd -Force).Count | Should -Be 0
+        } finally { if (-not $server.Process.HasExited) { $server.Process.Kill($true) } }
+        $row = $Data.refusals.known.'state-dir-not-full'
+        [string] $row.next | Should -Be 'Write the whole path of the state folder into the values file, then start again.'
+        [string] $row.message | Should -Not -BeNullOrEmpty
+    }
+    It 'twin: the same values file with the whole path starts, and plain ui.ps1 code is not asked for one' {
+        $state = Join-Path $TestDrive 'full' 'state'
+        $server = Start-OwnedServer -Name 'full' -StateDir $state
+        try {
+            $lines = Read-OwnedLines -Server $server -Until '^http://127\.0\.0\.1:\d+/\?t=\S+$'
+            @($lines | Where-Object { $_ -match '^http://127\.0\.0\.1:\d+/\?t=\S+$' }).Count | Should -Be 1 -Because "the server starts. It wrote: $($lines -join ' | ')"
+            Test-Path -LiteralPath (Join-Path $state 'ui') | Should -BeTrue
+            $server.Process.StandardInput.WriteLine('close'); $server.Process.StandardInput.Flush()
+            $server.Process.WaitForExit(60000) | Should -BeTrue
+            $server.Process.ExitCode | Should -Be 0
+        } finally { if (-not $server.Process.HasExited) { $server.Process.Kill($true) } }
+        # The check is under -App only: it stands in Start-UiServer behind that switch, and New-UiSession takes a relative path as before.
+        $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'ui' 'Server.ps1') -Raw
+        [regex]::Matches($text, "state-dir-not-full").Count | Should -Be 1
+        $text | Should -Match 'if \(\$App -and -not \[System\.IO\.Path\]::IsPathFullyQualified\('
+    }
+}
+
 Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
     BeforeAll {
         $script:LockBefore = (Get-FileHash -LiteralPath (Join-Path $AppDir 'packages.lock.json') -Algorithm SHA256).Hash
@@ -485,6 +630,9 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $null = Find-AppElement -App $app -Name ([string] $Data.shell.start.values)
         $null = Find-AppElement -App $app -Name ([string] $Data.shell.start.setup_line)
         $null = Find-AppElement -App $app -Name ([string] $Data.shell.start.readme)
+        # P2: the address is a link (it is not pressed here: that would open the test machine's browser).
+        $link = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, [string] $Data.shell.start.readme), [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Hyperlink))
+        (Get-AppWindow -App $app).FindFirst([System.Windows.Automation.TreeScope]::Subtree, $link) | Should -Not -BeNullOrEmpty -Because 'the address is a link'
         Get-AppLogCount -App $app -Pattern '^server started' | Should -Be 0
         Save-AppPicture -App $app -Name '1-first-start'
         Close-AppWindow -App $app
@@ -599,6 +747,9 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $server = Get-ServerId -App $app
         Close-AppWindow -App $app
         $null = Find-AppElement -App $app -Name ([string] $Data.app.close.sentence)
+        # The question has the page's look, and "Keep the window", the default, is the filled button.
+        $l = $Data.shell.look
+        $null = Wait-AppLog -App $app -Pattern ("^look: choice ground=$(([string] $l.ground).TrimStart('#')) .* main=$(([string] $l.accent).TrimStart('#'))/$(([string] $l.accent_ink).TrimStart('#')) second=$(([string] $l.ground).TrimStart('#'))/$(([string] $l.accent).TrimStart('#')) ")
         Save-AppPicture -App $app -Name '5-close-during-a-run'
         Push-AppElement -App $app -Name ([string] $Data.app.close.keep)
         $null = Wait-AppLog -App $app -Pattern '^window kept'
@@ -737,6 +888,14 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $null = Wait-AppLog -App $app -Pattern '^page loaded'
         Get-AppLogCount -App $app -Pattern '^screen: ended' | Should -Be 0
         Get-AppLogCount -App $app -Pattern '^refused: ui-already-running' | Should -Be 2
+        # P1: the tries are silent: the sentence does not change every three seconds.
+        Get-AppLogCount -App $app -Pattern '^screen: starting' | Should -Be 1
+        Stop-Apps
+        $standin = New-StandIn -Name 'earlier-twin' -Config @{ refuse_first = 2 }
+        $twin = Start-App -Kind twin -Stamp $standin.Dir
+        Push-AppElement -App $twin -Name ([string] $Data.shell.start.practice)
+        $null = Wait-AppLog -App $twin -Pattern '^page loaded'
+        Get-AppLogCount -App $twin -Pattern '^screen: starting' | Should -Be 3 -Because 'the twin says it again at every try'
     }
 
     It 'B2: a values file that the settings remember starts the server with it at once; one that is gone leads to the first window' {
@@ -786,6 +945,257 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         Get-AppLogCount -App $twin -Pattern '^refused: ' | Should -Be 0
     }
 
+    It 'F2 twin: a picture of a page without the practice banner is refused, and nothing is written' {
+        $standin = New-StandIn -Name 'no-banner'
+        $app = Start-App -Stamp $standin.Dir
+        Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+        $null = Wait-AppLog -App $app -Pattern '^page loaded'
+        $null = Find-AppElement -App $app -Id 'sentence'
+        { Save-AppPicture -App $app -Name 'x-no-banner' } | Should -Throw -ExpectedMessage '*practice banner*'
+        { Save-AppPicture -App $app -Name '1-first-start' } | Should -Throw -ExpectedMessage '*a page is shown*' -Because 'the exception for a plain window does not let a page through'
+        Test-Path -LiteralPath (Join-Path $Pictures 'x-no-banner.png') | Should -BeFalse
+    }
+
+    It 'the plain windows look like the page, and the colours and sizes are data''s: change data, and the window follows' {
+        $l = $Data.shell.look
+        $hex = { param([string] $c) $c.TrimStart('#') }
+        $app = Start-App
+        $line = Wait-AppLog -App $app -Pattern '^look: ground='
+        $line | Should -Be ("look: ground=$(& $hex $l.ground) ink=$(& $hex $l.ink) sentence=$([int] $l.sentence_px) button=$([int] $l.button_px) main=$(& $hex $l.accent)/$(& $hex $l.accent_ink) second=$(& $hex $l.ground)/$(& $hex $l.accent) highcontrast=False")
+        Stop-Apps
+        $standin = New-StandIn -Name 'look'
+        $file = Join-Path $standin.Dir 'data' 'ui.json'
+        $text = Get-Content -LiteralPath $file -Raw
+        $changed = $text.Replace('"ground": "#ffffff"', '"ground": "#fff0f0"').Replace('"accent": "#1f5fbf"', '"accent": "#205020"').Replace('"sentence_px": 26', '"sentence_px": 30')
+        $changed | Should -Not -Be $text
+        Set-Content -LiteralPath $file -Value $changed
+        $other = Start-App -Stamp $standin.Dir
+        (Wait-AppLog -App $other -Pattern '^look: ground=') | Should -Match '^look: ground=fff0f0 .* sentence=30 .* main=205020/ffffff second=fff0f0/205020 '
+    }
+
+    It 'O4: the refusal state-dir-not-full is shown on the screen "ended" in data''s words' {
+        $standin = New-StandIn -Name 'not-full' -Config @{ refuse_first = 1; refuse_name = 'state-dir-not-full' }
+        $app = Start-App -Stamp $standin.Dir
+        Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+        $null = Wait-AppLog -App $app -Pattern '^screen: ended'
+        $row = $Data.refusals.known.'state-dir-not-full'
+        $null = Find-AppElement -App $app -Name "$([string] $row.message) $([string] $row.next)"
+    }
+
+    It 'F1, O2: <what> while the window asks whether it may close, then "leave": <then> (twin: the window goes and nobody is told)' -ForEach @(
+        @{ what = 'the run ends'; go = 'go-ended'; said = '^said-ended$'; then = 'the app says how it ended, and ends' },
+        @{ what = 'the run asks something'; go = 'go-question'; said = '^said-question$'; then = 'the icon shows the question''s sentence' },
+        @{ what = 'the server ends'; go = 'go-exit'; said = '^ends-by-itself$'; then = 'the window stays and says that Stamp has stopped' }
+    ) {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "asks-$go-$kind" -Config @{ on_close = 'running' }
+            $app = Start-App -Kind $kind -Stamp $standin.Dir
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            Close-AppWindow -App $app
+            $null = Find-AppElement -App $app -Name ([string] $Data.app.close.sentence)
+            Send-StandIn -StandIn $standin -What $go
+            $null = Wait-StandInDid -StandIn $standin -Pattern $said
+            if ($go -ceq 'go-exit') { $null = Wait-AppLog -App $app -Pattern '^server ended' } else { Start-Sleep -Milliseconds 1500 }   # the line has arrived while the question stands
+            Push-AppElement -App $app -Name ([string] $Data.app.close.leave)
+            if ($go -ceq 'go-ended') {
+                $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+                if ($kind -ceq 'real') {
+                    $null = Wait-AppLog -App $app -Pattern '^notice: ended ok' -Seconds 30
+                    Wait-Gone -Id $app.Id -Seconds 60 | Should -BeTrue
+                    $app.Process.ExitCode | Should -Be 0
+                    @(Get-StandInDid -StandIn $standin | Where-Object { $_ -ceq 'close' }).Count | Should -Be 2 -Because 'the first close asked, the second followed the run''s end; none was sent to find out'
+                } else {
+                    Start-Sleep -Seconds 12
+                    Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 0
+                    Test-Alive -Id $app.Id | Should -BeTrue -Because 'the twin stays for ever, with nothing running'
+                    Get-AppWindow -App $app -Optional | Should -BeNullOrEmpty
+                }
+            } elseif ($go -ceq 'go-question') {
+                $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+                if ($kind -ceq 'real') { $null = Wait-AppLog -App $app -Pattern '^notice: question' -Seconds 30 }
+                else { Start-Sleep -Seconds 6; Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 0 }
+                Test-Alive -Id $app.Id | Should -BeTrue
+                @(Get-StandInDid -StandIn $standin | Where-Object { $_ -ceq 'close' }).Count | Should -Be 1 -Because 'a second close would answer the question with no'
+            } else {
+                if ($kind -ceq 'real') {
+                    $null = Wait-AppLog -App $app -Pattern '^window kept: the server has ended'
+                    Get-AppWindow -App $app -Optional | Should -Not -BeNullOrEmpty
+                    $null = Find-AppElement -App $app -Name ([string] $Data.shell.ended.sentence)
+                    Get-AppLogCount -App $app -Pattern '^window closed, the work goes on' | Should -Be 0
+                } else {
+                    $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+                    Start-Sleep -Seconds 2
+                    Get-AppWindow -App $app -Optional | Should -BeNullOrEmpty -Because 'the twin''s window goes, and there is no server any more'
+                }
+            }
+            Stop-Apps
+        }
+    }
+
+    It 'F3: a second start while the sentence about the run''s end stands brings the window back and starts the server again (twin: nothing happens, and the app ends)' {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "comes-back-$kind" -Config @{ on_close = 'running' }
+            $app = Start-App -Kind $kind -Stamp $standin.Dir
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            Close-AppWindow -App $app
+            Push-AppElement -App $app -Name ([string] $Data.app.close.leave)
+            $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+            Send-StandIn -StandIn $standin -What 'go-ended'
+            $null = Wait-AppLog -App $app -Pattern '^notice: ended ok'
+            $null = Wait-AppLog -App $app -Pattern '^the app ends after the sentence'
+            [int] $Data.shell.notice_seconds | Should -BeGreaterOrEqual 8
+            (Start-App -Kind $kind -Again -DataDir $app.DataDir).Process.WaitForExit(30000) | Should -BeTrue
+            if ($kind -ceq 'real') {
+                $null = Wait-AppLog -App $app -Pattern '^the end is cancelled, the server starts again'
+                $null = Wait-AppLog -App $app -Pattern '^server started pid=' -Count 2
+                $null = Wait-AppLog -App $app -Pattern '^page loaded' -Count 2
+                Get-AppWindow -App $app -Optional | Should -Not -BeNullOrEmpty
+                Start-Sleep -Seconds ([int] $Data.shell.notice_seconds + 2)
+                Test-Alive -Id $app.Id | Should -BeTrue -Because 'the end was cancelled, not put off'
+            } else {
+                Wait-Gone -Id $app.Id -Seconds 40 | Should -BeTrue
+                Get-AppLogCount -App $app -Pattern '^server started pid=' | Should -Be 1
+            }
+            Stop-Apps
+        }
+    }
+
+    It 'O1: Windows asks whether it may sign out while the window is closed during a run: the window is shown first, then the answer is no (twin: no, with no window to be seen); the app is asked before its children' {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "closed-shutdown-$kind" -Config @{ on_close = 'running' }
+            $app = Start-App -Kind $kind -Stamp $standin.Dir
+            # The level is read back by the app with GetProcessShutdownParameters: 0x3FF, before the server and the run at 0x280.
+            (Wait-AppLog -App $app -Pattern '^shutdown level=') | Should -Match $(if ($kind -ceq 'real') { '^shutdown level=3ff flags=0$' } else { '^shutdown level=280 ' })
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            $handle = Get-AppHandle -App $app
+            Close-AppWindow -App $app
+            Push-AppElement -App $app -Name ([string] $Data.app.close.leave)
+            $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+            Test-WindowVisible -Handle $handle | Should -BeFalse
+            Send-AppMessage -App $app -Handle $handle -Message 0x0011 | Should -Be 0
+            $visible = Test-WindowVisible -Handle $handle   # at that moment: the answer has just come back
+            $null = Wait-AppLog -App $app -Pattern '^shutdown: something runs, Windows is asked to wait'
+            if ($kind -ceq 'real') {
+                $visible | Should -BeTrue -Because 'Windows lets only a program with a visible window hold a shutdown back'
+                $log = @(Get-AppLog -App $app)
+                $log.IndexOf('shutdown: the closed window is shown') | Should -BeGreaterThan 0
+                $log.IndexOf('shutdown: the closed window is shown') | Should -BeLessThan $log.IndexOf('shutdown: something runs, Windows is asked to wait')
+            } else {
+                $visible | Should -BeFalse -Because 'the twin answers no with no window to be seen; Windows would end it at that answer'
+            }
+            $null = Send-AppMessage -App $app -Handle $handle -Message 0x0016 -W 0
+            Test-Alive -Id (Get-ServerId -App $app) | Should -BeTrue
+            Stop-Apps
+        }
+        # What this machine can't show: that Windows then really waits for the run. Nobody signs out here. For the owner's eyes.
+        Write-Host 'O1 NOT PROVEN HERE: that Windows really waits after this answer; the test sends the question Windows would send.'
+    }
+
+    It 'O3: a program below the server that outlives it holds the output pipe open: the end of the process decides, and the app ends' {
+        $results = @{}
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "child-$kind" -Config @{ child_seconds = 60 }
+            $app = Start-App -Kind $kind -Stamp $standin.Dir
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            $child = [int] ((Wait-StandInDid -StandIn $standin -Pattern '^child:\d+$') -replace '^child:', '')
+            try {
+                Test-Alive -Id $child | Should -BeTrue
+                $server = Get-ServerId -App $app
+                Close-AppWindow -App $app
+                $null = Wait-StandInDid -StandIn $standin -Pattern '^close$'
+                Wait-Gone -Id $server -Seconds 30 | Should -BeTrue
+                $results[$kind] = Wait-Gone -Id $app.Id -Seconds 15
+                Test-Alive -Id $child | Should -BeTrue -Because 'the program below is still there, with the pipe'
+            } finally { Stop-Process -Id $child -Force -ErrorAction SilentlyContinue }
+            Stop-Apps
+        }
+        $results.real | Should -BeTrue -Because 'the app has ended within 15 seconds of the server''s end'
+        # The twin waits for the pipe's end, as the code before this fix did. If it ends in time too, the program below did
+        # not hold the pipe on this machine, and the test above proves nothing here: it says so, in the run's output.
+        if ($results.twin) { Write-Host 'O3 PROVES NOTHING ON THIS MACHINE: the twin, which waits for the pipe''s end, ended within 15 seconds too.' }
+        else { Write-Host 'O3 twin: waiting for the pipe''s end, the app was still there 15 seconds after the server had ended.' }
+    }
+
+    It 'S1: a server that never answers close: closing again at once does nothing, closing again after data''s seconds ends the app, and the server finishes by itself (twin: the window can''t be closed)' {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "hangs-$kind" -Config @{ on_close = 'hang' }
+            $app = Start-App -Kind $kind -Stamp $standin.Dir
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            Close-AppWindow -App $app
+            $null = Wait-StandInDid -StandIn $standin -Pattern '^close-not-answered$'
+            Close-AppWindow -App $app
+            Start-Sleep -Seconds 2
+            Test-Alive -Id $app.Id | Should -BeTrue -Because 'the answer may still come'
+            Start-Sleep -Seconds ([int] $Data.shell.close_wait_seconds)
+            Close-AppWindow -App $app
+            if ($kind -ceq 'real') {
+                Wait-Gone -Id $app.Id -Seconds 30 | Should -BeTrue
+                $app.Process.ExitCode | Should -Be 0
+                $null = Wait-AppLog -App $app -Pattern '^close: the server did not answer, the app ends'
+                $null = Wait-StandInDid -StandIn $standin -Pattern '^input-ended$'
+                @(Get-StandInDid -StandIn $standin | Where-Object { $_ -ceq 'close' }).Count | Should -Be 1
+            } else {
+                Start-Sleep -Seconds 5
+                Test-Alive -Id $app.Id | Should -BeTrue
+            }
+            Stop-Apps
+        }
+    }
+
+    It 'S2: a WebView2 that is there and does not start gets its own sentence and "Start again", not "this PC does not have it" (twin: that sentence)' {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "no-page-$kind"
+            $dir = Join-Path $TestDrive "no-page-data-$kind"; $null = New-Item -ItemType Directory -Path $dir -Force
+            $inTheWay = Join-Path $dir 'webview'
+            Set-Content -LiteralPath $inTheWay -Value 'a file where the folder of WebView2 has to be'
+            $app = Start-App -Kind $kind -Stamp $standin.Dir -DataDir $dir
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^webview2 did not start: '
+            if ($kind -ceq 'real') {
+                $null = Wait-AppLog -App $app -Pattern '^screen: nopage'
+                $null = Find-AppElement -App $app -Name ([string] $Data.shell.no_page.sentence)
+                Find-AppElement -App $app -Name ([string] $Data.shell.no_webview.sentence) -Optional | Should -BeNullOrEmpty
+                Get-AppLogCount -App $app -Pattern '^screen: nowebview' | Should -Be 0
+                Remove-Item -LiteralPath $inTheWay
+                Push-AppElement -App $app -Name ([string] $Data.shell.no_page.again)
+                $null = Wait-AppLog -App $app -Pattern '^page loaded'
+                @(Get-StandInDid -StandIn $standin | Where-Object { $_ -ceq 'new-address' }).Count | Should -Be 1
+            } else {
+                $null = Wait-AppLog -App $app -Pattern '^screen: nowebview'
+                $null = Find-AppElement -App $app -Name ([string] $Data.shell.no_webview.sentence)
+            }
+            Stop-Apps
+        }
+    }
+
+    It 'S3: a settings file that may not be read: the app starts without it (twin: it ends at the start without a word)' {
+        foreach ($kind in 'real', 'twin') {
+            $dir = Join-Path $TestDrive "settings-denied-$kind"; $null = New-Item -ItemType Directory -Path $dir -Force
+            $file = Join-Path $dir 'settings.json'
+            Set-Content -LiteralPath $file -Value '{}'
+            $null = & icacls.exe $file /deny '*S-1-1-0:(R)'
+            try {
+                { [System.IO.File]::ReadAllText($file) } | Should -Throw -Because 'the file may not be read; otherwise this test proves nothing'
+                $app = Start-App -Kind $kind -DataDir $dir
+                if ($kind -ceq 'real') {
+                    $null = Wait-AppLog -App $app -Pattern '^settings unreadable, started without'
+                    $null = Wait-AppLog -App $app -Pattern '^screen: start$'
+                    $null = Find-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+                } else {
+                    $app.Process.WaitForExit(30000) | Should -BeTrue
+                    $app.Process.ExitCode | Should -Not -Be 0
+                    Get-AppLogCount -App $app -Pattern '^window made' | Should -Be 0
+                }
+                Stop-Apps
+            } finally { $null = & icacls.exe $file /remove:d '*S-1-1-0' }
+        }
+    }
+
     It 'B8: on the server''s line "front" the app lets the window of the program below come to the front' {
         $results = @{}
         foreach ($kind in 'real', 'twin') {
@@ -812,8 +1222,10 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         else { Write-Host 'B8 twin: without the call the stand-in''s window is not in front.' }
     }
 
-    It 'pictures of the window were taken, outside the repo' {
-        foreach ($name in '1-first-start', '2-practice-page', '3-building', '4-built', '5-close-during-a-run', '6-server-ended-details', '7-stand-in-page') { (Get-Item -LiteralPath (Join-Path $Pictures "$name.png")).Length | Should -BeGreaterThan 1000 }
+    It 'pictures of the window were taken, outside the repo: these seven PNG files and nothing else (the whole folder is uploaded)' {
+        $names = @('1-first-start', '2-practice-page', '3-building', '4-built', '5-close-during-a-run', '6-server-ended-details', '7-stand-in-page')
+        foreach ($name in $names) { (Get-Item -LiteralPath (Join-Path $Pictures "$name.png")).Length | Should -BeGreaterThan 1000 }
+        @(Get-ChildItem -LiteralPath $Pictures -Force -Recurse | ForEach-Object Name | Sort-Object) | Should -Be @($names | ForEach-Object { "$_.png" } | Sort-Object)
         $Pictures.StartsWith($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse
     }
 }

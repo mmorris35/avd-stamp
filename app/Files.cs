@@ -71,6 +71,7 @@ internal sealed class Settings
         }
         catch (JsonException) { Log.Write("settings unreadable, started without"); }
         catch (IOException) { Log.Write("settings unreadable, started without"); }
+        catch (UnauthorizedAccessException) when (!Twin.On) { Log.Write("settings unreadable, started without"); }   // S3
         return new Settings();
     }
 
@@ -117,4 +118,75 @@ internal sealed class Words
 
     public int[] Numbers(params string[] path) =>
         Find(path) is { ValueKind: JsonValueKind.Array } e ? e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray() : [];
+}
+
+/// <summary>
+/// How the plain windows look: the page's own ground, text sizes and colours, from data/ui.json shell.look. Sizes are the
+/// page's CSS pixels (96 to the inch), so a font in points follows the display's scaling as the page does.
+/// With Windows' high contrast on, the colours are Windows' own and nothing is filled.
+/// </summary>
+internal sealed class Look
+{
+    private readonly string family;
+
+    public bool Plain { get; }
+    public Color Ground { get; }
+    public Color Ink { get; }
+    public Color Accent { get; }
+    public Color AccentInk { get; }
+    public Font TextFont { get; }
+    public Font SentenceFont { get; }
+    public Font ButtonFont { get; }
+
+    public Look(Words words)
+    {
+        Plain = SystemInformation.HighContrast;
+        family = words.Text("shell", "look", "font");
+        Ground = Colour(words.Text("shell", "look", "ground"), SystemColors.Window);
+        Ink = Colour(words.Text("shell", "look", "ink"), SystemColors.WindowText);
+        Accent = Colour(words.Text("shell", "look", "accent"), SystemColors.Highlight);
+        AccentInk = Colour(words.Text("shell", "look", "accent_ink"), SystemColors.HighlightText);
+        TextFont = Sized(words.Number(18, "shell", "look", "text_px"));
+        SentenceFont = Sized(words.Number(26, "shell", "look", "sentence_px"));
+        ButtonFont = Sized(words.Number(18, "shell", "look", "button_px"));
+    }
+
+    private Font Sized(int pixels)
+    {
+        var points = Math.Max(6, pixels) * 72f / 96f;
+        try { return new Font(family, points, FontStyle.Regular, GraphicsUnit.Point); }
+        catch (ArgumentException) { return new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericSansSerif, points, FontStyle.Regular, GraphicsUnit.Point); }
+    }
+
+    private static Color Colour(string text, Color otherwise)
+    {
+        if (text.Length == 7 && text[0] == '#' && int.TryParse(text.AsSpan(1), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var rgb))
+        {
+            return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        }
+        return otherwise;
+    }
+
+    public void Paint(Control c) { if (!Plain) { c.BackColor = Ground; c.ForeColor = Ink; } }
+
+    /// <summary>The main button is filled with the accent colour, as the page's main button is; the others have its border.</summary>
+    public void Dress(Button b, bool main)
+    {
+        b.Font = ButtonFont;
+        if (Plain) { return; }
+        b.FlatStyle = FlatStyle.Flat;
+        b.UseVisualStyleBackColor = false;
+        b.FlatAppearance.BorderColor = Accent;
+        b.FlatAppearance.BorderSize = 2;
+        b.BackColor = main ? Accent : Ground;
+        b.ForeColor = main ? AccentInk : Accent;
+    }
+
+    public static string Hex(Color c) => $"{c.R:x2}{c.G:x2}{c.B:x2}";
+
+    /// <summary>What the live controls say, for the log and its tests: read back, not repeated from data.</summary>
+    public string ReadBack(Control ground, Control sentence, Button main, Button? second) =>
+        $"ground={Hex(ground.BackColor)} ink={Hex(sentence.ForeColor)} sentence={sentence.Font.SizeInPoints * 96f / 72f:0.#} " +
+        $"button={main.Font.SizeInPoints * 96f / 72f:0.#} main={Hex(main.BackColor)}/{Hex(main.ForeColor)} " +
+        (second == null ? "" : $"second={Hex(second.BackColor)}/{Hex(second.ForeColor)} ") + $"highcontrast={Plain}";
 }

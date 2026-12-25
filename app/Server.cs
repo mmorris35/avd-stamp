@@ -58,6 +58,7 @@ internal sealed class Server
     private readonly Details details;
     private readonly Words words;
     private readonly int generation;
+    private volatile bool ended;
 
     public int Id { get; }
 
@@ -81,8 +82,10 @@ internal sealed class Server
         Directory.CreateDirectory(AppPaths.DataDir);
         var process = Process.Start(info) ?? throw new InvalidOperationException();
         var server = new Server(process, events, wake, details, words, generation);
-        new Thread(server.ReadOutput) { IsBackground = true }.Start();
+        var reader = new Thread(server.ReadOutput) { IsBackground = true };
+        reader.Start();
         new Thread(server.ReadErrors) { IsBackground = true }.Start();
+        new Thread(() => server.WatchEnd(reader)) { IsBackground = true }.Start();
         return server;
     }
 
@@ -92,6 +95,7 @@ internal sealed class Server
         {
             while (process.StandardOutput.ReadLine() is { } line)
             {
+                if (ended) { return; }   // a line that comes after the server's end is nobody's
                 var e = ServerLines.Parse(line, words, generation);
                 if (e.Kind == LineKind.People) { details.Add(line); }
                 events.Enqueue(e);
@@ -99,7 +103,18 @@ internal sealed class Server
             }
         }
         catch (IOException) { }
-        try { process.WaitForExit(); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>
+    /// O3: the end of the PROCESS says that the server has ended, never the end of its output. A program started below the
+    /// server can inherit the pipe and outlive it, and then the pipe's end would not come. After the end the reader gets a
+    /// short time (data) to hand over the last lines; then the one Exit follows.
+    /// </summary>
+    private void WatchEnd(Thread reader)
+    {
+        try { while (!process.WaitForExit(1000)) { } } catch (InvalidOperationException) { }
+        if (!Twin.On) { reader.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); } else { reader.Join(); }
+        ended = true;
         events.Enqueue(new ServerEvent(LineKind.Exit, "", null, generation));
         wake();
     }
@@ -108,6 +123,12 @@ internal sealed class Server
     {
         try { while (process.StandardError.ReadLine() is { } line) { details.Add(line); } }
         catch (IOException) { }
+    }
+
+    /// <summary>Whether the server's process has ended, asked of the process itself (its Exit line may still be on the way).</summary>
+    public bool HasEnded
+    {
+        get { try { return process.HasExited; } catch (InvalidOperationException) { return true; } }
     }
 
     /// <summary>One line to the server: an empty one (a new address) or data's word for close. A server that is gone is no error.</summary>

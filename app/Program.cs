@@ -25,6 +25,9 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         Log.Write("started");
+        // O1: Windows asks this app whether the session may end before it ends the server and its run.
+        if (!Twin.On) { Native.SetProcessShutdownParameters(Native.ShutdownFirst, 0); }
+        Log.Write(Native.GetProcessShutdownParameters(out var level, out var flags) ? $"shutdown level={level:x} flags={flags:x}" : "shutdown level unknown");
         Words words;
         try { words = Words.Load(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
