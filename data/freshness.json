@@ -1,5 +1,5 @@
 {
-  "comment": "The settings review (lib/Freshness.ps1). covered: the data files that hold settings; what the review calls every setting is every setting in these files. A fixed value in the code is outside it: the lock on the stamp's identity in lib/identity/BootstrapPlan.ps1 is one, and tests hold it.  every other file under data/ stands in no_setting with its reason, and a test compares both lists with the folder. The fingerprint of a covered file leaves out the names in left_out_names, only where the value is a text, and the paths in left_out_paths with everything below them; anything else counts, so a new note name asks for one review too many. record: the review that ships. own_record: beside the values file, for a person who changed a setting for their own use; no command writes it. max_age_days: an older review is no refusal, it asks for old_phrase (data/confirmations.json) with its day. CI is harder: a changed setting without a review fails, and a release with a review older than max_age_days fails (the release workflow).",
+  "comment": "The settings review (lib/Freshness.ps1). covered: the data files that hold settings; what the review calls every setting is every setting in these files. A fixed value in the code is outside it: the lock on the stamp's identity in lib/identity/BootstrapPlan.ps1 is one, and tests hold it. Every other file under data/ stands in no_setting with its reason, and a test compares both lists with the folder. The fingerprint of a covered file leaves out the names in left_out_names, only where the value is a text, and the paths in left_out_paths with everything below them; anything else counts, so a new note name asks for one review too many. record: the review that ships. own_record: beside the values file, for a person who changed a setting for their own use; no command writes it. max_age_days: an older review is no refusal, it asks for old_phrase (data/confirmations.json) with its day. CI is harder: a changed setting without a review fails, and a release with a review older than max_age_days fails (ci/settings_review.ps1 -For release). watch_days: from that age on the daily job is red (-For watch), so that there is time for a new review.",
   "schema_version": 1,
   "covered": [
     "ca-templates",
@@ -19,6 +19,7 @@
     "bootstrap-client": "the reads and writes bootstrap sends; what they set is in bootstrap and identity-permissions",
     "confirmations": "the questions and the words to type",
     "connect": "the card's rows, words and waits, and the remote sign-in setting it only reads",
+    "files": "how long the stamp tries to put a record in its place, and the words when it can't",
     "fleet-identity": "a check used by the project's own rehearsals",
     "freshness": "the rules of this review",
     "gates": "checks before and after a run, waits, and which lines a bundle keeps",
@@ -36,6 +37,7 @@
   "own_record": "own-settings-review.json",
   "max_age_days": 30,
   "warn_days": 7,
+  "watch_days": 20,
   "max_future_skew_days": 1,
   "old_phrase": "settings_old",
   "unused_values_key": "freshness_record",

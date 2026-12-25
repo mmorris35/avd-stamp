@@ -1,0 +1,34 @@
+{
+  "comment": "How the stamp puts a record in its place (lib/Common.ps1 Write-WholeFile). On Windows a file that another program holds open (a virus scanner, a sync program, the page's own read) can't be replaced for that moment. waits: tried again after these pauses, short ones first, about 30 seconds in all; read_waits the same for reading the record, about 5 seconds; many tries, because a program that reads again and again leaves only short gaps. not_written: said when none of them worked. What the run did in Azure stands, so the text is kept beside the record as <record>.<number of the run>.<the record it was meant to replace><kept_ending>. Only the same run removes it, when a later write of that record worked. {error}: what the system said.",
+  "schema_version": 1,
+  "waits": [
+    { "tries": 20, "ms": 25 },
+    { "tries": 25, "ms": 100 },
+    { "tries": 28, "ms": 1000 }
+  ],
+  "read_waits": [
+    { "tries": 10, "ms": 50 },
+    { "tries": 10, "ms": 500 }
+  ],
+  "kept_ending": ".not-written",
+  "not_written": "refused: {path} could not be written ({error}). Often another program holds it open, a virus scanner or a sync program; it can also be that you may not write there. What this run did up to here stands. The whole record is in {kept}. Close the other program or get the right to write, give that file the name {name}, then go on",
+  "record": {
+    "comment": "The stamp's current record (state_dir/current.json) and what may lie beside it (lib/Common.ps1 Read-StampRecord). without: these verbs never read it. go_on_without: when it can't be read, these go on with a stand-in (what every apply records); everything else refuses record-damaged. go_on_held: the same when another program holds it, so that it could not be opened; everything else refuses record-held, undo too, because a second try finds the real one. refuse_unclear: when files lie beside it and nothing says which is the latest, these refuse record-unclear; everything else goes on and says it. undo is never refused for a record that is damaged or unclear: nobody may be stuck with a desktop that costs money.",
+    "without": ["signin", "key", "new-version", "verify-clean", "bootstrap", "breakglass"],
+    "go_on_without": ["undo", "stop", "status", "signout"],
+    "go_on_held": ["stop", "status", "signout"],
+    "refuse_unclear": ["apply", "enforce"],
+    "lines": {
+      "newer": "record: an earlier run could not put its record in place. It is there now ({kept} is {name})",
+      "damaged": "refused: the stamp's record can't be read: {path}. The desktop is not touched. Put a good copy of the file there (Windows keeps earlier versions, or your backup has one). Without a copy, stamp undo still removes everything the stamp built, and stamp stop turns the desktop off",
+      "damaged_beside": "refused: the stamp's record can't be read: {path}. The desktop is not touched. A whole record of an earlier run lies beside it: {kept}. Give that file the name {name}, then go on. stamp undo works as it is",
+      "held": "refused: another program holds the stamp's record open: {path}. Nothing is wrong with the desktop. Close that program (often a virus scanner or a sync program) or wait a moment, then try again",
+      "held_go_on": "record: another program holds {path} open. Going on without it: this looks at everything the stamp can have changed",
+      "changed": "refused: another run has changed the stamp's record since this one began ({path}). Nothing was done. Start again: it then works from the new record",
+      "damaged_go_on": "record: {path} can't be read. Going on without it: this looks at everything the stamp can have changed",
+      "unclear": "refused: the stamp does not know which record is the latest. In its place: {path}. Beside it: {kept}. Each says which run wrote it (applied_run_id) and when (applied_at). Keep the latest one under the name {name}, move the others out of the folder, then go on. stamp undo works as it is",
+      "unclear_go_on": "record: beside {path} lies a record of another run ({kept}), and nothing says which is the latest. stamp apply and stamp enforce refuse until only one is there",
+      "address_unread": "the record of an earlier run can't be read ({path}): if an address was left on the state account's list, it is still there. Look at the account's network rules, then delete the file"
+    }
+  }
+}
