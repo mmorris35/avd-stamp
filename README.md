@@ -18,11 +18,11 @@ It never claims a tenant is "compliant" or "certified". The organisation's polic
 | Sign-in rules (Conditional Access) | made in report-only mode; enforcing them would block a PC outside the tenant, because the rule that allows it is not built |
 | Undo | plan, apply, undo and the check for leftovers ran live in a test tenant, on a new desktop. Removing one that has been in use has not been tried |
 | One program on the desktop, through Intune (`stamp app`) | built, not yet used on a real desktop |
+| The stamp's own key in the PC's TPM, renewed and moved with `stamp key` | built and tested offline; not yet run against a tenant or on a PC with a TPM |
 
 **Not built yet:**
 
 - a choice of security features per desktop, from a plain desktop to the CMMC-aligned set, and saving that choice as a file;
-- moving the stamp's own key of an install that exists into the PC's TPM. A new install makes its key in the TPM; one made before keeps its software key in your Windows profile, and nothing renews it yet;
 - a sign-in rule that lets in only the PC you choose;
 - an app with an icon in the Start menu. Today you start the page from PowerShell;
 - Global Secure Access, so the CMMC-aligned set is not complete yet;
@@ -129,7 +129,7 @@ flowchart LR
     subgraph OP["Operator's Windows machine"]
         UI["Local UI<br/>127.0.0.1, one-time token"]
         W["stamp wrapper<br/>PowerShell 7 + Terraform"]
-        KEY[("Signing key<br/>in the Windows profile,<br/>not exportable")]
+        KEY[("Signing key<br/>in the PC's TPM, or<br/>in the Windows profile")]
         EP["Local assertion endpoint<br/>(per run)"]
         UI --> W
         W --> EP
@@ -171,7 +171,57 @@ flowchart LR
     UI -- "Connect" --> HP
 ```
 
-The stamp's management calls run as its own app identity. A new install makes that identity's key in the PC's TPM (the Microsoft Platform Crypto Provider) and asks for it as not exportable; that it really can't be taken out has not been tested on a real PC yet. No PIN is asked, so a program running as you on this PC can use the key. An install made before has a software key in the operator's Windows profile, marked as not exportable; moving it into the TPM is planned. Where the PC has no TPM, the stamp refuses and says how to choose the software key. A copy of the tool alone has no key, so it can't sign in.
+The stamp's management calls run as its own app identity. A new install makes that identity's key in the PC's TPM (the Microsoft Platform Crypto Provider) and asks for it as not exportable. An install made before has a software key in the operator's Windows profile, marked as not exportable; `stamp key` moves it into the TPM. Where the PC has no TPM, the stamp refuses and says how to choose the software key. A copy of the tool alone has no key, so it can't sign in.
+
+## The stamp's own key: `stamp key`
+
+Each computer that runs the stamp has a key of its own, with a certificate on the stamp's app registration. `stamp key` gives this computer a new key in its TPM and a certificate for 360 days. The status card's row "Stamp's own sign-in" shows where the key is and until when; from 14 days before the end it says to run `stamp key`. Both numbers are data (`data/signers.json`, `data/connect.json`).
+
+`stamp key` runs under your own sign-in, not the stamp's, so it also works when the stamp's certificate has ended. You must be allowed to change the stamp's app registration.
+
+**What the TPM holds, and what it doesn't.** The private key is made in the TPM and asked for as not exportable, so a copy of your Windows profile or of the disk does not carry it. That it really can't be taken out has not been tested on a real PC yet (`s2-spike/`). No PIN is asked, so a program running as you on this PC can use the key while you are signed in. The certificate, the values file and the state folder are ordinary files.
+
+**These files belong to this PC:** the values file; its copy `<values file>.bak`, which `stamp key` writes with the same access rights as the values file because it holds the same tenant ids (the access rules, never the owner: a values file made in an elevated window may belong to Administrators, and the copy belongs to you); and the state folder (`state_dir`) with `key.json`, the plan records and the run bundles. None of them holds a key.
+
+### 1. Renew this computer's key, or move it into the TPM
+
+1. `pwsh ./stamp.ps1 signin -Values <path>`
+2. `pwsh ./stamp.ps1 key -Values <path>`
+3. `pwsh ./stamp.ps1 plan -Values <path>`
+4. `pwsh ./stamp.ps1 key -Remove <old thumbprint> -Values <path>`, and type the words it asks for. Step 2 prints this line with the thumbprint filled in.
+
+Step 2 does this, in this order: it makes the key and signs a test with it; it reads the app registration's certificates and sends them back with the new one added, then reads again and checks that none is missing; it gets a token with the new key alone for Microsoft Graph, Azure and Azure Storage, and waits up to 10 minutes while Entra does not know the new certificate yet; only then it writes the new key's name into the values file. It never removes the old key. If it stops at any point, the key that worked before still works: run the same line again and it goes on from where it stopped, with the same new key.
+
+Step 4 is refused until a plan has been made with the new key. It takes the old certificate off the app registration, checks that the new key still signs in, and then deletes the old key from this PC.
+
+When this computer's key is in the TPM already and its certificate is good for more than those 14 days, `stamp key` says so and stops: each further run would make another key and another certificate. To make a new one all the same: `pwsh ./stamp.ps1 key -Renew -Values <path>`, and type the words it asks for.
+
+A word without its hyphen is refused, on every verb, before anything is read: `stamp key list` does nothing, `stamp key -List` lists. After a change, the app registration can answer with the older list for a while; `stamp key` reads again up to 6 times, 10 seconds apart, before it refuses (`data/key.json`).
+
+### 2. A second computer
+
+1. Copy the values file and the state folder (`state_dir`) to the second computer, and put the values file's paths right for it.
+2. `pwsh ./stamp.ps1 signin -Values <path>`
+3. `pwsh ./stamp.ps1 key -Name <a name for this computer> -Values <path>`
+4. `pwsh ./stamp.ps1 plan -Values <path>`
+
+The first computer's key stays and goes on working. The copied values file names the first computer's key, and the copied `key.json` is the first computer's record; neither makes that key this computer's. A certificate counts as this computer's own only when its key is in this PC's store, so `stamp key`, `-List`, `-Remove` and the status card never offer the first computer's certificate as this PC's old key, and the first computer's name can't be given to this one. The name may have letters, digits, spaces, dots, hyphens and underscores, up to 40; without `-Name` the computer's own name is used. `pwsh ./stamp.ps1 key -List -Values <path>` shows every computer, until when its certificate is valid, and which one is this one. A certificate made before `stamp key` existed is shown as "no name". The names are shown on the terminal only: the log, the read-back and the run bundle hold counts.
+
+The run lock is a file on this one PC. With several computers, two of them can stop, start and plan at the same time; only Terraform's own lock holds between PCs.
+
+### 3. A computer that is lost, dead, or has a cleared TPM
+
+A key in a TPM that was cleared, or on a PC that is gone, can't be brought back. Someone who may change the app registration mends it from another PC, or from the same PC after the TPM was cleared:
+
+1. That PC needs a copy of the values file and of the state folder (`state_dir`). Without the state folder the stamp can't plan against what it has built.
+2. `pwsh ./stamp.ps1 signin -Values <path>`
+3. `pwsh ./stamp.ps1 key -Name <a new name for this computer> -Values <path>`. The lost key's certificate still has the old name until step 5, and two can't have the same one.
+4. `pwsh ./stamp.ps1 plan -Values <path>`
+5. `pwsh ./stamp.ps1 key -List -Values <path>`, then `pwsh ./stamp.ps1 key -Remove <name or thumbprint> -Values <path>` for the computer that is gone.
+
+`-Remove` never takes off the certificate this computer uses now, and never the last one that is still valid. For another computer's certificate it says that a run going on there would stop and that the computer can't use the stamp any more afterwards, and asks for the typed words.
+
+**Not there yet.** `stamp key` does not check whether Terraform's state is locked by a run on another PC. The state account is closed between runs and is opened by the stamp's own sign-in, which may be the one that has ended, so `stamp key` can't read that lock under your sign-in. It holds this PC's run lock. Don't run it while another PC runs `stamp apply` or `stamp undo`. Signing in with a key in a real TPM, the change to a real app registration, and Entra's delay for a new certificate are tested offline only.
 
 ## The run: plan, apply report-only, enforce
 
@@ -424,7 +474,7 @@ Done:
 
 Next, in this order:
 
-1. The stamp's key in the PC's TPM.
+1. The stamp's key in the PC's TPM: built (`stamp key`); the first run against a tenant and on a PC with a TPM is next.
 2. A choice of security features per desktop, which can be saved to a file and loaded again.
 3. An app with an icon, no PowerShell window.
 4. The sign-in rule for one chosen PC, then enforcing the sign-in rules.

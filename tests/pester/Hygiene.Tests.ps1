@@ -80,3 +80,10 @@ Describe 'the S2 proof script touches no tenant' {
         $raw | Should -Match "Get-Signer -Name 'tpm'"
     }
 }
+
+Describe '-DeleteKey always stands beside a path' {
+    It 'no script, test or text pipes into Remove-Item -DeleteKey: Windows refuses that form' {
+        $files = @(Get-ChildItem -LiteralPath $RepoRoot -Recurse -File -Include '*.ps1', '*.json', '*.md' | Where-Object { $_.FullName -notmatch '[\\/]tools[\\/]' })
+        @($files | Select-String -Pattern '\|\s*Remove-Item[^|]*-DeleteKey' | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -Be @()
+    }
+}

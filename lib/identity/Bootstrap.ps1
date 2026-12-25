@@ -19,6 +19,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'BootstrapClient.ps1')
 . (Join-Path $PSScriptRoot 'BootstrapState.ps1')
 . (Join-Path $PSScriptRoot '..' 'clients' 'Graph.ps1')
+. (Join-Path $PSScriptRoot 'Key.ps1')   # stamp key, and the status card's row about the stamp's own sign-in
 
 $script:BootstrapGraph = 'https://graph.microsoft.com/v1.0'
 $script:BootstrapArm = 'https://management.azure.com'
@@ -86,23 +87,37 @@ function Find-StampApplications {
     return @($Client.List($url) | Where-Object { $null -ne $_ })
 }
 
+function Resolve-StampApplication {
+    <#
+      .SYNOPSIS
+      EXACTLY ONE app registration carries the data display name, and its app id is the values file's client_id. Display
+      names are not unique in Entra: zero or two-plus apps with the name refuse by name, as does a name match whose app id
+      is not client_id. Returns the list row (its keyCredentials carry no key: never build a PATCH from it). Used by the
+      plan-time check below and by stamp key (lib/identity/Key.ps1).
+    #>
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $DisplayName)
+    $apps = @(Find-StampApplications -Client $Client -DisplayName $DisplayName)
+    if ($apps.Count -eq 0) { throw (New-Refusal 'identity-app-missing' "refused: no app registration carries the stamp identity's display name (data/bootstrap.json display_name); run stamp bootstrap first") }
+    if ($apps.Count -gt 1) { throw (New-Refusal 'identity-app-ambiguous' "refused: $($apps.Count) app registrations carry the stamp identity's display name; display names are not unique in Entra, and the stamp runs only when exactly one does") }
+    $app = $apps[0]
+    if ([string] (Get-LiveField $app 'appId') -ne $ClientId) { throw (New-Refusal 'identity-client-id-mismatch' "refused: the values file's client_id is not the app id of the one app registration carrying the stamp identity's display name; copy the client_id stamp bootstrap printed") }
+    return $app
+}
+
 function Resolve-StampIdentity {
     <#
       .SYNOPSIS
       J10 check 2: client_id must resolve to EXACTLY ONE app registration that carries the data display name AND the stamp
       signer's certificate. Display names are not unique in Entra: zero or two-plus apps with the name refuse by name, as does
-      a name match whose app id is not client_id or whose certificates do not include the signer's.
+      a name match whose app id is not client_id or whose certificates do not include the signer's. The app may carry more
+      certificates than this one (one for each computer, and two while a key is being renewed): this PC's is looked for among them.
     #>
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $Thumbprint, [Parameter(Mandatory)][string] $DisplayName)
-    $apps = @(Find-StampApplications -Client $Client -DisplayName $DisplayName)
-    if ($apps.Count -eq 0) { throw (New-Refusal 'identity-app-missing' "refused: no app registration carries the stamp identity's display name (data/bootstrap.json display_name); run stamp bootstrap first") }
-    if ($apps.Count -gt 1) { throw (New-Refusal 'identity-app-ambiguous' "refused: $($apps.Count) app registrations carry the stamp identity's display name; display names are not unique in Entra, and the stamp runs only when exactly one does") }
-    $app = $apps[0]
+    $app = Resolve-StampApplication -Client $Client -ClientId $ClientId -DisplayName $DisplayName
     $appId = [string] (Get-LiveField $app 'appId')
-    if ($appId -ne $ClientId) { throw (New-Refusal 'identity-client-id-mismatch' "refused: the values file's client_id is not the app id of the one app registration carrying the stamp identity's display name; copy the client_id stamp bootstrap printed") }
     $thumbs = @(Get-KeyCredentialThumbprints -Application $app)
-    if ($thumbs -cnotcontains $Thumbprint.ToUpperInvariant()) { throw (New-Refusal 'identity-certificate-missing' "refused: the stamp identity's app registration carries $($thumbs.Count) certificate credential(s) and none is this machine's signer certificate; the key here is not the one stamp bootstrap uploaded") }
-    return [ordered]@{ app_id = $appId; object_id = [string] (Get-LiveField $app 'id'); certificates = $thumbs.Count }
+    if ($thumbs -cnotcontains $Thumbprint.ToUpperInvariant()) { throw (New-Refusal 'identity-certificate-missing' "refused: the stamp identity's app registration carries $($thumbs.Count) certificate credential(s) and none is this machine's signer certificate; the key here is not the one stamp bootstrap uploaded. Run stamp key to give this computer a key of its own") }
+    return [ordered]@{ app_id = $appId; object_id = [string] (Get-LiveField $app 'id'); certificates = $thumbs.Count; thumbprint = $Thumbprint.ToUpperInvariant() }
 }
 
 function Assert-StampIdentityResolves {
@@ -229,7 +244,7 @@ function Get-BootstrapSignerPair {
             $why += ' and the values file''s signer_thumbprint is not one of them'
         } catch { $why += "; $($_.Exception.GetBaseException().Message)" }
     }
-    throw (New-Refusal 'bootstrap-certificate-missing' "refused: the app registration carrying the stamp identity's display name cannot be used from this machine: $why. Run bootstrap on the machine and account that made it. A second certificate is never added quietly (design section 14: rotation is its own confirmed step)")
+    throw (New-Refusal 'bootstrap-certificate-missing' "refused: the app registration carrying the stamp identity's display name cannot be used from this machine: $why. Run bootstrap on the machine and account that made it, or run stamp key to give this computer a key of its own. Bootstrap itself never adds a second certificate")
 }
 
 function Get-OperatorDesktopUser {

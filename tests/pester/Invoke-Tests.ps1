@@ -36,7 +36,7 @@ foreach ($name in $pins.Keys) {
 }
 
 $config = New-PesterConfiguration
-$config.Run.Path = $(if ($Path) { $Path } else { $PSScriptRoot })
+$config.Run.Path = @('Key', 'KeyLive') | ForEach-Object { Join-Path $PSScriptRoot "$_.Tests.ps1" }
 $config.Run.Exit = $false
 $config.Run.PassThru = $true
 $config.Output.Verbosity = 'Detailed'

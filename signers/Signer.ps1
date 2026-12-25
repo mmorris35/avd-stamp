@@ -26,6 +26,16 @@ function Test-StampTestHarness {
     return $false
 }
 
+function Remove-CertificateAndKey {
+    # The one place a certificate leaves the store together with its private key. -DeleteKey belongs to the certificate
+    # provider: PowerShell knows it only when the command names a Cert: path. Piped objects bring the path too late
+    # ("A parameter cannot be found that matches parameter name 'DeleteKey'", Windows, 2026-12-24). Nothing there: nothing to do.
+    # Learn: powershell/module/microsoft.powershell.security/about/about_certificate_provider (Remove-Item -Path Cert:\... -DeleteKey)
+    param([Parameter(Mandatory)][string] $StorePath, [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string] $Thumbprint)
+    $path = "$StorePath\$Thumbprint"
+    if (Test-Path -LiteralPath $path) { Remove-Item -Path $path -DeleteKey -Force }
+}
+
 # ---- The TPM signer's provider seam (used by signers/tpm.ps1, s2-spike/Test-S2TpmKey.ps1 and the tests).
 # Lives here because tpm.ps1 runs through & and keeps no functions. Every value is data/signers.json tpm.
 function New-PlatformKeyProvider {
@@ -50,7 +60,7 @@ function New-PlatformKeyProvider {
     $p | Add-Member -MemberType ScriptMethod -Name Remove -Value {
         param($Certificate)
         # The certificate and its private key leave the store together (-DeleteKey): S2's cleanup and the Windows test's.
-        Get-ChildItem -Path "Cert:\$([string] $this.StoreLocation)\$([string] $this.StoreName)" | Where-Object { $_.Thumbprint -eq $Certificate.Thumbprint } | Remove-Item -DeleteKey -Force
+        Remove-CertificateAndKey -StorePath "Cert:\$([string] $this.StoreLocation)\$([string] $this.StoreName)" -Thumbprint $Certificate.Thumbprint
     }
     $p | Add-Member -MemberType NoteProperty -Name StoreLocation -Value ([string] $Settings.store_location)
     $p | Add-Member -MemberType NoteProperty -Name StoreName -Value ([string] $Settings.store_name)
@@ -77,6 +87,78 @@ function New-TpmKeyParameters {
         NotBefore         = $dates.NotBefore
         NotAfter          = $dates.NotAfter
     }
+}
+
+function Get-SignerKeyProviderName {
+    # Where a certificate's private key lies: the name of its CNG key storage provider, read from the KEY itself. '' when the
+    # key can't be opened or is not a CNG key. Never decided by a signer's name or a certificate's subject.
+    param([Parameter(Mandatory)][System.Security.Cryptography.X509Certificates.X509Certificate2] $Certificate)
+    try {
+        $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($Certificate)
+        if ($key -is [System.Security.Cryptography.RSACng]) { return [string] $key.Key.Provider.Provider }
+    } catch { $null = $_ }
+    return ''
+}
+
+function Get-SignerNameOfProvider {
+    # The signer whose keys lie in that provider (data/signers.json <signer>.provider), or '' for any other place.
+    param([AllowNull()][AllowEmptyString()][string] $ProviderName)
+    if ([string]::IsNullOrWhiteSpace($ProviderName)) { return '' }
+    $settings = Get-SignerSettings
+    foreach ($name in 'software', 'tpm') { if ([string] $settings.$name.provider -ceq $ProviderName) { return $name } }
+    return ''
+}
+
+function Select-CertificatesInProvider {
+    # Of the given certificates, the ones whose private key lies in the named provider. -ProviderOf (tests) answers for the
+    # key instead of the read from the key. Callers wrap the result in @().
+    param([AllowEmptyCollection()][object[]] $Certificates = @(), [Parameter(Mandatory)][string] $ProviderName, [scriptblock] $ProviderOf)
+    if (-not $ProviderOf) { $ProviderOf = { param($Certificate) Get-SignerKeyProviderName -Certificate $Certificate } }
+    return @($Certificates | Where-Object { $null -ne $_ -and [string] (& $ProviderOf $_) -ceq $ProviderName })
+}
+
+function Get-LocalSignerCertificates {
+    <#
+      .SYNOPSIS
+      The stamp's own certificates on THIS PC for one client id: rows @{ Signer; Thumbprint; NotBefore; NotAfter (UTC) },
+      newest first. Read from the current user's store by the subject the signers give their certificates (data/signers.json
+      <signer>.subject_prefix + the client id); only certificates with a private key count. Signer says where the KEY lies,
+      read from its provider (Get-SignerNameOfProvider), never from the subject; a key in any other place is left out.
+      No network call. A host that is not Windows has no store and returns nothing. Callers wrap the result in @().
+    #>
+    param([Parameter(Mandatory)][string] $ClientId)
+    if (-not $IsWindows) { return @() }
+    $settings = Get-SignerSettings
+    $subjects = @('software', 'tpm' | ForEach-Object { "$($settings.$_.subject_prefix) $ClientId" -replace '^CN=', '' })
+    $stores = @('software', 'tpm' | ForEach-Object { "Cert:\$($settings.$_.store_location)\$($settings.$_.store_name)" } | Sort-Object -Unique)
+    $rows = @()
+    foreach ($store in $stores) {
+        foreach ($c in @(Get-ChildItem -Path $store)) {
+            if (-not $c.HasPrivateKey) { continue }
+            if ($subjects -cnotcontains $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)) { continue }
+            $name = Get-SignerNameOfProvider -ProviderName (Get-SignerKeyProviderName -Certificate $c)
+            if (-not $name) { continue }
+            $rows += [pscustomobject]@{ Signer = $name; Thumbprint = [string] $c.Thumbprint; NotBefore = $c.NotBefore.ToUniversalTime(); NotAfter = $c.NotAfter.ToUniversalTime() }
+        }
+    }
+    return @($rows | Sort-Object NotBefore -Descending)
+}
+
+function Remove-LocalSignerCertificate {
+    <#
+      .SYNOPSIS
+      Deletes one of the stamp's own certificates from THIS PC's store TOGETHER WITH ITS PRIVATE KEY (Remove-Item -DeleteKey;
+      Learn: powershell/module/microsoft.powershell.security/about/about_certificate_provider, "-DeleteKey"). Only a
+      certificate Get-LocalSignerCertificates lists for this client id is ever touched. Returns $true when it is gone.
+    #>
+    param([Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $Thumbprint)
+    if ($Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw "refused: signer-thumbprint-shape: '$Thumbprint' is not a certificate thumbprint" }
+    $mine = @(Get-LocalSignerCertificates -ClientId $ClientId | Where-Object { $_.Thumbprint -eq $Thumbprint })
+    if ($mine.Count -eq 0) { throw "refused: signer-cert-not-local: certificate $Thumbprint is not one of the stamp's own certificates on this PC" }
+    $s = (Get-SignerSettings).([string] $mine[0].Signer)
+    $storePath = "Cert:\$($s.store_location)\$($s.store_name)"
+    Remove-CertificateAndKey -StorePath $storePath -Thumbprint $Thumbprint
+    return (@(Get-ChildItem -Path $storePath | Where-Object { $_.Thumbprint -eq $Thumbprint }).Count -eq 0)
 }
 
 function Get-SignerCertificateDates {

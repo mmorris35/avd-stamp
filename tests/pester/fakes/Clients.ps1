@@ -119,6 +119,30 @@ function New-FakeState {
         azure_role_assignments = @()
         role_definitions    = @()
         bootstrap_writes    = 0
+        # stamp key (lib/identity/Key.ps1). The fake Graph is as strict as the real one, because a fake that says yes to everything
+        # hides the accident: a LIST of applications answers every keyCredentials row with key null; only the GET of ONE
+        # application carries it; a PATCH with keyCredentials REPLACES the whole list, and a row sent without its key is a 400.
+        # key_proof_lag: a certificate added by PATCH is refused with AADSTS700027 for this many token requests. key_never_accepted:
+        # for ever. key_proof_error: another error text for every token request with a new certificate. key_single_get_without_key:
+        # the single GET answers one row without its key. key_other_pc_patch: right after the next PATCH another computer's PATCH
+        # lands, built from the list as it was before (the row just added is lost, its own row is there).
+        # no_tpm: this fake PC has no TPM (the signer's own named refusal). key_store_delete_fails: the store refuses to delete a key.
+        no_tpm              = $false
+        key_store_delete_fails = $false
+        # key_stop_at: ONE run stops there as if it were killed, then the knob clears itself: 'new-after' (the key is made, its
+        # thumbprint not yet written down), 'patch-before', 'patch-after' (the row is on the app), 'token' (while proving).
+        key_stop_at         = ''
+        key_proof_lag       = 0
+        key_never_accepted  = $false
+        key_proof_error     = ''
+        key_single_get_without_key = $false
+        key_other_pc_patch  = $false
+        # key_stale_reads: after the next PATCH of the application, this many GETs of that ONE application answer with the
+        # certificate rows as they were before the PATCH (Graph reads its own write a little late). key_stale_rows holds them.
+        key_stale_reads     = 0
+        key_stale_rows      = $null
+        key_new_rows        = @()
+        token_calls         = @()
         # J10b: the state location bootstrap makes outside the stamp's state. resource_groups: ARM rows {id, name, location}.
         # storage_accounts: ARM rows {id, name, location, sku, kind, properties{provisioningState, allowSharedKeyAccess, ...}}.
         # blob_services[<account>]: {isVersioningEnabled}. containers[<account>]: names. The operator holds Owner on the
@@ -604,10 +628,49 @@ function New-FakeClients {
     $signer = [pscustomobject]@{ kind = 'fake'; name = 'Signer' }
     $signer | Add-Member ScriptMethod Pair { param([hashtable] $values, [bool] $create, [string[]] $held)
         $named = if ($values.ContainsKey('signer_thumbprint')) { [string] $values['signer_thumbprint'] } else { '' }
-        if ($named) { return (Find-FakeSignerPair -AnyOf @($named)) }
+        if ($named) {
+            # As the live lookup (lib/clients/Tokens.ps1 Get-StampSignerPair): a certificate outside its dates can't sign in.
+            $found = Find-FakeSignerPair -AnyOf @($named)
+            $problem = Get-SignerCertificateDateProblem -Certificate $found.Info.Certificate
+            if ($problem) { throw (New-Refusal 'signer-certificate-dates' "refused: $problem$(if ($found.Info.Certificate.NotAfter.ToUniversalTime() -le [datetime]::UtcNow) { '. The stamp''s own sign-in has ended: run stamp key to give this computer a new key' })") }
+            return $found
+        }
         if ($held) { return (Find-FakeSignerPair -AnyOf $held) }
         if ($create) { return (New-FakeSignerPair) }
         throw 'refused: software-signer-cert-unspecified: give -Thumbprint, or -Create to make a new key' }
+    # stamp key and the status card: the surface of lib/clients/Tokens.ps1 New-StampSignerSource (Find, Open, New, Local, Token, Remove).
+    $signer | Add-Member ScriptMethod Find { param([hashtable] $values)
+        $named = if ($values.ContainsKey('signer_thumbprint')) { [string] $values['signer_thumbprint'] } else { '' }
+        if (-not $named) { return $null }
+        try { return (Find-FakeSignerPair -AnyOf @($named)) } catch { return $null } }
+    $signer | Add-Member ScriptMethod Open { param([hashtable] $values, [string] $name, [string] $thumbprint)
+        $null = $values
+        $pair = Find-FakeSignerPair -AnyOf @($thumbprint)
+        if ([string] $pair.Signer.Name -cne $name) { throw "refused: $name-signer-cert-missing: certificate $thumbprint is not a $name key in the fake store" }
+        $problem = Get-SignerCertificateDateProblem -Certificate $pair.Info.Certificate
+        if ($problem) { throw (New-Refusal 'signer-certificate-dates' "refused: $problem") }
+        return $pair }
+    $signer | Add-Member ScriptMethod New { param([hashtable] $values, [string] $name)
+        $null = $values
+        $s = Read-FakeState
+        if ($name -ceq 'tpm' -and $s.ContainsKey('no_tpm') -and $s.no_tpm) { throw 'refused: tpm-signer-unavailable: the Microsoft Platform Crypto Provider is not available on this host (fake); the TPM signer never falls back to the software signer' }
+        $stop = ([string] $s.key_stop_at -ceq 'new-after'); if ($stop) { $s.key_stop_at = '' }
+        $s.calls += @("signer new $name"); Save-FakeState $s
+        $made = New-FakeSignerPair -SignerName $name -Days $(if ($name -ceq 'tpm') { 360 } else { 30 })
+        if ($stop) { throw 'the run was stopped right after the key was made (fake)' }
+        return $made }
+    $signer | Add-Member ScriptMethod Local { param([hashtable] $values)
+        $null = $values
+        @(Get-FakeSignerCertificates | ForEach-Object { [pscustomobject]@{ Signer = (Get-FakeSignerName -Thumbprint $_.Thumbprint); Thumbprint = [string] $_.Thumbprint; NotBefore = $_.NotBefore.ToUniversalTime(); NotAfter = $_.NotAfter.ToUniversalTime() } } | Sort-Object NotBefore -Descending) }
+    $signer | Add-Member ScriptMethod Token { param([hashtable] $values, $pair, [string] $resource)
+        $null = $values
+        return (Request-FakeStampToken -Thumbprint ([string] $pair.Info.Thumbprint) -Certificate $pair.Info.Certificate -Resource $resource) }
+    $signer | Add-Member ScriptMethod Remove { param([hashtable] $values, [string] $thumbprint)
+        $null = $values
+        $s = Read-FakeState
+        if ($s.ContainsKey('key_store_delete_fails') -and $s.key_store_delete_fails) { throw 'the fake store refuses the delete' }
+        $s.calls += @("signer remove $thumbprint"); Save-FakeState $s
+        return (Remove-FakeSignerCertificate -Thumbprint $thumbprint) }
     # Intune's Win32 apps, as strict as the service: no assignment before the app is published, no content without a commit whose
     # encryption info fits the uploaded bytes.
     $apps = [pscustomobject]@{ kind = 'fake'; name = 'Apps' }
@@ -664,33 +727,77 @@ function Get-FakeGraphServicePrincipalId { return 'aaaaaaaa-0000-0000-0000-00000
 
 function Get-FakeSignerPath { return (Join-Path (Split-Path -Parent (Get-FakeStatePath)) 'fake-signer.json') }
 
+function Get-FakeSignerStore {
+    # fake-signer.json: pfx (the certificates with their keys, oldest first) and signers (thumbprint -> the signer that made it).
+    $path = Get-FakeSignerPath
+    if (-not (Test-Path -LiteralPath $path)) { return @{ pfx = @(); signers = @{} } }
+    $d = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+    if (-not $d.ContainsKey('signers') -or $null -eq $d.signers) { $d['signers'] = @{} }
+    $d['pfx'] = @($d.pfx)
+    return $d
+}
+
+function Save-FakeSignerStore { param([Parameter(Mandatory)] $Store) [System.IO.File]::WriteAllText((Get-FakeSignerPath), ($Store | ConvertTo-Json -Depth 4)) }
+
 function Get-FakeSignerCertificates {
     # The fake world's key store: every certificate made in this fake state dir, oldest first, kept in fake-signer.json (PFXs,
     # test-only, documentation world) so every stamp.ps1 process of a test sees the same store. Never a certificate store and
     # never a TPM. Callers wrap the result in @().
-    $path = Get-FakeSignerPath
-    if (-not (Test-Path -LiteralPath $path)) { return @() }
-    return @(foreach ($p in @((Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).pfx)) { [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $p), [string] '', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable) })
+    return @(foreach ($p in @((Get-FakeSignerStore).pfx)) { [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $p), [string] '', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable) })
+}
+
+function Get-FakeSignerName {
+    # Which signer made a certificate of the fake store: 'fake' for the ones the fake world started with (as before), else the name given at New.
+    param([Parameter(Mandatory)][string] $Thumbprint)
+    $signers = (Get-FakeSignerStore).signers
+    if ($signers.ContainsKey($Thumbprint)) { return [string] $signers[$Thumbprint] }
+    return 'fake'
 }
 
 function ConvertTo-FakeSignerPair {
     param([Parameter(Mandatory)] $Certificate)
+    # NewAssertion: the fake signer signs with the certificate's own key (PS256), so stamp key's probe runs the real assertion code.
+    $newAssertion = {
+        param([Parameter(Mandatory)] $SignerInfo, [Parameter(Mandatory)][string] $ClientId, [Parameter(Mandatory)][string] $Audience, [int] $LifetimeSeconds)
+        $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2] $SignerInfo.Certificate
+        $key = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+        $sign = { param([byte[]] $Bytes) $key.SignData($Bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss) }.GetNewClosure()
+        New-ClientAssertion -Certificate $cert -ClientId $ClientId -Audience $Audience -LifetimeSeconds $LifetimeSeconds -SignBytes $sign -Algorithm 'PS256'
+    }
+    # Provider: where the key lies, as the live signers read it from the key. The fake world's first keys are software keys.
+    $name = Get-FakeSignerName -Thumbprint $Certificate.Thumbprint
+    $settings = Get-SignerSettings
+    $provider = if ($name -ceq 'tpm') { [string] $settings.tpm.provider } else { [string] $settings.software.provider }
     return [pscustomobject]@{
-        Signer = [pscustomobject]@{ Name = 'fake' }
-        Info   = [pscustomobject]@{ Signer = 'fake'; KeySource = 'fake-world'; Certificate = $Certificate; Thumbprint = $Certificate.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $Certificate); NotAfter = $Certificate.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
+        Signer = [pscustomobject]@{ Name = $name; NewAssertion = $newAssertion }
+        Info   = [pscustomobject]@{ Signer = 'fake'; Provider = $provider; KeySource = 'fake-world'; Certificate = $Certificate; Thumbprint = $Certificate.Thumbprint; ThumbprintSha256 = (Get-CertificateThumbprintSha256 -Certificate $Certificate); NotAfter = $Certificate.NotAfter.ToUniversalTime(); Exportable = $true; TestOnly = $true }
     }
 }
 
 function New-FakeSignerPair {
     # A create: a NEW key and self-signed certificate every time, added to the store, as New-SelfSignedCertificate does.
-    $held = @(Get-FakeSignerCertificates)
+    # -SignerName: which signer made it ('fake' as before; stamp key asks for 'tpm'). -Days: its lifetime; -EndedDaysAgo: a
+    # certificate whose last day lies that many days back (the day after the end).
+    param([string] $SignerName = 'fake', [int] $Days = 30, [int] $EndedDaysAgo = 0)
+    $store = Get-FakeSignerStore
     $rsa = [System.Security.Cryptography.RSA]::Create(2048)
     $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=avd-stamp identity (fake world)', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pss)
     $now = [datetime]::UtcNow
-    $cert = $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays(30))
-    $pfx = @(@($held) + @($cert) | ForEach-Object { [Convert]::ToBase64String($_.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, '')) })
-    [System.IO.File]::WriteAllText((Get-FakeSignerPath), (@{ pfx = $pfx } | ConvertTo-Json))
+    $cert = if ($EndedDaysAgo -gt 0) { $request.CreateSelfSigned($now.AddDays(-$EndedDaysAgo - 30), $now.AddDays(-$EndedDaysAgo)) } else { $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays($Days)) }
+    $store.pfx = @($store.pfx) + @([Convert]::ToBase64String($cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, '')))
+    if ($SignerName -cne 'fake') { $store.signers[[string] $cert.Thumbprint] = $SignerName }
+    Save-FakeSignerStore -Store $store
     return (ConvertTo-FakeSignerPair -Certificate $cert)
+}
+
+function Remove-FakeSignerCertificate {
+    # The certificate and its key leave the fake store together. Returns $true when it is gone.
+    param([Parameter(Mandatory)][string] $Thumbprint)
+    $store = Get-FakeSignerStore
+    $keep = @(); foreach ($p in @($store.pfx)) { $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $p), [string] '', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable); if ($c.Thumbprint -ne $Thumbprint) { $keep += $p } }
+    $store.pfx = @($keep); $null = $store.signers.Remove($Thumbprint)
+    Save-FakeSignerStore -Store $store
+    return (@(Get-FakeSignerCertificates | Where-Object { $_.Thumbprint -eq $Thumbprint }).Count -eq 0)
 }
 
 function Find-FakeSignerPair {
@@ -707,10 +814,45 @@ function Get-FakeSignerPair {
     return (ConvertTo-FakeSignerPair -Certificate $held[0])
 }
 
+function Request-FakeStampToken {
+    # The token endpoint, as strict as Entra: the stamp identity's app must carry the certificate (else AADSTS700027), the
+    # certificate must be inside its dates (else AADSTS700027 too: Microsoft says "expired" for both), and a certificate that
+    # was just added is not known for key_proof_lag requests. Every request is recorded (token_calls: resource and thumbprint).
+    param([Parameter(Mandatory)][string] $Thumbprint, [Parameter(Mandatory)] $Certificate, [Parameter(Mandatory)][string] $Resource)
+    $s = Read-FakeState
+    $s.token_calls = @($s.token_calls) + @("$Resource $Thumbprint")
+    if ([string] $s.key_stop_at -ceq 'token') { $s.key_stop_at = ''; Save-FakeState $s; throw 'the run was stopped while the new key was being proven (fake)' }
+    $app = @($s.apps | Where-Object { $_.appId -eq (Get-FakeStampClientId) })
+    $onApp = ($app.Count -eq 1 -and @($app[0].keyCredentials | Where-Object { [string] $_.customKeyIdentifier -eq $Thumbprint }).Count -gt 0)
+    $isNew = (@($s.key_new_rows) -contains $Thumbprint)
+    $why = $null
+    if (-not $onApp) { $why = "AADSTS700027: The certificate with identifier used to sign the client assertion is not registered on application. [Reason - The key was not found., Thumbprint of key used by client: '$Thumbprint']" }
+    elseif ($null -ne (Get-SignerCertificateDateProblem -Certificate $Certificate)) { $why = "AADSTS700027: Client assertion failed signature validation. [Reason - The key used is expired., Thumbprint of key used by client: '$Thumbprint']" }
+    elseif ($isNew -and [string] $s.key_proof_error) { $why = [string] $s.key_proof_error }
+    elseif ($isNew -and ($s.key_never_accepted -or [int] $s.key_proof_lag -gt 0)) {
+        if ([int] $s.key_proof_lag -gt 0) { $s.key_proof_lag = [int] $s.key_proof_lag - 1 }
+        $why = "AADSTS700027: The certificate with identifier used to sign the client assertion is not registered on application. [Reason - The key was not found., Thumbprint of key used by client: '$Thumbprint']"
+    }
+    Save-FakeState $s
+    if ($why) { throw (New-Refusal 'token-request-failed' "refused: the token request for $Resource answered 401; the stamp identity could not sign in. Microsoft says: invalid_client: $why") }
+    return $true
+}
+
+function New-FakeOtherComputerCertificate {
+    # A certificate whose key is on ANOTHER computer: it is never in this fake world's store.
+    param([int] $Days = 360)
+    $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=avd-stamp identity another computer (fake world)', $rsa, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $now = [datetime]::UtcNow
+    $cert = if ($Days -lt 0) { $request.CreateSelfSigned($now.AddDays($Days - 30), $now.AddDays($Days)) } else { $request.CreateSelfSigned($now.AddMinutes(-5), $now.AddDays($Days)) }
+    return [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+}
+
 function ConvertTo-FakeKeyCredential {
-    # What Graph returns for an uploaded certificate: customKeyIdentifier (the SHA-1 thumbprint, 40 hex characters), keyId, type, usage, displayName; key null.
+    # What Graph holds for an uploaded certificate: customKeyIdentifier (the SHA-1 thumbprint, 40 hex characters), keyId, type, usage, displayName, its dates.
     param([Parameter(Mandatory)] $Certificate, [string] $DisplayName = '')
-    return [ordered]@{ customKeyIdentifier = [string] $Certificate.Thumbprint; keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = $DisplayName; key = $null }
+    # In the fake STATE the row holds its key (the public certificate); the LIST answer strips it, the single GET gives it.
+    return [ordered]@{ customKeyIdentifier = [string] $Certificate.Thumbprint; keyId = [guid]::NewGuid().ToString(); type = 'AsymmetricX509Cert'; usage = 'Verify'; displayName = $DisplayName; startDateTime = $Certificate.NotBefore.ToUniversalTime().ToString('o'); endDateTime = $Certificate.NotAfter.ToUniversalTime().ToString('o'); key = [Convert]::ToBase64String($Certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)) }
 }
 
 function Add-FakeStampIdentity {
@@ -749,11 +891,57 @@ function Invoke-FakeBootstrapRequest {
             }
             return (& $out @($s.sps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) }))
         }
-        "^GET $G/applications$" { return (& $out @($s.apps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) })) }
+        "^GET $G/applications$" {
+            # A LIST: every keyCredentials row comes back with key null (Learn, keyCredential: key is returned only for a single object).
+            $rows = @($s.apps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) } | ForEach-Object {
+                    $copy = [ordered]@{}; foreach ($k in @($_.Keys)) { $copy[$k] = $_[$k] }
+                    $copy['keyCredentials'] = @(foreach ($kc in @($_.keyCredentials)) { $row = [ordered]@{}; foreach ($k in @($kc.Keys)) { $row[$k] = $kc[$k] }; $row['key'] = $null; [pscustomobject] $row })
+                    $copy })
+            return (& $out $rows)
+        }
         "^GET $G/applications/([^/]+)$" {
             $hit = @($s.apps | Where-Object { $_.id -ceq $Matches[1] })
-            if ($hit.Count -ne 1) { throw "fake bootstrap: 404 $path" }
-            return [pscustomobject] $hit[0]
+            if ($hit.Count -ne 1) { throw (New-Refusal 'not-found' "refused: bootstrap GET $path answered 404 Request_ResourceNotFound") }
+            $copy = [ordered]@{}; foreach ($k in @($hit[0].Keys)) { $copy[$k] = $hit[0][$k] }
+            $first = $true
+            $held = @($hit[0].keyCredentials)
+            if ($s.ContainsKey('key_stale_rows') -and $null -ne $s.key_stale_rows -and [int] $s.key_stale_reads -gt 0) {
+                # The list as it was before the PATCH, for key_stale_reads reads.
+                $held = @($s.key_stale_rows); $s.key_stale_reads = [int] $s.key_stale_reads - 1
+                if ([int] $s.key_stale_reads -eq 0) { $s.key_stale_rows = $null }
+                $s.calls += @('GET application (stale)'); Save-FakeState $s
+            }
+            $copy['keyCredentials'] = @(foreach ($kc in @($held)) { $row = [ordered]@{}; foreach ($k in @($kc.Keys)) { $row[$k] = $kc[$k] }; if ($first -and $s.key_single_get_without_key) { $row['key'] = $null }; $first = $false; [pscustomobject] $row })
+            return [pscustomobject] $copy
+        }
+        "^PATCH $G/applications/([^/]+)$" {
+            # keyCredentials REPLACES the whole list (Learn, applications-how-to-add-certificate). A row without its key is a 400.
+            $hit = @($s.apps | Where-Object { $_.id -ceq $Matches[1] })
+            if ($hit.Count -ne 1) { throw (New-Refusal 'not-found' "refused: bootstrap PATCH $path answered 404 Request_ResourceNotFound") }
+            if ($null -eq $body -or -not $body.ContainsKey('keyCredentials')) { throw "fake bootstrap: PATCH $path without keyCredentials is not modelled" }
+            if ([string] $s.key_stop_at -ceq 'patch-before') { $s.key_stop_at = ''; Save-FakeState $s; throw 'the run was stopped before the PATCH was sent (fake)' }
+            $before = @($hit[0].keyCredentials)
+            $had = @($before | ForEach-Object { [string] $_.customKeyIdentifier })
+            $rows = @(foreach ($k in @($body.keyCredentials)) {
+                    if ([string]::IsNullOrWhiteSpace([string] $k.key)) { throw (New-Refusal 'bad-request' "refused: bootstrap PATCH $path answered 400 KeyCredentialsInvalidKey") }
+                    $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String([string] $k.key))
+                    $row = ConvertTo-FakeKeyCredential -Certificate $c -DisplayName ([string] $k.displayName)
+                    if ($k.ContainsKey('keyId') -and $k.keyId) { $row.keyId = [string] $k.keyId }
+                    $row })
+            $added = @($rows | Where-Object { $had -notcontains [string] $_.customKeyIdentifier })
+            $hit[0].keyCredentials = @($rows)
+            if ($s.ContainsKey('key_stale_reads') -and [int] $s.key_stale_reads -gt 0) { $s.key_stale_rows = @($before) }
+            $s.key_new_rows = @($s.key_new_rows) + @($added | ForEach-Object { [string] $_.customKeyIdentifier })
+            if ($s.key_other_pc_patch) {
+                # Another computer's PATCH lands right after this one, built from the list as it was before: its own row is there, ours is gone.
+                $other = New-FakeOtherComputerCertificate
+                $hit[0].keyCredentials = @($before) + @((ConvertTo-FakeKeyCredential -Certificate $other -DisplayName 'stamp computer OTHER-PC'))
+                $s.key_other_pc_patch = $false
+            }
+            $stopAfter = ([string] $s.key_stop_at -ceq 'patch-after'); if ($stopAfter) { $s.key_stop_at = '' }
+            & $write "PATCH applications $($hit[0].id) keyCredentials=$(@($body.keyCredentials).Count)"
+            if ($stopAfter) { throw 'the run was stopped right after the PATCH landed (fake)' }
+            return $null
         }
         "^POST $G/applications$" {
             $keys = @(foreach ($k in @($body.keyCredentials)) { $der = [Convert]::FromBase64String([string] $k.key); $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($der); ConvertTo-FakeKeyCredential -Certificate $c -DisplayName ([string] $k.displayName) })
