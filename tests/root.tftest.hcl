@@ -214,7 +214,7 @@ run "root_plans_with_no_vm_device_ids" {
   }
 }
 
-# The size in the values file reaches the desktop; without one it is data's standard size, and one that isn't allowed refuses.
+# The size in the values file reaches the desktop; without one it is data's standard size. (That a size that isn't allowed refuses is shown in tests/avd.tftest.hcl.)
 run "root_takes_the_size_from_the_values_file" {
   command = plan
 
