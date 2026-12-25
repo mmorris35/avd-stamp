@@ -180,7 +180,9 @@ The stamp keeps what it has built in `current.json` in the state folder.
 - Another program can hold that file (a virus scanner, a sync program). The stamp tries for about half a minute, then ends with `record-not-written` and leaves the whole record beside it. The next verb puts it in place by itself and says so.
 - When another run has written a record since, the stamp can't know which is the latest. `stamp apply` and `stamp enforce` refuse `record-unclear` and name the files; the others go on and say it.
 - A record that is empty or damaged is never read as "nothing is built". Put a good copy back. Without one, `stamp status`, `stamp stop`, `stamp signout` and `stamp undo` still work; everything else refuses `record-damaged`.
-- `stamp undo` works in each of these cases. When there is no `current.json` at all, it says where it looked.
+- When another program holds the record so that it can't be read, the stamp waits a few seconds and then ends with `record-held`, `undo` too: try again in a moment.
+- A run that waited for its turn, or at a question, while another one ended refuses `record-changed` before it does anything. Start it again.
+- `stamp undo` works with a damaged record and with an unclear one. When there is no `current.json` at all, it says where it looked.
 
 ## The stamp's own key: `stamp key`
 

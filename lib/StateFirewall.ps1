@@ -69,11 +69,14 @@ function Lock-StateAccount {
     $dir = Get-FirewallRecordDir -StateDir $StateDir
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $path = Join-Path $dir "$Account.lock"
+    $lock = $null
     try {
-        return [System.IO.File]::Open($path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $lock = [System.IO.File]::Open($path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
     } catch [System.IO.IOException] {
         throw (New-Refusal 'state-run-in-progress' "refused: another stamp run holds the lock for state account $Account ($path); wait for it to finish")
     }
+    try { Assert-RecordAsRead -StateDir $StateDir } catch { $lock.Dispose(); throw }   # from here on nobody else writes the record
+    return $lock
 }
 
 function Invoke-StateFirewallLocked {

@@ -137,8 +137,16 @@ function Get-CurrentStampRecord {
             finally { $lock.Dispose() }
         }
     }
+    if ($read.state -ceq 'held') {
+        # undo refuses here too: the record is most likely fine, and trying again is better than going on without it.
+        if ($Verb -cnotin @($rules.go_on_held)) { throw (New-Refusal 'record-held' (Get-RecordLine -Name 'held' -Read $read)) }
+        Write-StampLog (Get-RecordLine -Name 'held_go_on' -Read $read)
+        return (New-StandInRecord -RunId $RunId)
+    }
     if ($read.state -ceq 'damaged') {
-        if ($Verb -cnotin @($rules.go_on_without)) { throw (New-Refusal 'record-damaged' (Get-RecordLine -Name 'damaged' -Read $read)) }
+        if ($Verb -cnotin @($rules.go_on_without)) {
+            throw (New-Refusal 'record-damaged' (Get-RecordLine -Name $(if (@($read.whole).Count -gt 0) { 'damaged_beside' } else { 'damaged' }) -Read @{ path = $read.path; kept = $read.whole }))
+        }
         Write-StampLog (Get-RecordLine -Name 'damaged_go_on' -Read $read)
         return (New-StandInRecord -RunId $RunId)
     }

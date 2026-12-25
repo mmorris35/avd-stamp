@@ -136,11 +136,15 @@ function Write-JsonFile {
 }
 
 function Read-RecordFile {
-    # One file as @{ path; whole; record; mark; bytes }: a record is whole when it reads as an object. $null when it can't be read now.
-    param([Parameter(Mandatory)][string] $Path)
+    # One file as @{ path; whole; record; mark; bytes }: a record is whole when it reads as an object. $null when it can't be
+    # read now: another program holds it, or it has just gone. Tried again for as long as data/files.json read_waits says.
+    param([Parameter(Mandatory)][string] $Path, [AllowNull()][int[]] $Waits)
     $bytes = $null
-    foreach ($wait in 50, 100, 200, 0) { try { $bytes = [System.IO.File]::ReadAllBytes($Path); break } catch { if (-not (Test-Path -LiteralPath $Path)) { break }; Start-Sleep -Milliseconds $wait } }   # somebody may be putting it in place right now
-    if ($null -eq $bytes) { return $null }
+    if ($null -eq $Waits) { $Waits = @(foreach ($w in @((Get-StampData 'files').read_waits)) { @([int] $w.ms) * [int] $w.tries }) }
+    for ($try = 0; ; $try++) {
+        try { $bytes = [System.IO.File]::ReadAllBytes($Path); break }
+        catch { if ($try -ge $Waits.Count -or -not (Test-Path -LiteralPath $Path)) { return $null }; Start-Sleep -Milliseconds $Waits[$try] }
+    }
     $value = $null
     try { $value = [System.Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable -Depth 32 -ErrorAction Stop } catch { Write-Debug 'not whole' }
     return @{ path = $Path; whole = ($value -is [System.Collections.IDictionary]); record = $value; mark = (Get-TextMark -Bytes $bytes); bytes = $bytes }
@@ -166,25 +170,31 @@ function Read-StampRecord {
         good      the record is whole and nothing newer lies beside it
         newer     a run could not put its record in place, and what it meant to replace is what lies there: record is the newer one
         unclear   files lie beside it and nothing says which is the latest; record is the one in its place, or $null
-        damaged   the record is there and can't be read; record is $null
+        damaged   the record is there, was read, and is no record; record is $null, whole names the kept files that are one
+        held      the record is there and could not be opened: another program holds it. It says nothing about the record itself
       Changes nothing. Move-NewerRecord puts a newer one in its place.
     #>
-    param([Parameter(Mandatory)][string] $StateDir)
+    param([Parameter(Mandatory)][string] $StateDir, [AllowNull()][int[]] $Waits)
     $path = Join-Path $StateDir 'current.json'
-    $out = [ordered]@{ state = 'none'; record = $null; path = $path; kept = @() }
+    $out = [ordered]@{ state = 'none'; record = $null; path = $path; kept = @(); whole = @() }
     if (-not (Test-Path -LiteralPath $StateDir -PathType Container)) { return $out }
     $there = Test-Path -LiteralPath $path -PathType Leaf
-    $now = $(if ($there) { Read-RecordFile -Path $path } else { $null })
+    $now = $(if ($there) { Read-RecordFile -Path $path -Waits $Waits } else { $null })
+    if ($there -and $null -eq $now) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { $out.state = 'held'; return $out }
+        $there = $false   # it went while it was read: an undo has just ended
+    }
     $mark = $(if ($null -ne $now) { [string] $now.mark } else { 'new' })
     $script:RecordBase[$path] = $mark
     $kept = @(foreach ($k in @(Get-KeptRecordFiles -Path $path)) {
-            $file = Read-RecordFile -Path $k.path
+            $file = Read-RecordFile -Path $k.path -Waits $Waits
             if ($null -eq $file -or ($k.half_is_nothing -and -not $file.whole)) { continue }   # another run is writing it, or was killed in the middle
             if ($file.mark -ceq $mark) { continue }   # what it holds is in its place already
             $file['base'] = $k.base; $file
         })
     $out.kept = @($kept | ForEach-Object { [string] $_.path })
-    if ($there -and ($null -eq $now -or -not $now.whole)) { $out.state = 'damaged'; return $out }
+    $out.whole = @($kept | Where-Object { $_.whole } | ForEach-Object { [string] $_.path })
+    if ($there -and -not $now.whole) { $out.state = 'damaged'; return $out }
     if ($there) { $out.record = $now.record }
     if ($kept.Count -eq 0) { if ($there) { $out.state = 'good' }; return $out }
     $texts = @($kept | ForEach-Object { [string] $_.mark } | Select-Object -Unique)
@@ -203,6 +213,17 @@ function Move-NewerRecord {
     $script:KeptRecords[$read.path] = @(@($script:KeptRecords[$read.path]) + @($read.kept) | Where-Object { $_ } | Select-Object -Unique)
     Write-WholeFile -Path $read.path -Text $text
     return $true
+}
+
+function Assert-RecordAsRead {
+    # Under the run lock, before anything is done: the record must still be the one this run read. Between the two another run
+    # can have ended (a build waits at its question for as long as a person does), and its record would be written over.
+    param([Parameter(Mandatory)][string] $StateDir)
+    $path = Join-Path $StateDir 'current.json'
+    if (-not $script:RecordBase.ContainsKey($path)) { return }   # this verb has read none
+    $now = $(if (Test-Path -LiteralPath $path -PathType Leaf) { Read-RecordFile -Path $path } else { @{ mark = 'new' } })
+    if ($null -eq $now) { throw (New-Refusal 'record-held' (Get-RecordLine -Name 'held' -Read @{ path = $path; kept = @() })) }
+    if ([string] $now.mark -cne [string] $script:RecordBase[$path]) { throw (New-Refusal 'record-changed' (Get-RecordLine -Name 'changed' -Read @{ path = $path; kept = @() })) }
 }
 
 function Remove-StampRecord {

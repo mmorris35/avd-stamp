@@ -51,6 +51,7 @@ function New-UiSession {
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
         signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
+        record_read = $null   # the last record that could be read: another program may hold the file for a moment
         window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
         app = $false; owner_gone = $false; closing = $false; lock = $null
         look_on = [bool] ((-not $Practice -or [bool] $u.practice) -and -not ($values.ContainsKey([string] $u.values_key) -and $values[[string] $u.values_key] -is [bool] -and -not $values[[string] $u.values_key]))
@@ -548,7 +549,8 @@ function Get-UiState {
     $active = ($null -ne $run -and -not $run.finished -and -not $run.quiet)
     $pending = Get-UiPendingConfirm -Session $Session
     $actions = Get-UiActions
-    $read = Read-StampRecord -StateDir $Session.state_dir
+    $read = Read-StampRecord -StateDir $Session.state_dir -Waits @(20, 50)   # the page asks again in a moment, so it waits for nobody
+    if ([string] $read.state -ceq 'held' -and $null -ne $Session.record_read) { $read = $Session.record_read } elseif ([string] $read.state -cne 'held') { $Session.record_read = $read }
     $current = $read.record
     $unread = ($null -eq $current -and [string] $read.state -cne 'none')   # something is there and can't be used: never "nothing is built"
 

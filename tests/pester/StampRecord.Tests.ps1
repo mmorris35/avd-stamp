@@ -85,6 +85,38 @@ Describe 'which record is the latest (Read-StampRecord)' {
     It 'a damaged record is never "nothing"' {
         foreach ($k in $Damaged.Keys) { [System.IO.File]::WriteAllBytes($path, $Damaged[$k]); $r = Read-StampRecord -StateDir $dir; $r.state | Should -Be 'damaged' -Because $k; $r.record | Should -BeNullOrEmpty }
     }
+    It 'a record that another program holds is held, not damaged, and nothing is said about it; twin: let go, it is good' {
+        [System.IO.File]::WriteAllText($path, $old)
+        $hold = [System.IO.File]::Open($path, 'Open', 'Read', 'None')
+        try { $r = Read-StampRecord -StateDir $dir -Waits @(1, 1) } finally { $hold.Dispose() }
+        $r.state | Should -Be 'held'; $r.record | Should -BeNullOrEmpty
+        (Read-StampRecord -StateDir $dir).state | Should -Be 'good'
+    }
+    It 'reading waits about five seconds for a program that lets go' {
+        $all = @(foreach ($w in @((Get-StampData 'files').read_waits)) { @([int] $w.ms) * [int] $w.tries })
+        ($all | Measure-Object -Sum).Sum | Should -BeGreaterThan 3000
+        ($all | Measure-Object -Sum).Sum | Should -BeLessThan 10000
+    }
+    It 'a damaged record names the whole ones beside it, and not a half one' {
+        [System.IO.File]::WriteAllBytes($path, $Damaged.zeros)
+        $k = Set-Kept -Dir $dir -Text $newer -Base $old
+        $null = Set-Kept -Dir $dir -Text '{ "applied_r' -Base $old -Run 222
+        $r = Read-StampRecord -StateDir $dir
+        $r.state | Should -Be 'damaged'
+        @($r.whole) | Should -Be @($k)
+    }
+    It 'the run lock is given only while the record is the one this run read; twin: nobody wrote, or this verb read none' {
+        [System.IO.File]::WriteAllText($path, $old)
+        (Lock-StateAccount -Account 'none' -StateDir $dir).Dispose()
+        $null = Read-StampRecord -StateDir $dir
+        (Lock-StateAccount -Account 'none' -StateDir $dir).Dispose()
+        [System.IO.File]::WriteAllText($path, $newer)
+        ({ Lock-StateAccount -Account 'none' -StateDir $dir } | Should -Throw -PassThru).Exception.Reason | Should -Be 'record-changed'
+        $null = Read-StampRecord -StateDir $dir
+        (Lock-StateAccount -Account 'none' -StateDir $dir).Dispose()   # and the refusal has let go of the lock
+        Remove-Item -LiteralPath $path
+        ({ Lock-StateAccount -Account 'none' -StateDir $dir } | Should -Throw -PassThru).Exception.Reason | Should -Be 'record-changed' -Because 'an undo ended in between'
+    }
     It 'a kept file names the record this run last read, not the one that lies there when the write fails' {
         [System.IO.File]::WriteAllText($path, $old)
         $null = Read-StampRecord -StateDir $dir
@@ -118,6 +150,30 @@ Describe 'the verbs, from end to end' {
         $u.exit | Should -Be 0 -Because $u.output
         Test-Path -LiteralPath (Get-RecordPath $w) | Should -BeFalse
         (Invoke-Stamp -Verb verify-clean -Values $w.values).exit | Should -Be 0
+    }
+    It 'a held record: plan, apply and undo ask to try again and change nothing, status goes on; let go, undo works from it' {
+        $w = New-BuiltWorld
+        $before = @((Read-FakeState).calls | Where-Object { $_ -match '^(PATCH|POST|DELETE|terraform) ' }).Count
+        $hold = [System.IO.File]::Open((Get-RecordPath $w), 'Open', 'Read', 'None')
+        try {
+            foreach ($verb in 'plan', 'apply', 'undo') {
+                $r = Invoke-Stamp -Verb $verb -Values $w.values -Typed @([string] $Phrases[$(if ($verb -ceq 'undo') { 'undo' } else { 'apply' })])
+                $r.exit | Should -Be 2 -Because "$verb $($r.output)"
+                (Get-LatestReadback $w).refusal | Should -Be 'record-held' -Because $verb
+            }
+            (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
+        } finally { $hold.Dispose() }
+        @((Read-FakeState).calls | Where-Object { $_ -match '^(PATCH|POST|DELETE|terraform) ' }).Count | Should -Be $before
+        (Invoke-Stamp -Verb undo -Values $w.values -Typed @([string] $Phrases.undo)).exit | Should -Be 0
+    }
+    It 'a damaged record with a whole one beside it: the refusal names that file' {
+        $w = New-BuiltWorld; $whole = [System.IO.File]::ReadAllText((Get-RecordPath $w))
+        [System.IO.File]::WriteAllBytes((Get-RecordPath $w), $Damaged.zeros)
+        $k = Set-Kept -Dir $w.state -Text $whole -Base 'something else'
+        $r = Invoke-Stamp -Verb plan -Values $w.values
+        $r.exit | Should -Be 2
+        ($r.output -replace '\s+', '') | Should -Match ([regex]::Escape((Split-Path -Leaf $k)))
+        $r.output | Should -Not -Match 'your backup has one'
     }
     It 'a newer record beside it is put in place by the next verb, which says so and works from it' {
         $w = New-BuiltWorld; $p = Get-RecordPath $w
@@ -178,5 +234,14 @@ Describe 'the page' {
         $s = Get-UiState -Session (New-UiSession -ValuesPath $values)
         $s.state | Should -Be $want
         $s.built | Should -Be $built
+    }
+    It 'while another program holds the record the page goes on with the last one it read' {
+        $dir = New-StateDir; $values = Join-Path $dir 'values.json'; $state = Join-Path $dir 'state'; $null = New-Item -ItemType Directory -Path (Join-Path $state 'ui') -Force
+        @{ state_dir = $state } | ConvertTo-Json | Set-Content -LiteralPath $values
+        $f = Join-Path $state 'current.json'; [System.IO.File]::WriteAllText($f, '{ "state": "applied" }')
+        $session = New-UiSession -ValuesPath $values
+        (Get-UiState -Session $session).state | Should -Be 'built'
+        $hold = [System.IO.File]::Open($f, 'Open', 'Read', 'None')
+        try { (Get-UiState -Session $session).state | Should -Be 'built'; (Get-UiState -Session (New-UiSession -ValuesPath $values)).state | Should -Be 'record_unread' -Because 'twin: one that never read it can''t know' } finally { $hold.Dispose() }
     }
 }
