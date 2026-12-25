@@ -39,6 +39,7 @@
         "bootstrap",
         "breakglass",
         "signin",
+        "signout",
         "status",
         "connect",
         "start",

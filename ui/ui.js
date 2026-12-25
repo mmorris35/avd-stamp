@@ -127,7 +127,7 @@
       row.appendChild(input);
       row.appendChild(button(t.send, 'primary', send));
     }
-    row.appendChild(button(t.not_now, '', function () { post('/api/typed', { line: '' }); }));
+    row.appendChild(button(S.confirm.no, '', function () { post('/api/typed', { line: '' }); }));
     c.appendChild(row);
   }
   function placeConfirm() {
@@ -198,7 +198,9 @@
       m.appendChild(p);
       var row = el('div', 'row');
       row.appendChild(button(t.signin.button, S.signin.state === 'in' ? '' : 'primary', function () { run('signin'); }, !!S.running)); forAction(row.lastChild, 'signin');
+      if (S.signin.state === 'in' || S.signin.state === 'wrong') { row.appendChild(button(t.signin.signout, '', function () { run('signout'); }, !!S.running || !!S.signin.shared)); forAction(row.lastChild, 'signout'); }
       m.appendChild(row);
+      if (S.signin.shared) { m.appendChild(el('p', 'soft', S.signin.shared)); }
     },
     plan: function (m, t) {
       m.appendChild(el('p', '', t.plan.about));

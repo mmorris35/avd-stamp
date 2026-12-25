@@ -100,5 +100,6 @@ function New-BootstrapClient {
         param([string] $TenantId, [string] $SubscriptionId)
         Invoke-AzSignIn -AzInvoker $this.AzInvoker -TenantId $TenantId -SubscriptionId $SubscriptionId
     }
+    $client | Add-Member -MemberType ScriptMethod -Name SignOut -Value { Invoke-AzSignOut -AzInvoker $this.AzInvoker }   # stamp signout only
     return $client
 }

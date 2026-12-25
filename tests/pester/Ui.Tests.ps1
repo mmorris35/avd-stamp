@@ -16,7 +16,7 @@ BeforeAll {
         $si.WorkingDirectory = $Root
         foreach ($a in @('-NoProfile', '-NonInteractive', '-File', (Join-Path $Root 'ui.ps1'), '-Offline') + @($(if (-not $Window) { '-NoBrowser' }))) { $si.ArgumentList.Add($a) }
         $si.Environment['STAMP_FAKE_EVENT_DELAY_MS'] = [string] $DelayMs
-        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR', 'AZURE_CONFIG_DIR') { $null = $si.Environment.Remove($k) }   # the last one is set on GitHub's Windows runner, and there the page offers no sign-out
         $p = [System.Diagnostics.Process]::new(); $p.StartInfo = $si
         $null = $p.Start()
         $handler = [System.Net.Http.HttpClientHandler]::new(); $handler.AllowAutoRedirect = $false; $handler.UseCookies = $false; $handler.UseProxy = $false
@@ -164,8 +164,8 @@ Describe 'D (unit): data/ui.json is the page''s only source of words, actions an
             $e.Exception.Reason | Should -Be 'ui-verb-never'
         } finally { $rows.Remove("do-$verb") }
     }
-    It 'only the words of apply and stop may be sent by a button: undo and the extra phrases are never under confirm.buttons' {
-        @($Data.confirm.buttons.Keys | Sort-Object) | Should -Be @('apply', 'stop', 'stop_open_session', 'stop_sessions_unread')
+    It 'only the words of apply, stop and the question of a sign-out may be sent by a button: undo and the extra phrases are never under confirm.buttons' {
+        @($Data.confirm.buttons.Keys | Sort-Object) | Should -Be @('apply', 'signout_desktop_on', 'stop', 'stop_open_session', 'stop_sessions_unread')
         (Get-StampData 'confirmations').phrases.apply | Should -Be 'yes'
     }
     It 'the page never says "compliant" or "certified", and the device row says "Meets the device rules" only from the verb' {
@@ -315,7 +315,7 @@ Describe 'The page opens in a window of its own (data/ui.json window)' {
         $si = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
         $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true; $si.WorkingDirectory = $RepoRoot
         foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $RepoRoot 'ui.ps1'), '-Offline') { $si.ArgumentList.Add($a) }
-        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR', 'AZURE_CONFIG_DIR') { $null = $si.Environment.Remove($k) }   # the last one is set on GitHub's Windows runner, and there the page offers no sign-out
         $p = [System.Diagnostics.Process]::Start($si)
         $lines = [System.Collections.Generic.List[string]]::new()
         $read = @{ task = $p.StandardOutput.ReadLineAsync() }
@@ -454,12 +454,12 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
     }
     It 'the line about the sign-in: <why>' -ForEach @(
         @{ why = 'nothing read yet'; state = 'unknown'; account = $null; line = 'Not checked yet who is signed in'; tone = '' }
-        @{ why = 'the right account'; state = 'in'; account = @{ user = 'a@b.example'; tenant = 'B'; other_user = $false }; line = 'Signed in as a@b.example, B'; tone = '' }
-        @{ why = 'an older Azure CLI without the tenant''s name'; state = 'in'; account = @{ user = 'a@b.example'; tenant = ''; other_user = $false }; line = 'Signed in as a@b.example'; tone = '' }
-        @{ why = 'not the desktop''s user'; state = 'in'; account = @{ user = 'a@b.example'; tenant = 'B'; other_user = $true }; line = 'Signed in as a@b.example, B. The desktop belongs to another account.'; tone = 'warn' }
-        @{ why = 'another tenant'; state = 'wrong'; account = @{ user = 'a@c.example'; tenant = 'C'; other_user = $true }; line = 'Signed in as a@c.example, C. That is not the tenant or subscription this desktop belongs to'; tone = 'warn' }
-        @{ why = 'nobody'; state = 'out'; account = @{ user = ''; tenant = ''; other_user = $false }; line = 'Not signed in'; tone = '' }
-        @{ why = 'signed out since: the old name is gone'; state = 'out'; account = @{ user = 'a@b.example'; tenant = 'B'; other_user = $false }; line = 'Not signed in'; tone = '' }
+        @{ why = 'the right account'; state = 'in'; account = @{ user = 'a@b.example'; tenant = 'B'; desktop_user = '' }; line = 'Signed in as a@b.example, B'; tone = '' }
+        @{ why = 'an older Azure CLI without the tenant''s name'; state = 'in'; account = @{ user = 'a@b.example'; tenant = ''; desktop_user = '' }; line = 'Signed in as a@b.example'; tone = '' }
+        @{ why = 'not the desktop''s user'; state = 'in'; account = @{ user = 'a@b.example'; tenant = 'B'; desktop_user = 'c@b.example' }; line = 'Signed in as a@b.example, B. The desktop belongs to c@b.example.'; tone = '' }
+        @{ why = 'another tenant'; state = 'wrong'; account = @{ user = 'a@c.example'; tenant = 'C'; desktop_user = 'c@b.example' }; line = 'Signed in as a@c.example, C. That is not the tenant or subscription this desktop belongs to'; tone = 'warn' }
+        @{ why = 'nobody'; state = 'out'; account = @{ user = ''; tenant = ''; desktop_user = '' }; line = 'Not signed in'; tone = '' }
+        @{ why = 'signed out since: the old name is gone'; state = 'out'; account = @{ user = 'a@b.example'; tenant = 'B'; desktop_user = '' }; line = 'Not signed in'; tone = '' }
     ) {
         $v = Get-UiAccountView -Session @{ signin = $state; account = $account }
         $v.line | Should -BeExactly $line
@@ -486,11 +486,12 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         $end = { param($S, [string] $Action, [int] $Exit, [string[]] $Lines)
             $f = Join-Path $dir 'p.jsonl'; $Lines | Set-Content -LiteralPath $f
             $row = (Get-UiActions)[$Action]
-            Complete-UiRun -Session $S -Run @{ action = $Action; verb = $row.verb; quiet = $row.Contains('quiet'); view = ''; build_kind = ''; planned = @(); replaced = @(); progress = $f } -Exit $Exit }
-        $account = '{"utc":"2026-01-01T00:00:00Z","kind":"account","id":"operator","state":"in","seconds":0,"user":"a@b.example","tenant":"B","other_user":false}'
+            Complete-UiRun -Session $S -Run @{ action = $Action; verb = $row.verb; quiet = $row.Contains('quiet'); view = $(if ($row.Contains('view') -and $row.view -eq 'card') { 'card' } else { '' }); build_kind = ''; planned = @(); replaced = @(); progress = $f } -Exit $Exit }
+        $account = '{"utc":"2026-01-01T00:00:00Z","kind":"account","id":"operator","state":"in","seconds":0,"user":"a@b.example","tenant":"B","desktop_user":""}'
         $s = @{ state_dir = $dir; run_dir = $dir; practice = $false; signin = 'unknown'; account = $null; last = $null; notice = $null; notice_for = ''; card = $null; soon = $null; run = $null; plan = $null; build = $null }
         & $end $s 'status-timed' 0 @($account)
         $s.signin | Should -Be 'in'
+        $s.read_once | Should -BeTrue
         & $end $s 'plan' 2 @($account, '{"utc":"2026-01-01T00:00:00Z","kind":"end","id":"plan","state":"failed","seconds":1,"reason":"operator-not-signed-in"}')
         $s.signin | Should -Be 'out'
         & $end $s 'status-timed' 0 @($account)
@@ -882,6 +883,37 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $titles | Should -Contain 'The desktop is on. Waiting until it is ready for you'
         $all[-1].button.label | Should -Be 'Connect'
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.user_sessions = @() }
+    }
+    It 'sign out: signed out first, then one question about the running desktop; Leave it on leaves it on, and the words say that Windows App still remembers' {
+        (Start-UiAction -Ui $ui -Action 'signout').Status | Should -Be 202
+        $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        "$($s.running.title) | $($s.confirm.button) | $($s.confirm.no)" | Should -Be 'You are signed out. One question is left below | Stop it too | Leave it on'
+        (Send-Ui -Ui $ui -Path '/api/typed' -Method 'POST' -Body '{"line":""}' -Origin $ui.Origin).Status | Should -Be 200
+        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s.state | Should -Be 'ready' -Because 'leaving it on is an answer, not a problem'
+        $s.account.line | Should -Be 'Not signed in'
+        $s.signin.text | Should -Be 'Stamp is signed out. You can still start, stop and connect. Windows App still remembers you: open it, click your picture at the top right, then Sign out.'
+        $s.desktop.power.stop | Should -BeTrue
+    }
+    It 'connect works while nobody is signed in: it runs with the stamp''s own key and asks for no sign-in' {
+        (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202
+        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s.state | Should -Be 'ready'
+        $s.account.line | Should -Be 'Not signed in' -Because 'opening the desktop proves nothing about this sign-in'
+        (Start-UiAction -Ui $ui -Action 'signin').Status | Should -Be 202
+        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].account.line | Should -Be 'Signed in as you@practice.example, Practice Company'
+    }
+    It 'sign out and Stop it too: one question, and the desktop is off' {
+        (Start-UiAction -Ui $ui -Action 'signout').Status | Should -Be 202
+        (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1].confirm.name | Should -Be 'signout_desktop_on'
+        (Send-Ui -Ui $ui -Path '/api/confirm' -Method 'POST' -Body '{}' -Origin $ui.Origin).Status | Should -Be 200
+        $seen = @(Wait-UiState -Ui $ui -State 'off', 'problem')
+        $seen[-1].state | Should -Be 'off'
+        @($seen | Where-Object { $null -ne $_.confirm -and $_.confirm.name -ne 'signout_desktop_on' }).Count | Should -Be 0 -Because 'the stop does not ask a second time'
+        (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202   # on again and signed in again, for what follows
+        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].state | Should -Be 'ready'
+        (Start-UiAction -Ui $ui -Action 'signin').Status | Should -Be 202
+        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].signin.state | Should -Be 'in'
     }
     It 'Connect is greyed out with the reason while the desktop is not ready' {
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.session_host.status = 'Unavailable' }

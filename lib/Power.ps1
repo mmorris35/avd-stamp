@@ -104,7 +104,7 @@ function Invoke-StampStop {
       saying whether somebody has work open there. A desktop that was shut down from inside Windows is still charged for;
       this ends that too, without a question. It ends well only when Azure answers that the machine is deallocated. Under the run lock.
     #>
-    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir)
+    param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)][string] $StateDir, [switch] $Asked)
     $rules = Get-PowerRules
     $lock = Lock-StateAccount -Account $Account -StateDir $StateDir
     try {
@@ -113,7 +113,8 @@ function Invoke-StampStop {
         if ($word -ceq [string] $rules.released) { Write-StampLog ([string] $rules.lines.already_off) }
         else {
             # A desktop that Windows has shut down holds nobody's work any more: ending its charge needs no question.
-            if (@($rules.on) -ccontains $word) { Confirm-TypedPhrase -Name (Get-StopPhraseName -Arm $Clients.arm -HostPoolId $ids.host_pool) | Out-Null }
+            # -Asked: the sign-out has asked its own question already.
+            if (-not $Asked -and @($rules.on) -ccontains $word) { Confirm-TypedPhrase -Name (Get-StopPhraseName -Arm $Clients.arm -HostPoolId $ids.host_pool) | Out-Null }
             Write-PowerStep -Step 'stopping'
             try {
                 Invoke-PowerAction -Arm $Clients.arm -Action DeallocateVirtualMachine -VmId $ids.virtual_machine
