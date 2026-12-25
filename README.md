@@ -242,7 +242,7 @@ sequenceDiagram
     S->>E: read back every object
     S-->>O: read-back OK / MISSING (non-zero on any MISSING)
     O->>S: stamp enforce (type "enforce")
-    S->>E: check: operator's sign-in shows no report-only failure,<br/>Autopilot device and VM compliant<br/>and a recent sign-in of every emergency account
+    S->>E: check: the operator's own sign-ins would have passed every rule,<br/>and a recent sign-in of every emergency account
     S->>E: switch policies to enforced
     S->>E: read back
     S-->>O: read-back, mode, profile
@@ -250,15 +250,17 @@ sequenceDiagram
 
 ### The settings review
 
-What the desktop, the sign-in rules, the device rules and the stamp's own rights are built with is looked at setting by setting against the makers' own pages. That review ships with the stamp: `data/settings-review.json` holds its day, what was found for every setting, and a fingerprint of each data file that holds settings.
+What the desktop, the sign-in rules, the device rules and the stamp's own rights are built with is looked at setting by setting against the makers' own pages. That review ships with the stamp: `data/settings-review.json` holds its day, what was found for every setting in the eleven data files that hold some, and a fingerprint of each of these files.
 
-- **A changed setting without a review** refuses `stamp apply`, `stamp enforce` and `stamp bootstrap` by name. `stamp plan` only says it.
-- **A review older than 30 days** does not refuse: `stamp apply` and `stamp enforce` ask you to type `build with settings last checked on <day>`. Update Stamp first. If there is no newer version, the delay is on our side and nothing on your desktop is wrong. `stamp bootstrap` asks nothing and only says it.
+- **A changed setting without a review** refuses `stamp apply`, `stamp enforce`, `stamp bootstrap` and `stamp breakglass -Create` by name. `stamp plan` only says it.
+- **A review older than 30 days** does not refuse: `stamp apply` and `stamp enforce` ask you to type `build with settings last checked on <day>`. Update Stamp first. If there is no newer version, the delay is on our side and nothing on your desktop is wrong. `stamp bootstrap` and `stamp breakglass -Create` ask nothing and only say it.
 - **You changed a setting for your own use.** The licence allows it. Look at the setting yourself, then write an entry into `own-settings-review.json` beside your values file: `{ "entries": [ { "file": "avd", "fingerprint": "...", "day": "2026-12-25", "checked": "what you checked, in your words" } ] }`. The refusal prints the file, its fingerprint and the place. No command writes it. It holds until the next change, and the plan and the run's record then say "reviewed by you, not by the makers of Stamp".
 - **After a plan** the settings must stay as they are: `stamp apply` refuses `settings-changed-since-plan`.
-- `start`, `stop`, `connect`, `status`, `undo`, `key`, `breakglass` and `workstation` never ask. They have to work always, or build nothing new from the settings. The status card shows when the settings were last checked.
+- `start`, `stop`, `connect`, `status`, `undo`, `key`, `workstation` and `breakglass` without `-Create` never ask. They have to work always, or build nothing new from the settings. The status card shows when the settings were last checked.
 
-It is a gate against an accident, not against somebody who changes a setting and the review together. What you set in the values file (the compliance overrides, the size, the optional phone sign-in) is outside every review.
+It is a gate against an accident, not against somebody who changes a setting and the review together. What you set in the values file (the compliance overrides, the size, the optional phone sign-in) is outside every review, and so is a value that is fixed in the code.
+
+**What the makers recommend and the stamp does not do today** stands in the same file under `recommended_not_done`, each with its page: Defender for Cloud and endpoint detection, time limits for idle sessions, control of which programs may run, token protection, a block of the device code sign-in, a minimum Windows version, more protection for the state account, and a way out to the internet of the desktop's own.
 
 ### The gates, enforce, undo and the cycle (J7)
 
@@ -344,7 +346,7 @@ stateDiagram-v2
 
 - **customer-enclave** *(closed until the location fence is built)*: long-lived, and only in a new tenant. Handover *(planned)* moves administration to the customer's own admins and break-glass custodians, and the operator's access is removed only after the customer's admins are proven to sign in.
 - **personal-research:** temporary. Destroy when done, with a final check that nothing the stamp created is left. An optional expiry date, as a reminder that never destroys anything, is *(planned)*.
-- **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings from the settings review, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
+- **CMMC mode** applies the CMMC Level 2 aligned catalog. **SECURE mode** adds security-only settings, for example phishing-resistant MFA once methods are registered. SECURE is configuration only; the documents and the claim stay "aligned to CMMC Level 2 practices".
 
 ## Opening the desktop
 

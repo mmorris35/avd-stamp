@@ -145,6 +145,8 @@ function Invoke-StampVerb {
             $identity = Assert-StampIdentityResolves -Clients $Clients -V $V -Readback $Readback
             Invoke-PlanGates -Clients $Clients -V $V -Readback $Readback -Current $current
             Assert-SizeAndRegionListed -V $V   # in our words, with the way out, before Terraform's
+            # Read before anything is planned: an own-settings-review.json that can't be read stops here, not after Terraform's work.
+            $review = Get-SettingsReviewStatus -ValuesPath ([string] $V.values_path) -Now $Clients.clock.Today()
             Assert-DesktopUserPresent -V $V   # A1: the three connect keys bootstrap writes, or desktop-user-missing
             Write-RemoteSignInNote -Read (Get-RemoteSignIn -Operator $Clients.bootstrap)   # informs, never blocks
             # A6: encryption at host for this plan: the VM that exists first, then the subscription feature (lib/EncryptionAtHost.ps1).
@@ -197,7 +199,6 @@ function Invoke-StampVerb {
                 $record['stamp_commit'] = Get-StampCommit
                 # The settings this plan was made from; apply compares them with the ones it would build. What the review says is
                 # said here already, and never stops a plan: it changes nothing.
-                $review = Get-SettingsReviewStatus -ValuesPath ([string] $V.values_path) -Now $Clients.clock.Today()
                 $record['settings'] = $review.fingerprints
                 foreach ($line in @(Get-SettingsReviewLines -Status $review)) { Write-StampLog $line; $record['notes'] += $line }
                 Write-StampLog (Get-StampVersionLine -Line 'version_line' -Current $current)
@@ -326,6 +327,8 @@ function Invoke-StampVerb {
         }
         'breakglass' {
             # Under the operator's delegated sign-in (NB5), outside state: discover, create what is missing with -Create, read methods back.
+            # -Create makes accounts that rule the tenant from data/breakglass.json: a changed setting refuses, as in bootstrap.
+            if ($CreateBreakGlass) { Assert-SettingsReviewed -V $V -Now $Clients.clock.Today() -NoQuestion | Out-Null }
             Invoke-BreakGlass -Operator $Clients.operator -Readback $Readback -Create:$CreateBreakGlass
             $group = Find-BreakGlassGroup -Operator $Clients.operator -Rules (Get-BreakGlassRules)
             $key = [string] (Get-StampData 'bootstrap').groups.emergency_values_key

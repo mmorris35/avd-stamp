@@ -555,7 +555,7 @@
       "settings": 8,
       "kind": "security",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
-      "found": "As on the page: all users, all resources, a compliant device. The page asks for at least one compliant device first; report-only until enforce, which checks that, does the same."
+      "found": "As on the page: all users, all resources, a compliant device. The page asks for at least one compliant device first. The stamp has no check of its own for that: enforce looks whether the operator's own sign-ins would have passed every rule, this one included, and a typed phrase gets past that when the logs can't be read."
     },
     {
       "path": "ca-templates.templates.device-class-block-all",

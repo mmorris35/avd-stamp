@@ -1,5 +1,5 @@
 {
-  "comment": "The settings review (lib/Freshness.ps1). covered: the data files that hold settings; every other file under data/ stands in no_setting with its reason, and a test compares both lists with the folder. The fingerprint of a covered file leaves out the names in left_out_names, only where the value is a text, and the paths in left_out_paths with everything below them; anything else counts, so a new note name asks for one review too many. record: the review that ships. own_record: beside the values file, for a person who changed a setting for their own use; no command writes it. max_age_days: an older review is no refusal, it asks for old_phrase (data/confirmations.json) with its day. CI is harder: a changed setting without a review fails, and a release with a review older than max_age_days fails (the release workflow).",
+  "comment": "The settings review (lib/Freshness.ps1). covered: the data files that hold settings; what the review calls every setting is every setting in these files. A fixed value in the code is outside it: the lock on the stamp's identity in lib/identity/BootstrapPlan.ps1 is one, and tests hold it.  every other file under data/ stands in no_setting with its reason, and a test compares both lists with the folder. The fingerprint of a covered file leaves out the names in left_out_names, only where the value is a text, and the paths in left_out_paths with everything below them; anything else counts, so a new note name asks for one review too many. record: the review that ships. own_record: beside the values file, for a person who changed a setting for their own use; no command writes it. max_age_days: an older review is no refusal, it asks for old_phrase (data/confirmations.json) with its day. CI is harder: a changed setting without a review fails, and a release with a review older than max_age_days fails (the release workflow).",
   "schema_version": 1,
   "covered": [
     "ca-templates",
@@ -27,7 +27,7 @@
     "live-seam": "what the check of the live clients expects",
     "module-literals": "the fixed values that stay in the modules, compared value by value by a test of their own",
     "settings-review": "the review itself",
-    "terraform": "the versions, folders and arguments Terraform is started with",
+    "terraform": "the versions, folders and arguments Terraform is started with, and that its state is read with the Entra sign-in (use_azuread_auth); the storage account refuses shared keys, so another value would only fail",
     "ui": "the page's words, order and buttons",
     "version": "the version of this stamp",
     "workstation": "the step after a build: records, waits and words; the policies it assigns are in intune"
@@ -116,7 +116,8 @@
     "missing": "the review of the settings that ships with Stamp is missing or can't be read. Get a fresh copy of Stamp",
     "future": "the review of the settings is dated in the future. Look at this PC's clock",
     "own": "{file}: reviewed by you, not by the makers of Stamp",
-    "unused_key": "the values file names a freshness_record. It is not read any more: the review of the settings ships with Stamp. The line can go"
+    "unused_key": "the values file names a freshness_record. It is not read any more: the review of the settings ships with Stamp. The line can go",
+    "own_not_counted": "your entry for {file} does not count: look at its {why}"
   },
   "refusals": {
     "how": "If you changed them on purpose, for your own use: look at them yourself, then write an entry into {own}, in a list named entries: file, fingerprint, day (yyyy-MM-dd) and, in your words, what you checked. File and fingerprint now: {prints}. It holds until the next change. If you changed nothing, get a fresh copy of Stamp",

@@ -4,7 +4,8 @@
 #
 # What it is: a gate against an accident. It is no protection against somebody who changes a setting and the review together.
 # What a person sets in the values file is outside it, and so are the verbs undo (it must always work), key (it must work when
-# the sign-in has ended), breakglass and workstation, which read covered files and build nothing new from them.
+# the sign-in has ended), workstation (it assigns what a build made) and breakglass without -Create, which only reads. The gate
+# stands before apply, enforce, bootstrap and breakglass -Create.
 #
 # What this file reads, and who can edit it (rule 7):
 #   data/freshness.json, data/settings-review.json, the covered data files    reviewed pull request only
@@ -72,7 +73,8 @@ function Get-CoveredSettings {
     param([Parameter(Mandatory)][string] $Name, [string] $Root = (Get-RepoRoot))
     $r = Get-ReviewRules
     $rules = @{ names = [System.Collections.Generic.HashSet[string]]::new([string[]] @($r.left_out_names), [System.StringComparer]::Ordinal); paths = [System.Collections.Generic.HashSet[string]]::new([string[]] @($r.left_out_paths.Keys), [System.StringComparer]::Ordinal); used = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }
-    $text = [System.Text.StringBuilder]::new(); $list = [ordered]@{}
+    $text = [System.Text.StringBuilder]::new()
+    $list = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)   # Z and z are two settings
     Write-SettingNode -Element (Get-CoveredElement -Name $Name -Root $Root) -Path $Name -Rules $rules -Text $text -List $list
     if ($list.Count -eq 0) { throw (New-Refusal 'settings-file-empty' "refused: data/$Name.json holds no setting, and it is on the list of files that hold some") }
     $sha = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text.ToString()))).ToLowerInvariant()
@@ -98,8 +100,8 @@ function ConvertTo-ReviewDay {
 
 function Read-OwnReviews {
     # The entries a person wrote for a copy they changed themselves: file, fingerprint, day, checked (their words). An entry
-    # without words, day or fingerprint does not count. No command writes this file.
-    param([AllowNull()][AllowEmptyString()][string] $ValuesPath)
+    # without words, day or fingerprint does not count, and a line says which one and why. No command writes this file.
+    param([AllowNull()][AllowEmptyString()][string] $ValuesPath, [switch] $Quiet)
     if ([string]::IsNullOrWhiteSpace($ValuesPath)) { return @() }
     $path = Join-Path (Split-Path -Parent $ValuesPath) ([string] (Get-ReviewRules).own_record)
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
@@ -108,7 +110,8 @@ function Read-OwnReviews {
     return @(foreach ($e in @($doc['entries'])) {
             if ($e -isnot [System.Collections.IDictionary]) { continue }
             $day = ConvertTo-ReviewDay $e['day']
-            if ($null -eq $day -or [string]::IsNullOrWhiteSpace([string] $e['checked']) -or [string] $e['fingerprint'] -cnotmatch '^[0-9a-f]{64}$') { continue }
+            $why = $(if ($null -eq $day) { 'day (yyyy-MM-dd)' } elseif ([string]::IsNullOrWhiteSpace([string] $e['checked'])) { 'checked (what you checked, in your words)' } elseif ([string] $e['fingerprint'] -cnotmatch '^[0-9a-f]{64}$') { 'fingerprint (64 characters)' } else { '' })
+            if ($why) { if (-not $Quiet) { Write-StampLog ([string] (Get-ReviewRules).lines.own_not_counted).Replace('{file}', [string] $e['file']).Replace('{why}', $why) }; continue }
             @{ file = [string] $e['file']; fingerprint = [string] $e['fingerprint']; day = $day }
         })
 }
@@ -120,7 +123,7 @@ function Get-SettingsReviewStatus {
       state: 'good'; 'old' (older than max_age_days); 'changed' (a covered file differs from the review and from every entry of
       the person's own); 'missing' (no review that can be read); 'future' (dated ahead of now). day is the oldest review used.
     #>
-    param([AllowNull()][AllowEmptyString()][string] $ValuesPath, [datetime] $Now = [datetime]::UtcNow, [string] $Root = (Get-RepoRoot))
+    param([AllowNull()][AllowEmptyString()][string] $ValuesPath, [datetime] $Now = [datetime]::UtcNow, [string] $Root = (Get-RepoRoot), [switch] $Quiet)
     $r = Get-ReviewRules
     $prints = Get-SettingsFingerprints -Root $Root
     $status = [ordered]@{ state = 'missing'; day = ''; good_until = ''; changed = @(); own = @(); fingerprints = $prints }
@@ -129,7 +132,7 @@ function Get-SettingsReviewStatus {
     if ($record -isnot [System.Collections.IDictionary] -or $record['files'] -isnot [System.Collections.IDictionary]) { return $status }
     $shipped = ConvertTo-ReviewDay $record['day']
     if ($null -eq $shipped) { return $status }
-    $own = @(Read-OwnReviews -ValuesPath $ValuesPath)
+    $own = @(Read-OwnReviews -ValuesPath $ValuesPath -Quiet:$Quiet)
     $days = @($shipped)
     foreach ($name in @($prints.Keys)) {
         if ($record['files'].Contains($name) -and [string] $record['files'][$name] -ceq $prints[$name]) { continue }
@@ -162,7 +165,7 @@ function Get-SettingsReviewRow {
     $w = (Get-StampData 'connect').card.settings_review
     $now = $Clients.clock.Today()
     $status = $null
-    try { $status = Get-SettingsReviewStatus -ValuesPath ([string] $V['values_path']) -Now $now } catch { Write-Debug 'no row can be made' }
+    try { $status = Get-SettingsReviewStatus -ValuesPath ([string] $V['values_path']) -Now $now -Quiet } catch { Write-Debug 'no row can be made' }
     if ($null -eq $status -or $status.state -cin 'missing', 'future') { return (New-CardRow -Id 'settings_review' -Value $null -Text $null -Reason ([string] $w.unread_reason) -ReadUtc $ReadUtc) }
     $key = [string] $status.state
     if ($key -ceq 'good' -and ((ConvertTo-ReviewDay $status.good_until) - $now).TotalDays -le [int] (Get-ReviewRules).warn_days) { $key = 'ends_soon' }

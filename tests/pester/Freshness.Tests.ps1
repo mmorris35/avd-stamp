@@ -24,7 +24,7 @@ BeforeAll {
         foreach ($n in 'lib', 'signers', 'modules', 'tests', 'stamp.ps1', 'readback.schema.json', 'main.tf', 'variables.tf') { Copy-Item -LiteralPath (Join-Path $RepoRoot $n) -Destination $root -Recurse }
         return $root
     }
-    function Invoke-StampAt { param([string] $Root, [string] $Verb, $World, [string[]] $Typed = @()) $saved = $script:StampScript; $fakes = $env:STAMP_FAKE_CLIENTS; try { $script:StampScript = Join-Path $Root 'stamp.ps1'; $env:STAMP_FAKE_CLIENTS = Join-Path $Root 'tests' 'pester' 'fakes' 'Clients.ps1'; Invoke-Stamp -Verb $Verb -Values $World.values -Typed $Typed } finally { $script:StampScript = $saved; $env:STAMP_FAKE_CLIENTS = $fakes } }
+    function Invoke-StampAt { param([string] $Root, [string] $Verb, $World, [string[]] $Typed = @(), [string[]] $More = @()) $saved = $script:StampScript; $fakes = $env:STAMP_FAKE_CLIENTS; try { $script:StampScript = Join-Path $Root 'stamp.ps1'; $env:STAMP_FAKE_CLIENTS = Join-Path $Root 'tests' 'pester' 'fakes' 'Clients.ps1'; Invoke-Stamp -Verb $Verb -Values $World.values -Typed $Typed -ExtraArgs $More } finally { $script:StampScript = $saved; $env:STAMP_FAKE_CLIENTS = $fakes } }
     function Set-OwnReview { param($World, [object[]] $Entries) @{ entries = $Entries } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path (Split-Path -Parent $World.values) ([string] $Rules.own_record)) }
 }
 
@@ -74,7 +74,7 @@ Describe 'what the review covers' {
 Describe 'the fingerprint' {
     It 'one fixed input has one fixed fingerprint, on every system' {
         $root = Join-Path $TestDrive 'fixed'; $null = New-Item -ItemType Directory -Path (Join-Path $root 'data')
-        [System.IO.File]::WriteAllText((Join-Path $root 'data' 'x.json'), "{`r`n `"b`": [1, 2.50, `"é<`"], `"comment`": `"out`", `"a`": { `"learn`": { `"k`": true }, `"Z`": null, `"z`": [ {`"n`": 1} ] } }")
+        [System.IO.File]::WriteAllText((Join-Path $root 'data' 'x.json'), "{`r`n `"b`": [1, 2.50, `"$([char] 0xE9)<`"], `"comment`": `"out`", `"a`": { `"learn`": { `"k`": true }, `"Z`": null, `"z`": [ {`"n`": 1} ] } }")
         $s = Get-CoveredSettings -Name 'x' -Root $root
         @($s.settings.Keys) | Should -Be @('x.a.Z', 'x.a.learn.k', 'x.a.z[0].n', 'x.b')
         $s.settings['x.b'] | Should -BeExactly ('[1,2.50,"#u00E9#u003C",]'.Replace('#', [string] [char] 92))   # every special character as its number
@@ -106,6 +106,8 @@ Describe 'the fingerprint' {
         ({ Get-CoveredSettings -Name 'x' -Root $root } | Should -Throw -PassThru).Exception.Reason | Should -Be 'settings-file-empty'
         [System.IO.File]::WriteAllText((Join-Path $root 'data' 'x.json'), '{ "comment": { "a": 1 } }')
         (Get-CoveredSettings -Name 'x' -Root $root).settings.Count | Should -Be 1
+        [System.IO.File]::WriteAllText((Join-Path $root 'data' 'x.json'), '{ "Z": 1, "z": 2 }')
+        (Get-CoveredSettings -Name 'x' -Root $root).settings.Count | Should -Be 2 -Because 'upper and lower case are two names'
     }
 }
 
@@ -171,6 +173,28 @@ Describe 'the gate, from end to end' {
         $a = Invoke-StampAt -Root $copy -Verb apply -World $w -Typed @($Typed.apply)
         $a.exit | Should -Be 0 -Because $a.output
         ($a.output -replace '\s+', ' ') | Should -Match 'data/avd\.json: reviewed by you, not by the makers of Stamp'
+    }
+    It 'breakglass -Create refuses on a changed setting before it makes anybody; twin: without -Create it reads and goes on' {
+        $copy = New-StampCopy -File 'breakglass' -Old '"password_length": 48' -New '"password_length": 16'
+        $before = @((Read-FakeState).calls).Count
+        $r = Invoke-StampAt -Root $copy -Verb breakglass -World $w -More @('-Create')
+        $r.exit | Should -Be 2 -Because $r.output
+        (Get-LatestReadback $w).refusal | Should -Be 'settings-review-changed'
+        @((Read-FakeState).calls).Count | Should -Be $before -Because 'nothing was asked of the tenant yet'
+        $r = Invoke-StampAt -Root $copy -Verb breakglass -World $w
+        ($r.output -replace '\s+', ' ') | Should -Not -Match 'nobody has reviewed'
+        (Get-LatestReadback $w).refusal | Should -Not -Be 'settings-review-changed'
+    }
+    It 'an own entry that does not count is named with what is missing; an own file that is no JSON stops plan before anything is planned' {
+        Set-OwnReview $w @(@{ file = 'avd'; fingerprint = ('0' * 64); day = 'yesterday'; checked = 'x' })
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0 -Because $p.output
+        ($p.output -replace '\s+', ' ') | Should -Match 'your entry for avd does not count: look at its day'
+        Set-Content -LiteralPath (Join-Path (Split-Path -Parent $w.values) ([string] $Rules.own_record)) -Value '{ "entries": ['
+        $before = @((Read-FakeState).calls | Where-Object { $_ -like 'plan:*' }).Count
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'file-invalid'
+        @((Read-FakeState).calls | Where-Object { $_ -like 'plan:*' }).Count | Should -Be $before
     }
     It 'settings that changed after the plan refuse, also when they are reviewed; twin: a new plan goes on' {
         (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
