@@ -279,7 +279,7 @@
     "none_yet": "The status has not been read yet.",
     "opens_comment": "The line under Connect: the account Windows App or the browser has to be signed in with, from the values file by user_values_key, and what the page's own sign-in is for. Without that key in the values file: no line. A name for the person at this PC only, like the line at the top.",
     "user_values_key": "desktop_user_upn",
-    "opens_as": "The desktop opens for {user}: use that account when Windows asks. Signing in on this page is only for changes.",
+    "opens_as": "The desktop always opens for {user}, with the account Windows App remembers. The sign-in on this page doesn't change that: it is only for changes to the desktop.",
     "connect_web": "Open in your normal browser instead",
     "refresh": "Refresh",
     "stop": "Stop",
