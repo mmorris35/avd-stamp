@@ -9,6 +9,7 @@
         "modules/authstrength/main.tf | resource msgraph_resource strength | allowed_combinations | \"allowedCombinations\"",
         "modules/avd/main.tf | data azapi_resource desktop | object_id | \"properties.objectId\"",
         "modules/intune/main.tf | resource msgraph_resource compliance | display_name | \"displayName\"",
+        "modules/intune/main.tf | resource msgraph_resource updates | display_name | \"displayName\"",
         "modules/intune/main.tf | resource msgraph_resource catalog | name | \"name\"",
         "modules/tenant-singletons/main.tf | data msgraph_resource ca_mfa_policy | api_version | \"v1.0\"",
         "modules/tenant-singletons/main.tf | data msgraph_resource ca_mfa_policy | state | \"state\""

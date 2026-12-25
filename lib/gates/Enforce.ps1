@@ -25,6 +25,33 @@ function Get-StampCaPolicies {
     return @($Graph.ListConditionalAccessPolicies() | Where-Object { $null -ne $_ -and (Test-StampPolicyName -Kind 'conditional-access-policy' -Name (Get-ReadbackField -Object $_ -Name 'displayName')) })
 }
 
+function Get-EnforceWayBack {
+    # What a person can do when the sign-in rules are on and the record says that they are not (data enforce.way_back). Two
+    # stories look the same: an enforce that stopped half way, with Security Defaults still on, and one that ran to its end and
+    # whose record is lost or old, with Security Defaults off. In the second the rules are the only MFA the tenant has, so
+    # nobody may be told to take them back. Not readable counts as off.
+    param([Parameter(Mandatory)] $Graph)
+    $on = $false
+    try { $on = [bool] (Get-SingletonCurrentValue -Graph $Graph -Def (Get-StampData 'singletons').singletons.securityDefaults) } catch { Write-Debug 'Security Defaults could not be read' }
+    return [string] (Get-GateRules).enforce.way_back[$(if ($on) { 'defaults_on' } else { 'defaults_off' })]
+}
+
+function Assert-StampCaPoliciesThere {
+    # Every sign-in rule that data names exists before enforce changes anything (terms-of-use only with its id in the values
+    # file, as modules/ca makes it). Terraform would make a missing one and switch it on in the same step, without a time in
+    # test mode, and the counts after it would refuse with everything on.
+    param([Parameter(Mandatory)][AllowEmptyCollection()] $Policies, [Parameter(Mandatory)][hashtable] $V)
+    $templates = (Get-StampData 'ca-templates').templates
+    $prefix = "$((Get-StampData 'gates').name_conflicts.policy_prefix): "
+    $hasTerms = $V.ContainsKey('terms_of_use_id') -and -not [string]::IsNullOrWhiteSpace([string] $V['terms_of_use_id'])
+    $have = @($Policies | ForEach-Object { [string] (Get-ReadbackField -Object $_ -Name 'displayName') })
+    $missing = @(foreach ($k in ($templates.Keys | Sort-Object)) {
+            if ($templates[$k].ContainsKey('requires_terms_of_use_id') -and [bool] $templates[$k].requires_terms_of_use_id -and -not $hasTerms) { continue }
+            if ($have -cnotcontains "$prefix$($templates[$k].display_name)") { "$prefix$($templates[$k].display_name)" }
+        })
+    if ($missing.Count -gt 0) { throw (New-Refusal 'enforce-rules-missing' ([string] (Get-GateRules).enforce.rules_missing).Replace('{names}', ($missing -join ', '))) }
+}
+
 function Get-PreferHeaders {
     $h = @{}
     $prefer = (Get-GateRules).enforce.prefer_header
@@ -149,7 +176,7 @@ function Assert-ApplyKeepsCaState {
     $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
     $notReportOnly = @(Get-StampCaPolicies -Graph $Graph | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     if ($notReportOnly.Count -gt 0) {
-        throw (New-Refusal 'apply-would-revert-ca' "refused: the stamp record says not enforced, but $($notReportOnly.Count) stamped Conditional Access polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only: $(@($notReportOnly | ForEach-Object { "'$((Get-ReadbackField -Object $_ -Name 'displayName'))' $((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', '). Applying would return them to report-only (review B1); run stamp readback, then undo, before applying again")
+        throw (New-Refusal 'apply-would-revert-ca' "refused: the stamp record says not enforced, but $($notReportOnly.Count) stamped Conditional Access polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only: $(@($notReportOnly | ForEach-Object { "'$((Get-ReadbackField -Object $_ -Name 'displayName'))' $((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', '). Applying would return them to report-only (review B1); $(Get-EnforceWayBack -Graph $Graph)")
     }
 }
 
@@ -166,9 +193,10 @@ function Invoke-Enforce {
     # (a) every stamped policy exists report-only.
     $policies = @(Get-StampCaPolicies -Graph $graph)
     if ($policies.Count -eq 0) { throw (New-Refusal 'enforce-nothing-stamped' 'refused: no stamped Conditional Access policy exists; run stamp apply first') }
+    Assert-StampCaPoliciesThere -Policies $policies -V $V
     $notReportOnly = @($policies | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $reportOnly })
     if ($notReportOnly.Count -gt 0) {
-        throw (New-Refusal 'enforce-not-report-only' "refused: $($notReportOnly.Count) stamped polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only before enforce: $(@($notReportOnly | ForEach-Object { "$((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', ') (design 3.2(a))")
+        throw (New-Refusal 'enforce-not-report-only' "refused: $($notReportOnly.Count) stamped polic$(if ($notReportOnly.Count -eq 1) { 'y is' } else { 'ies are' }) not report-only before enforce: $(@($notReportOnly | ForEach-Object { "$((Get-ReadbackField -Object $_ -Name 'id')) ($((Get-ReadbackField -Object $_ -Name 'state')))" }) -join ', ') (design 3.2(a)). $(Get-EnforceWayBack -Graph $graph)")
     }
     Write-StampLog "enforce: $($policies.Count) stamped polic$(if ($policies.Count -eq 1) { 'y' } else { 'ies' }) report-only"
 
@@ -194,6 +222,9 @@ function Invoke-Enforce {
     # once enabled, would not exclude the real VM. The last read before the first write.
     Assert-VmDeviceIdsMatch -Graph $graph -Arm $Clients.arm -V $V
 
+    # Every Intune policy the rules will count on is there. Also a read, and also before the first write.
+    Assert-StampIntunePoliciesThere -Graph $graph -Clock $Clients.clock
+
     # Order (review B1), step 1: Terraform, the only writer of CA state, applies the CA stage with the enforced flag on;
     # every stamped policy is read back enabled; the flag is recorded so every later apply holds enabled.
     $caVars = Get-CaEnforcedTerraformVariables -Enforced $true
@@ -202,7 +233,7 @@ function Invoke-Enforce {
     $after = @(Get-StampCaPolicies -Graph $graph)
     $notEnabled = @($after | Where-Object { [string] (Get-ReadbackField -Object $_ -Name 'state') -ne $enabled })
     if ($notEnabled.Count -gt 0 -or $after.Count -ne $policies.Count) {
-        throw (New-Refusal 'ca-enable-readback' "refused: after the state change $($notEnabled.Count) of $($after.Count) stamped policies do not read back '$enabled'; Security Defaults stays as it is")
+        throw (New-Refusal 'ca-enable-readback' "refused: after the state change $($notEnabled.Count) of $($after.Count) stamped policies do not read back '$enabled'; Security Defaults stays as it is. $([string] $rules.way_back.defaults_on)")
     }
     foreach ($p in $after) { $Readback.objects += , ([ordered]@{ id = [string] (Get-ReadbackField -Object $p -Name 'id'); type = 'ca-policy'; state = 'enabled' }) }
     $Readback.counts.ca_policies_enabled = $after.Count

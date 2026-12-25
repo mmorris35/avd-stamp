@@ -284,6 +284,19 @@ Describe 'Intune read-back (check 7): setting values equal data, nothing assigne
         @($rb.objects | Where-Object { $_.type -eq 'intune-compliance' -and $_.state -eq 'OK' }).Count | Should -Be 1
         @($rb.objects | Where-Object { $_.type -eq 'intune-catalog' -and $_.state -eq 'OK' }).Count | Should -Be 3
     }
+    It 'the update rule is compared with its own one value, not with the settings of the other policy; twin: an older version is MISSING and named' {
+        $u = (Get-StampData 'intune').updates
+        $row = [ordered]@{ id = 'aaaaaaaa-1111-1111-1111-222222222222'; displayName = "stamp: $($u.display_name)"; assignments = @(); osMinimumVersion = [string] $u.os_minimum_version }
+        Edit-FakeState { param($s) $s.compliance_policies = @($row) }
+        Invoke-IntuneReadback -Graph $c.graph -Readback $rb -ProfileName 'personal-research'
+        $rb.counts.intune_policies_ok | Should -Be 1
+        $row.osMinimumVersion = '10.0.26100.1'
+        Edit-FakeState { param($s) $s.compliance_policies = @($row) }
+        Start-StampLogCapture
+        Invoke-IntuneReadback -Graph $c.graph -Readback $rb -ProfileName 'personal-research'
+        $rb.counts.intune_policies_not_ok | Should -Be 1
+        @(Get-StampLogLines) -join "`n" | Should -Match 'osMinimumVersion'
+    }
     It 'twin: one compliance value differing from data is MISSING and named in the log' {
         $comp = New-CompliancePolicyRow; $comp.passwordMinimumLength = 8
         Edit-FakeState { param($s) $s.compliance_policies = @($comp) }

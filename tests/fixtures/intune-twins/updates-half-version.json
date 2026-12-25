@@ -1,0 +1,6 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): the update rule with half a Windows version",
+  "updates": {
+    "os_minimum_version": "10.0.26100"
+  }
+}

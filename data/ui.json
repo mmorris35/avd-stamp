@@ -209,6 +209,7 @@
       "msgraph_resource.securityDefaults": { "group": "signin_rules", "name": "Basic sign-in protection setting" },
       "msgraph_update_resource": { "group": "signin_rules", "name": "Basic sign-in protection setting" },
       "msgraph_resource.compliance": { "group": "device_rules", "name": "Device rule set" },
+      "msgraph_resource.updates": { "group": "device_rules", "name": "Windows update rule" },
       "msgraph_resource.catalog": { "group": "device_rules", "name": "Device setting" }
     }
   },
@@ -275,7 +276,7 @@
   "desktop": {
     "comment": "The card stamp status wrote, row by row as the verb wrote it (label, text, time read, or no evidence and the reason). A row this page does not know shows by its own label. value_tones picks the icon and word for a row's value word; a value it does not know is shown plainly with default_tone. pass_on: the only fields of a card row the server hands to the page.",
     "about": "This is the desktop the stamp built, not the PC in front of you.",
-    "device_rules_note": "Device rules are about the stamped desktop, not the PC in front of you.",
+    "device_rules_note": "Device rules are about the stamped desktop, not the PC in front of you. If the desktop doesn't meet them, Windows on it most often needs its updates: install them there, restart it, and look again in an hour.",
     "nothing_line": "There is no desktop yet.",
     "none_yet": "The status has not been read yet.",
     "connect_web": "Open in your normal browser instead",
@@ -472,6 +473,9 @@
       "breakglass-missing": { "message": "The emergency access accounts are not set up.", "next": "Run the emergency access setup (stamp breakglass) in a terminal." },
       "plan-changed": { "message": "Something would now be deleted or replaced that the plan did not list, so the build stopped before that step.", "next": "Make a plan again and look at it.", "action": "plan", "label": "Make a plan" },
       "encryption-at-host-not-registered": { "message": "Disk encryption at the host is not switched on for this subscription yet.", "next": "See the log for what to do, then make a plan again." },
+      "enforce-on-hold": { "message": "This version of Stamp can't switch the sign-in rules on yet. Nothing was changed.", "next": "Wait for a later version." },
+      "enforce-rules-missing": { "message": "Not all sign-in rules are there yet, so none was switched on.", "next": "Make a plan and build it: that makes the missing ones, in test mode. The log names them." },
+      "workstation-policies-missing": { "message": "Intune does not list all of the stamp's policies, so nothing was put on the desktop.", "next": "If you have just updated Stamp, make a plan and build it. Otherwise wait a few minutes, then try again." },
       "workstation-device-missing": { "message": "The desktop is built, but Microsoft Entra does not list it yet, so its policies are not on it.", "next": "Wait a few minutes with the desktop running, then try again.", "action": "workstation", "label": "Put the policies on" },
       "workstation-device-ambiguous": { "message": "More than one device in the tenant has the desktop's name, so its policies were not put on.", "next": "Delete the old one in Microsoft Entra (Devices), then try again.", "action": "workstation", "label": "Put the policies on" },
       "workstation-group-readback": { "message": "The desktop is not in its device group yet.", "next": "Wait a minute, then try again.", "action": "workstation", "label": "Put the policies on" },

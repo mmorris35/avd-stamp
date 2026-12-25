@@ -37,6 +37,7 @@ output "assignment_urls" {
   description = "The URL enforce (J7) posts each assignment body to, keyed by object (compliance, then the catalog names)."
   value = merge(
     { compliance = "${local.graph.compliance.url}/${msgraph_resource.compliance[local.compliance_shape].id}/${local.assignment.action}" },
+    { updates = "${local.graph.compliance.url}/${msgraph_resource.updates.id}/${local.assignment.action}" },
     { for k, r in msgraph_resource.catalog : k => "${local.graph.settings_catalog.url}/${r.id}/${local.assignment.action}" },
   )
 }

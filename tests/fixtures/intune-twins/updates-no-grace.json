@@ -1,0 +1,6 @@
+{
+  "comment": "TWIN fixture (must make the plan fail by name): the update rule without a day of grace",
+  "updates": {
+    "grace_period_hours": 0
+  }
+}
