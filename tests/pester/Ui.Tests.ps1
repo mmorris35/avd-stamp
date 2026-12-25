@@ -524,7 +524,7 @@ Describe 'D4 (unit): the views are built from what a verb wrote, through data' {
         @{ state_dir = (Join-Path $dir 'state'); desktop_user_upn = 'c@b.example' } | ConvertTo-Json | Set-Content -LiteralPath $values
         (Get-UiState -Session (New-UiSession -ValuesPath $values)).texts.desktop.opens_as | Should -Be "The desktop always opens for c@b.example, with the account Windows App remembers. The sign-in on this page doesn't change that: it is only for changes to the desktop."
         # Seen on a real PC: signed in on the page as somebody else, and the desktop still opened for its own user.
-        $other = New-UiSession -ValuesPath $values; $other.signin = 'in'; $other.account = @{ user = 'a@b.example'; tenant = 'B'; desktop_user = '' }
+        $other = New-UiSession -ValuesPath $values; $other.signin = 'in'; $other.account = @{ user = 'a@b.example'; tenant = 'B'; desktop_user = ''; shared_folder = $false }
         (Get-UiState -Session $other).texts.desktop.opens_as | Should -Match 'always opens for c@b\.example'
         @{ state_dir = (Join-Path $dir 'state') } | ConvertTo-Json | Set-Content -LiteralPath $values
         (Get-UiState -Session (New-UiSession -ValuesPath $values)).texts.desktop.opens_as | Should -Be ''
