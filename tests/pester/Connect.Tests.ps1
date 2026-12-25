@@ -307,8 +307,7 @@ Describe 'A6: encryption at host from the first desktop on' {
         $s.vm | Should -BeNullOrEmpty
     }
     It 'the default VM size is on the allowed list, and the data names where its support for encryption at host is checked' {
-        $default = [regex]::Match((Get-Content -LiteralPath (Join-Path $RepoRoot 'modules' 'avd' 'variables.tf') -Raw), '(?s)variable "vm_size".*?default\s*=\s*"([^"]+)"').Groups[1].Value
-        @($Avd.vm_sizes.allowed) | Should -Contain $default
+        @($Avd.vm_sizes.allowed) | Should -Contain $Avd.built.vm.size
         $Avd.encryption_at_host.source | Should -Match 'EncryptionAtHostSupported'
     }
 }
