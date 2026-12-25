@@ -9,6 +9,33 @@ Describe 'Write-WholeFile' {
         (Read-JsonFile $f).a | Should -Be 2
         @(Get-ChildItem -LiteralPath $TestDrive -Filter "$(Split-Path -Leaf $f)*").Count | Should -Be 1
     }
+    It 'a file that was closed further than its folder stays so' {
+        Write-JsonFile -Path $f -Value @{ a = 1 }
+        if ($IsWindows) {
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rules = [System.Security.AccessControl.FileSecurity]::new(); $rules.SetAccessRuleProtection($true, $false)
+            $rules.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'Allow'))
+            [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($f), $rules)
+            $read = { $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.FileInfo]::new($f), 'Access'); "$($acl.AreAccessRulesProtected) $(@($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])).Count)" }
+        } else {
+            [System.IO.File]::SetUnixFileMode($f, [System.IO.UnixFileMode] 'UserRead, UserWrite')
+            $read = { [string] [System.IO.File]::GetUnixFileMode($f) }
+        }
+        $before = & $read
+        Write-JsonFile -Path $f -Value @{ a = 2 }
+        (Read-JsonFile $f).a | Should -Be 2
+        & $read | Should -Be $before
+        $before | Should -Be $(if ($IsWindows) { 'True 1' } else { 'UserWrite, UserRead' }) -Because 'or the test proves nothing'
+    }
+    It 'what a killed run left beside it goes with the next write; twin: a file of this moment may be another writer''s and stays' {
+        Write-JsonFile -Path $f -Value @{ a = 1 }
+        Set-Content -LiteralPath "$f.111.tmp" -Value 'half'; (Get-Item -LiteralPath "$f.111.tmp").LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-2)
+        Set-Content -LiteralPath "$f.222.tmp" -Value 'half'
+        Write-JsonFile -Path $f -Value @{ a = 2 }
+        Test-Path -LiteralPath "$f.111.tmp" | Should -BeFalse
+        Test-Path -LiteralPath "$f.222.tmp" | Should -BeTrue
+        Remove-Item -LiteralPath "$f.222.tmp"
+    }
     It 'when it can''t be put in place, the old record is whole and the error is not swallowed' {
         $dir = "$f.d"; $null = New-Item -ItemType Directory -Path $dir; Set-Content -LiteralPath (Join-Path $dir 'x') -Value 'x'
         { Write-WholeFile -Path $dir -Text 'new' } | Should -Throw
