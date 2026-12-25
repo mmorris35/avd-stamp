@@ -367,7 +367,8 @@ Describe 'the live clients over a scripted transport' {
         $Sent.Count | Should -Be 0
     }
     It 'over the real HTTP client: the bytes and their type arrive as they are, and no Authorization header' {
-        $listener = [System.Net.HttpListener]::new(); $port = Get-Random -Minimum 20000 -Maximum 60000; $listener.Prefixes.Add("http://127.0.0.1:$port/"); $listener.Start()
+        . (Join-Path $RepoRoot 'lib' 'assertion-endpoint' 'AssertionEndpoint.ps1')   # Open-LoopbackListener
+        $opened = Open-LoopbackListener; $listener = $opened.listener; $port = $opened.port
         try {
             $wait = $listener.GetContextAsync()
             $rs = [powershell]::Create().AddScript({ param($Http, $Common, $Url) . $Common; . $Http; Invoke-LiveHttpTransport -Request ([ordered]@{ method = 'PUT'; url = $Url; headers = @{ 'x-ms-blob-type' = 'BlockBlob' }; body = ''; bytes = [byte[]] (0, 255, 10); content_type = 'application/octet-stream' }) }).AddArgument((Join-Path $RepoRoot 'lib' 'clients' 'Http.ps1')).AddArgument((Join-Path $RepoRoot 'lib' 'Common.ps1')).AddArgument("http://127.0.0.1:$port/a")

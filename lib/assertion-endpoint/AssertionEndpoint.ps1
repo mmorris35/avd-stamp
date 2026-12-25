@@ -109,6 +109,20 @@ function Get-FreeLoopbackPort {
     try { return ([System.Net.IPEndPoint] $probe.LocalEndpoint).Port } finally { $probe.Stop() }
 }
 
+function Open-LoopbackListener {
+    # A listener on 127.0.0.1 that is open when this returns: @{ listener; port }. A port that was free a moment ago can be
+    # taken before it is opened, so picking and opening are one step and another port is tried. -First: this port to begin with;
+    # -OnlyFirst: no other one.
+    param([string] $Path = '/', [int] $First = 0, [switch] $OnlyFirst)
+    for ($try = 1; ; $try++) {
+        $port = $(if ($try -eq 1 -and $First -ne 0) { $First } else { Get-FreeLoopbackPort })
+        $listener = [System.Net.HttpListener]::new()
+        $listener.Prefixes.Add("http://$($script:LoopbackAddress):$port$Path")
+        try { $listener.Start(); return @{ listener = $listener; port = $port } }
+        catch { $listener.Close(); if ($OnlyFirst -or $try -ge 20) { throw } }
+    }
+}
+
 $script:ListenerLoop = {
     param($Listener, $Token, $SignerName, $SignerInfo, $ClientId, $Audience, $LifetimeSeconds, $ExchangeAudience, $SignerEntry, $State)
     Set-StrictMode -Version Latest
@@ -203,10 +217,7 @@ function Start-AssertionEndpoint {
     }
     $token = New-RunToken -Bytes ([int] $settings.token_bytes)
     Write-PrivateFile -Path $tokenPath -Content $token
-    if ($Port -eq 0) { $Port = Get-FreeLoopbackPort }
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add("http://$($script:LoopbackAddress):$Port/assertion/")
-    try { $listener.Start() }
+    try { $opened = Open-LoopbackListener -Path '/assertion/' -First $Port -OnlyFirst:($Port -ne 0); $listener = $opened.listener; $Port = [int] $opened.port }
     catch {
         Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
         throw

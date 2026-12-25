@@ -29,6 +29,14 @@ function Assert-UiData {
     }
 }
 
+function Set-UiPort {
+    # The port and the two texts every request is compared with.
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)][int] $Port)
+    $Session.port = $Port
+    $Session.host = "127.0.0.1:$Port"
+    $Session.origin = "http://127.0.0.1:$Port"
+}
+
 function New-UiSession {
     # One server's state. Reads the values file for state_dir only (the settings shown are read later, by the keys data names).
     param([Parameter(Mandatory)][string] $ValuesPath, [switch] $Practice, [string] $RepoRoot = (Get-RepoRoot))
@@ -1002,9 +1010,9 @@ function Start-UiServer {
     $d = Get-UiData
     $Session.app = [bool] $App
     Lock-UiServer -Session $Session
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add("http://$($Session.host)/")
-    $listener.Start()
+    $opened = Open-LoopbackListener -First $Session.port
+    $listener = $opened.listener
+    Set-UiPort -Session $Session -Port $opened.port
     $say = { param([string] $Text) Write-UiLine -Text $Text }
     $address = New-UiAddress -Session $Session
     $open = -not $NoBrowser -and -not $App   # a program that owns the server shows the page itself
