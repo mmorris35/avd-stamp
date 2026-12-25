@@ -48,12 +48,51 @@ function Read-JsonFile {
     }
 }
 
+function Copy-FileAccessRights {
+    <#
+      .SYNOPSIS
+      A file that stands in for another, or beside it (the values file's copy), gets the same ACCESS RULES as the original: on Windows
+      the discretionary access list with its protection from inheritance, on Unix the mode bits. Never the owner, the group
+      or the audit rules: a file's owner can be one this user may not set (a values file made in an elevated window belongs to
+      Administrators), and Set-Acl with a whole Get-Acl then fails for good. A new FileSecurity that is given the access
+      section only is written with the access section only (.NET FileSystemSecurity persists the sections that changed).
+      Copy-Item alone gives a new file the folder's rights.
+    #>
+    param([Parameter(Mandatory)][string] $From, [Parameter(Mandatory)][string] $To)
+    if ($IsWindows) {
+        $access = [System.Security.AccessControl.AccessControlSections]::Access
+        $sddl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.FileInfo]::new($From), $access).GetSecurityDescriptorSddlForm($access)
+        $rules = [System.Security.AccessControl.FileSecurity]::new()
+        $rules.SetSecurityDescriptorSddlForm($sddl, $access)
+        [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]::new($To), $rules)
+    }
+    else { [System.IO.File]::SetUnixFileMode($To, [System.IO.File]::GetUnixFileMode($From)) }
+}
+
+function Write-WholeFile {
+    # The text into the file, whole or not at all: beside it first, then in its place. A run that is killed in between leaves
+    # the old file as it was, and nobody ever reads half of a record. On Windows a file somebody is reading can't be replaced
+    # for that moment, so it is tried again for a second. The rights of a file that is there go over to the new one: somebody
+    # may have closed it further than its folder. What a killed run left beside it is removed by the next write.
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][AllowEmptyString()][string] $Text)
+    $new = "$Path.$PID.tmp"
+    foreach ($old in @(Get-ChildItem -Path "$([WildcardPattern]::Escape($Path)).*.tmp" -File -ErrorAction SilentlyContinue)) { if ($old.LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-1)) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue } }
+    try {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) { [System.IO.File]::WriteAllText($new, ''); Copy-FileAccessRights -From $Path -To $new }   # the rights first, then the text
+        [System.IO.File]::WriteAllText($new, $Text, [System.Text.UTF8Encoding]::new($false))
+        for ($try = 1; ; $try++) {
+            try { [System.IO.File]::Move($new, $Path, $true); return }
+            catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 50 }
+        }
+    } finally { if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue } }
+}
+
 function Write-JsonFile {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Value)
     $dir = Split-Path -Parent $Path
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $json = $Value | ConvertTo-Json -Depth 32
-    [System.IO.File]::WriteAllText($Path, $json + "`n", [System.Text.UTF8Encoding]::new($false))
+    Write-WholeFile -Path $Path -Text ($json + "`n")
 }
 
 function Read-NewVersionRecord {

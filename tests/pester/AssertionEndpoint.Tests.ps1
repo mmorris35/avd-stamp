@@ -10,6 +10,19 @@ BeforeAll {
     function Read-Token { param($Endpoint) (Get-Content -LiteralPath $Endpoint.TokenPath -Raw).Trim() }
 }
 
+Describe 'a listener on this computer (unit)' {
+    It 'a port that somebody took is left to them and another one is opened; twin: with -OnlyFirst it is an error' {
+        $first = Open-LoopbackListener
+        try {
+            $first.listener.IsListening | Should -BeTrue
+            $second = Open-LoopbackListener -First $first.port
+            try { $second.listener.IsListening | Should -BeTrue; $second.port | Should -Not -Be $first.port } finally { $second.listener.Close() }
+            { Open-LoopbackListener -First $first.port -OnlyFirst } | Should -Throw
+            $first.listener.IsListening | Should -BeTrue
+        } finally { $first.listener.Close() }
+    }
+}
+
 Describe 'per-run token file (unit)' {
     BeforeAll { $script:Ep = Start-TestEndpoint; $script:Token = Read-Token $script:Ep }
     AfterAll { Stop-AssertionEndpoint -Endpoint $script:Ep }

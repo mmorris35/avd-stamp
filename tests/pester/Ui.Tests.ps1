@@ -80,7 +80,7 @@ BeforeAll {
         while ([datetime]::UtcNow -lt $until) {
             $s = Get-UiNow -Ui $Ui
             $seen.Add($s)
-            if ([string] $s.state -in $State) { return @($seen.ToArray()) }
+            if ([string] $s.state -in $State) { return @($seen.ToArray()) }   # one answer only comes back as itself: callers wrap in @()
             Start-Sleep -Milliseconds 80
         }
         throw "waited for $($State -join ', '); still $($seen[-1].state). Log: $((Send-Ui -Ui $Ui -Path '/api/log' -NoRecord).Text)"
@@ -138,10 +138,16 @@ BeforeAll {
     function Wait-Page {
         param($Browser, [Parameter(Mandatory)][string] $Js, [int] $Seconds = 60)
         $until = [datetime]::UtcNow.AddSeconds($Seconds)
-        while ([datetime]::UtcNow -lt $until) { if (Invoke-Page -Browser $Browser -Js "!!($Js)") { return }; Start-Sleep -Milliseconds 150 }
-        throw "waited for: $Js. The page: $((Invoke-Page -Browser $Browser -Js 'document.body.innerText') -replace '\s*\n\s*', ' | ')"
+        $said = ''
+        while ([datetime]::UtcNow -lt $until) {
+            # A page that isn't drawn yet answers with an error of its own ("textContent of null"): look again, and say it at the end.
+            try { if (Invoke-Page -Browser $Browser -Js "!!($Js)") { return }; $said = '' }
+            catch { if ($_.Exception.Message -notlike 'the page: *') { throw }; $said = " Last answer: $($_.Exception.Message)" }
+            Start-Sleep -Milliseconds 150
+        }
+        throw "waited for: $Js.$said The page: $((Invoke-Page -Browser $Browser -Js 'document.body.innerText') -replace '\s*\n\s*', ' | ')"
     }
-    function Edit-UiFakeState { param($Ui, [scriptblock] $Edit) $f = Join-Path (Get-UiWorldRoot -Ui $Ui) 'fake' 'fake-state.json'; $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json -AsHashtable -Depth 16; & $Edit $s; [System.IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 16)) }
+    function Edit-UiFakeState { param($Ui, [scriptblock] $Edit) $f = Join-Path (Get-UiWorldRoot -Ui $Ui) 'fake' 'fake-state.json'; $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json -AsHashtable -Depth 16; & $Edit $s; Write-WholeFile -Path $f -Text ($s | ConvertTo-Json -Depth 16) }
 }
 
 Describe 'D (unit): data/ui.json is the page''s only source of words, actions and rules' {
@@ -690,7 +696,7 @@ Describe 'D2 and D3 (end-to-end over HTTP, a real ui.ps1 -Offline): who may talk
         $second = Start-UiAction -Ui $ui -Action 'signin'
         $second.Status | Should -Be 409
         $second.Json.message | Should -Be 'Something is already running. Wait for it to finish.'
-        $seen = Wait-UiState -Ui $ui -State 'planned', 'problem'
+        $seen = @(Wait-UiState -Ui $ui -State 'planned', 'problem')
         $seen[-1].state | Should -Be 'planned'
     }
     It 'D4: a click never loses to a timed read (the click stops it), and a timed read is skipped while something runs' {
@@ -700,7 +706,7 @@ Describe 'D2 and D3 (end-to-end over HTTP, a real ui.ps1 -Offline): who may talk
         $timed = Start-UiAction -Ui $ui -Action 'status-timed'
         $timed.Status | Should -Be 200
         $timed.Json.skipped | Should -BeTrue
-        $seen = Wait-UiState -Ui $ui -State 'planned', 'nothing_built', 'problem'
+        $seen = @(Wait-UiState -Ui $ui -State 'planned', 'nothing_built', 'problem')
         $seen[-1].state | Should -Not -Be 'problem'
         $seen[-1].signin.state | Should -Be 'in'
     }
@@ -716,7 +722,7 @@ Describe 'D2 and D3 (end-to-end over HTTP, a real ui.ps1 -Offline): who may talk
         $ui.Cookie | Should -Not -Be $old
         $now = Get-UiNow -Ui $ui
         if ($now.running) { $now.running.action | Should -Be 'plan' } else { $now.state | Should -Be 'planned' }
-        (Wait-UiState -Ui $ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
+        @(Wait-UiState -Ui $ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
     }
 }
 
@@ -745,7 +751,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'sign in: signed in, right tenant; the top line says who and where, the log does not' {
         (Start-UiAction -Ui $ui -Action 'signin').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'nothing_built', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'nothing_built', 'problem')[-1]
         $s.state | Should -Be 'nothing_built'
         $s.signin.text | Should -Be 'Signed in, to the right tenant.'
         $s.account.line | Should -Be 'Signed in as you@practice.example, Practice Company'
@@ -754,7 +760,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'plan: how many things, grouped in plain words, and the settings used' {
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'planned', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'planned', 'problem')[-1]
         $s.state | Should -Be 'planned'
         $s.plan.made | Should -BeTrue
         $s.plan.total | Should -BeGreaterThan 10
@@ -768,9 +774,9 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'saying no at the confirmation is not a problem: the page stays where it was, with one line' {
         (Start-UiAction -Ui $ui -Action 'apply').Status | Should -Be 202
-        (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1].state | Should -Be 'confirm'
+        @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1].state | Should -Be 'confirm'
         (Send-Ui -Ui $ui -Method POST -Path '/api/typed' -Body '{"line":""}' -Origin $ui.Origin).Status | Should -Be 200
-        $s = (Wait-UiState -Ui $ui -State 'planned', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'planned', 'problem')[-1]
         $s.state | Should -Be 'planned'
         $s.note | Should -Be 'Nothing was confirmed, so nothing was done.'
         $s.problem | Should -BeNullOrEmpty
@@ -779,14 +785,14 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'build: "Yes, build it" is a button for apply only; then the count from the plan''s list, the item it is on and its time, filling in to the end' {
         (Start-UiAction -Ui $ui -Action 'apply').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
         $s.state | Should -Be 'confirm'
         $s.confirm.name | Should -Be 'apply'
         $s.confirm.button | Should -Be 'Yes, build it'
         $s.confirm.words | Should -Be ''
         @($s.confirm.about) | Should -Be @('This builds what the plan lists, in the tenant you are signed in to.')   # one sentence, not the terminal's prompt too
         (Send-Ui -Ui $ui -Method POST -Path '/api/confirm' -Body '{}' -Origin $ui.Origin).Status | Should -Be 200
-        $seen = Wait-UiState -Ui $ui -State 'built', 'ready', 'problem'
+        $seen = @(Wait-UiState -Ui $ui -State 'built', 'ready', 'problem')
         $seen[-1].state | Should -Be 'built'
         $during = @($seen | Where-Object { $_.state -eq 'building' -and $null -ne $_.build })
         $during.Count | Should -BeGreaterThan 3
@@ -805,7 +811,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     It 'check: the read-back as a checklist, OK or missing, and "Sign-in rules: test mode" from the read-back' {
         (Start-UiAction -Ui $ui -Action 'readback').Status | Should -Be 202
         $null = Wait-UiState -Ui $ui -State 'working'
-        $s = (Wait-UiState -Ui $ui -State 'built', 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'built', 'ready', 'problem')[-1]
         $s.state | Should -Be 'built'
         $s.check.rows.Count | Should -BeGreaterThan 4
         @($s.check.rows | Where-Object { $_.word -ne 'OK' }).Count | Should -Be 0
@@ -815,7 +821,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'your desktop: the card from stamp status, row by row, the device row saying whose device it is about; ready to connect' {
         (Start-UiAction -Ui $ui -Action 'status').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
         $s.state | Should -Be 'ready'
         $s.sentence | Should -Be 'Your desktop is ready.'
         $s.button.action | Should -Be 'connect'
@@ -829,7 +835,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     It 'a plan that replaces the desktop: nothing has changed yet, the groups add up to the number, and the desktop has its own line' {
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.tf_replace = @('module.avd.azurerm_windows_virtual_machine.session_host') }
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'planned_change', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'planned_change', 'problem')[-1]
         $s.state | Should -Be 'planned_change'
         $s.sentence | Should -Be 'The plan is ready. Nothing has changed yet.'
         $s.plan.desktop_lost | Should -BeTrue
@@ -838,14 +844,14 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         @($s.plan.groups).Count | Should -Be 0
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.tf_replace = @() }
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
         $s.plan.line | Should -Be 'This plan changes nothing: everything is already built.'
         $s.build | Should -BeNullOrEmpty
     }
     It 'connect (<action>): says what it would open and opens nothing' -ForEach @(@{ action = 'connect'; calls = 1 }, @{ action = 'connect-web'; calls = 2 }) {
         (Start-UiAction -Ui $ui -Action $action).Status | Should -Be 202
         $null = Wait-UiState -Ui $ui -State 'working'
-        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
         $s.state | Should -Be 'ready'
         $s.notice | Should -Be 'Practice mode: this would open the desktop now. Nothing was opened.'
         $f = Join-Path (Get-UiWorldRoot -Ui $ui) 'fake' 'fake-state.json'
@@ -855,7 +861,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.user_sessions = @('Disconnected'); $s.power_reads = 6; $s.host_reads = 6 }
         (Get-UiNow -Ui $ui).desktop.power.stop | Should -BeTrue
         (Start-UiAction -Ui $ui -Action 'stop').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
         "$($s.sentence) $($s.running.title)" | Should -Be 'Waiting for your answer. Nothing has changed yet. The question is below'
         $s.confirm.button | Should -Be 'Yes, turn it off'
         ($s.confirm.about -join ' ') | Should -Match '^Someone is signed in to the desktop, or left programs open on it\.'
@@ -886,10 +892,10 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'sign out: signed out first, then one question about the running desktop; Leave it on leaves it on, and the words say that Windows App still remembers' {
         (Start-UiAction -Ui $ui -Action 'signout').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
         "$($s.running.title) | $($s.confirm.button) | $($s.confirm.no)" | Should -Be 'You are signed out. One question is left below | Stop it too | Leave it on'
         (Send-Ui -Ui $ui -Path '/api/typed' -Method 'POST' -Body '{"line":""}' -Origin $ui.Origin).Status | Should -Be 200
-        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
         $s.state | Should -Be 'ready' -Because 'leaving it on is an answer, not a problem'
         $s.account.line | Should -Be 'Not signed in'
         $s.signin.text | Should -Be 'Stamp is signed out. You can still start, stop and connect. Windows App still remembers you: open it, click your picture at the top right, then Sign out.'
@@ -897,34 +903,34 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'connect works while nobody is signed in: it runs with the stamp''s own key and asks for no sign-in' {
         (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1]
         $s.state | Should -Be 'ready'
         $s.account.line | Should -Be 'Not signed in' -Because 'opening the desktop proves nothing about this sign-in'
         (Start-UiAction -Ui $ui -Action 'signin').Status | Should -Be 202
-        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].account.line | Should -Be 'Signed in as you@practice.example, Practice Company'
+        @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].account.line | Should -Be 'Signed in as you@practice.example, Practice Company'
     }
     It 'sign out and Stop it too: one question, and the desktop is off' {
         (Start-UiAction -Ui $ui -Action 'signout').Status | Should -Be 202
-        (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1].confirm.name | Should -Be 'signout_desktop_on'
+        @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1].confirm.name | Should -Be 'signout_desktop_on'
         (Send-Ui -Ui $ui -Path '/api/confirm' -Method 'POST' -Body '{}' -Origin $ui.Origin).Status | Should -Be 200
         $seen = @(Wait-UiState -Ui $ui -State 'off', 'problem')
         $seen[-1].state | Should -Be 'off'
         @($seen | Where-Object { $null -ne $_.confirm -and $_.confirm.name -ne 'signout_desktop_on' }).Count | Should -Be 0 -Because 'the stop does not ask a second time'
         (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202   # on again and signed in again, for what follows
-        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].state | Should -Be 'ready'
+        @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].state | Should -Be 'ready'
         (Start-UiAction -Ui $ui -Action 'signin').Status | Should -Be 202
-        (Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].signin.state | Should -Be 'in'
+        @(Wait-UiState -Ui $ui -State 'ready', 'problem')[-1].signin.state | Should -Be 'in'
     }
     It 'Connect is greyed out with the reason while the desktop is not ready' {
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.session_host.status = 'Unavailable' }
         (Start-UiAction -Ui $ui -Action 'status').Status | Should -Be 202
         $null = Wait-UiState -Ui $ui -State 'working'
-        $s = (Wait-UiState -Ui $ui -State 'built', 'ready', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'built', 'ready', 'problem')[-1]
         $s.state | Should -Be 'built'
         $s.desktop.ready | Should -BeFalse
         ($s.desktop.reasons -join ' ') | Should -Match 'Unavailable'
         (Start-UiAction -Ui $ui -Action 'connect').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'problem')[-1]
         "$($s.problem.name): $($s.problem.message)" | Should -Be 'connect-not-ready: The desktop is not ready to connect yet.'
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.session_host.status = 'Available' }
     }
@@ -932,7 +938,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $before = Get-UiNow -Ui $ui
         $before.remove.about | Should -Be ([string] (Get-StampData 'confirmations').prompts.undo)
         (Start-UiAction -Ui $ui -Action 'undo').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
         $s.confirm.name | Should -Be 'undo'
         $s.confirm.button | Should -BeNullOrEmpty
         $s.confirm.words | Should -Be 'undo this stamp'
@@ -942,7 +948,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         (Get-UiNow -Ui $ui).state | Should -Be 'confirm' -Because 'nothing was sent to the verb'
         (Send-Ui -Ui $ui -Method POST -Path '/api/typed' -Body '{"line":"undo this stamp","more":1}' -Origin $ui.Origin).Status | Should -Be 400
         (Send-Ui -Ui $ui -Method POST -Path '/api/typed' -Body '{"line":"undo this stamp"}' -Origin $ui.Origin).Status | Should -Be 200
-        $seen = Wait-UiState -Ui $ui -State 'removed', 'problem' -Seconds 180
+        $seen = @(Wait-UiState -Ui $ui -State 'removed', 'problem' -Seconds 180)
         $seen[-1].state | Should -Be 'removed'
         @($seen | Where-Object { $_.running -and $_.running.action -eq 'verify-clean' }).Count | Should -BeGreaterThan 0 -Because 'verify-clean starts by itself after undo'
         $seen[-1].remove.verify.ok | Should -BeTrue
@@ -953,7 +959,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
     }
     It 'a known refusal shows its plain message and what to do next, from data by its name' {
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        $s = (Wait-UiState -Ui $ui -State 'problem', 'planned')[-1]
+        $s = @(Wait-UiState -Ui $ui -State 'problem', 'planned')[-1]
         $s.state | Should -Be 'problem'
         $s.problem.name | Should -Be 'vm-name-device-exists'
         $s.problem.known | Should -BeTrue
@@ -965,13 +971,13 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $root = Get-UiWorldRoot -Ui $ui
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.devices = @($s.devices | Where-Object { $_.displayName -ne [string] (Get-StampData 'avd').session_host.vm_name }) }
         (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
-        (Wait-UiState -Ui $ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
+        @(Wait-UiState -Ui $ui -State 'planned', 'problem')[-1].state | Should -Be 'planned'
         $valuesFile = Join-Path $root 'values.json'
         $saved = Get-Content -LiteralPath $valuesFile -Raw
         try {
             $v = $saved | ConvertFrom-Json -AsHashtable; $v['tenant_id'] = '99999999-2222-3333-4444-555555555555'; $v | ConvertTo-Json | Set-Content -LiteralPath $valuesFile -Encoding utf8
             (Start-UiAction -Ui $ui -Action 'apply').Status | Should -Be 202
-            $s = (Wait-UiState -Ui $ui -State 'problem', 'confirm')[-1]
+            $s = @(Wait-UiState -Ui $ui -State 'problem', 'confirm')[-1]
             $s.state | Should -Be 'problem'
             $s.problem.name | Should -BeIn @('tenant-mismatch', 'wrong-tenant')
             $s.signin.text | Should -Be 'Signed in, but to the wrong tenant or subscription.'
@@ -987,7 +993,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
             $v = $saved | ConvertFrom-Json -AsHashtable; $v['mode'] = 'NOT-A-MODE'; $v | ConvertTo-Json | Set-Content -LiteralPath $valuesFile -Encoding utf8
             (Start-UiAction -Ui $ui -Action 'plan').Status | Should -Be 202
             $null = Wait-UiState -Ui $ui -State 'working', 'problem'
-            $s = (Wait-UiState -Ui $ui -State 'problem', 'planned')[-1]
+            $s = @(Wait-UiState -Ui $ui -State 'problem', 'planned')[-1]
             $s.state | Should -Be 'problem'
             $s.problem.known | Should -BeFalse
             $s.problem.name | Should -Be 'mode-not-allowed'

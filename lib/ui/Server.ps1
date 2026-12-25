@@ -29,6 +29,14 @@ function Assert-UiData {
     }
 }
 
+function Set-UiPort {
+    # The port and the two texts every request is compared with.
+    param([Parameter(Mandatory)] $Session, [Parameter(Mandatory)][int] $Port)
+    $Session.port = $Port
+    $Session.host = "127.0.0.1:$Port"
+    $Session.origin = "http://127.0.0.1:$Port"
+}
+
 function New-UiSession {
     # One server's state. Reads the values file for state_dir only (the settings shown are read later, by the keys data names).
     param([Parameter(Mandatory)][string] $ValuesPath, [switch] $Practice, [string] $RepoRoot = (Get-RepoRoot))
@@ -1002,9 +1010,9 @@ function Start-UiServer {
     $d = Get-UiData
     $Session.app = [bool] $App
     Lock-UiServer -Session $Session
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add("http://$($Session.host)/")
-    $listener.Start()
+    $opened = Open-LoopbackListener -First $Session.port
+    $listener = $opened.listener
+    Set-UiPort -Session $Session -Port $opened.port
     $say = { param([string] $Text) Write-UiLine -Text $Text }
     $address = New-UiAddress -Session $Session
     $open = -not $NoBrowser -and -not $App   # a program that owns the server shows the page itself
@@ -1026,7 +1034,7 @@ function Start-UiServer {
     $warned = $false
     if (-not $redirected) { try { [Console]::TreatControlCAsInput = $true } catch { Write-Debug 'no console' } }
     $pending = $null
-    $wasActive = $false
+    $told = $null
     $asked = ''
     try {
         while ($listener.IsListening) {
@@ -1035,10 +1043,11 @@ function Start-UiServer {
             Update-UiRun -Session $Session
             # A run has ended and nothing follows it: the owner hears how, in data's words (it may have no window to show it in).
             $nowActive = Test-UiRunActive -Session $Session
-            if ($wasActive -and -not $nowActive -and $null -ne $Session.last) {
+            # By the result itself, not by having seen the run: one that starts and ends within a round is told too.
+            if (-not $nowActive -and $null -ne $Session.last -and -not [object]::ReferenceEquals($Session.last, $told)) {
+                $told = $Session.last
                 Write-UiAppLine -Session $Session -Name 'ended' -Value ([ordered]@{ result = [string] $Session.last.result; sentence = [string] $d.app.ended[[string] $Session.last.result] })
             }
-            $wasActive = $nowActive
             # A question waits: the owner hears it once, for when its window is closed.
             $asks = $(if ($nowActive) { [string] (Get-UiPendingConfirm -Session $Session) } else { '' })
             if ($asks -and $asks -cne $asked) { Write-UiAppLine -Session $Session -Name 'question' -Value ([ordered]@{ sentence = [string] $d.app.question }) }

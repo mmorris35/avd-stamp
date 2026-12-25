@@ -752,17 +752,13 @@ Describe 'check 5: Network.GetEgressAddress (review N2): two independent service
 
 Describe 'review N1 and N2: no redirect is ever followed; the egress timeout is applied on the wire' {
     BeforeAll {
+        . (Join-Path $RepoRoot 'lib' 'assertion-endpoint' 'AssertionEndpoint.ps1')   # Open-LoopbackListener
         $script:w = New-TestWorld
         function Start-LoopbackServer {
             # A 127.0.0.1 HttpListener served from its own runspace: 'redirect' answers every request 302 to /landed on itself
             # (a client that followed would be seen twice); 'hang' holds every request HangSeconds before answering 200.
             param([ValidateSet('redirect', 'hang')][string] $Mode, [int] $HangSeconds = 3)
-            $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-            $probe.Start()
-            try { $port = ([System.Net.IPEndPoint] $probe.LocalEndpoint).Port } finally { $probe.Stop() }
-            $listener = [System.Net.HttpListener]::new()
-            $listener.Prefixes.Add("http://127.0.0.1:$port/")
-            $listener.Start()
+            $opened = Open-LoopbackListener; $listener = $opened.listener; $port = $opened.port
             $state = [hashtable]::Synchronized(@{ Requests = 0; Stop = $false })
             $worker = [powershell]::Create()
             $null = $worker.AddScript({
