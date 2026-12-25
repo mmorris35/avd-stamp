@@ -183,7 +183,8 @@ function Assert-SettingsReviewed {
     $status = Get-SettingsReviewStatus -ValuesPath ([string] $V['values_path']) -Now $Now
     if ($status.state -cin 'changed', 'missing', 'future') {
         $how = $(if ($status.state -ceq 'changed') { ' ' + ([string] $r.refusals.how).Replace('{own}', (Join-Path (Split-Path -Parent ([string] $V['values_path'])) ([string] $r.own_record))).Replace('{prints}', (@($status.changed | ForEach-Object { "$_ $($status.fingerprints[$_])" }) -join ', ')) } else { '' })
-        throw (New-Refusal "settings-review-$($status.state)" "refused: $(@(Get-SettingsReviewLines -Status $status)[-1])$how")
+        $words = "refused: $(@(Get-SettingsReviewLines -Status $status)[-1])$how"
+        switch ([string] $status.state) { 'changed' { throw (New-Refusal 'settings-review-changed' $words) } 'missing' { throw (New-Refusal 'settings-review-missing' $words) } default { throw (New-Refusal 'settings-review-future' $words) } }
     }
     if ($null -ne $Planned) {
         $moved = @($status.fingerprints.Keys | Where-Object { [string] $Planned[$_] -cne [string] $status.fingerprints[$_] })
