@@ -47,7 +47,8 @@
         "workstation",
         "app",
         "key",
-        "new-version"
+        "new-version",
+        "move-user"
       ]
     },
     "clients": {

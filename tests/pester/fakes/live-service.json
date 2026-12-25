@@ -41,9 +41,9 @@
       "source": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (PATCH .../hostPools/{hostPoolName}/sessionHosts/{sessionHostName}; an error response for a session host that does not exist) and https://learn.microsoft.com/en-us/azure/virtual-desktop/add-session-hosts-host-pool (a VM is a session host once the agent registers it with the token)"
     },
     "session_host_assigned_to_another": {
-      "fact": "NOT PROVEN live: that the service refuses, without the force parameter, to assign a personal desktop that already belongs to another user. Learn documents force for a host with a session; it does not say what happens without it. The fake refuses, so that the stamp's handling is tested; the card's 'someone-else' word is the real check, and docs/first-connect.md records what the service does.",
+      "fact": "Azure refuses, without the force parameter, to assign a personal desktop that already belongs to another user; with force=true it takes the change. Seen on a throwaway host pool on 2026-12-24 with a session host that had joined no tenant and nobody signed in. What force does to an open session is not known.",
       "error": "the session host is assigned to another user and force was not sent",
-      "source": "https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (force: 'Force flag to update assign, unassign or reassign personal desktop'); the refusal itself is an assumption, marked as such"
+      "source": "live run, 2026-12-24, a rehearsal pool (HTTP 400, 'already assigned'); https://learn.microsoft.com/en-us/rest/api/desktopvirtualization/session-hosts/update?view=rest-desktopvirtualization-2024-04-03 (force)"
     },
     "group_member_is_directory_object": {
       "fact": "A group member reference names a directory object by its id. A device's deviceId is another value and names no directory object.",

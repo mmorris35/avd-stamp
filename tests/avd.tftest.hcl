@@ -294,12 +294,29 @@ run "avd_connect_access_roles_and_assignment" {
 
   assert {
     condition     = azapi_resource_action.assign_desktop_user[0].query_parameters == null
-    error_message = "the assignment must send no query parameter: force would take a desktop that is in use"
+    error_message = "the assignment must send no query parameter unless the desktop changes hands"
   }
 
   assert {
     condition     = azurerm_windows_virtual_machine.session_host.encryption_at_host_enabled == true
     error_message = "encryption at host must be what the input says (true here)"
+  }
+}
+
+run "avd_a_desktop_that_changes_hands_sends_force" {
+  command = plan
+
+  module {
+    source = "./modules/avd"
+  }
+
+  variables {
+    desktop_user_takeover = true
+  }
+
+  assert {
+    condition     = azapi_resource_action.assign_desktop_user[0].query_parameters["force"] == tolist(["true"])
+    error_message = "desktop_user_takeover = true must send force=true: Azure refuses another user without it"
   }
 }
 

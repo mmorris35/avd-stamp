@@ -87,6 +87,13 @@ function New-FakeState {
         assign_role_throws  = $false
         # J7. account: what `az account show` returns (tenantId, id) for the signed-in operator (design 18.1 D1 guard).
         account             = [ordered]@{ tenantId = $TenantId; id = '44444444-4444-4444-4444-444444444444'; tenantDisplayName = 'Practice Company'; user = [ordered]@{ name = 'you@practice.example'; type = 'user' } }
+        # tf_user: what the last apply sent for the desktop's user. desktop_user_patch_fails: Azure refuses that PATCH.
+        tf_user             = $null
+        desktop_user_patch_fails = $false
+        # directory_users: GET /users rows, with licences (service plan ids), mfa ($true, $false, or 'unread') and admin_roles.
+        directory_users     = @(
+            [ordered]@{ id = '88888888-1111-4000-8000-000000000001'; userPrincipalName = 'daily@example.onmicrosoft.com'; userType = 'Member'; accountEnabled = $true; licences = @('21b439ba-a0ca-424f-a6cc-52f954a5b111'); mfa = $true; admin_roles = @() }
+        )
         # signed_out: after stamp signout, until the next sign-in.
         signed_out          = $false
         # subscribed_skus: GET /subscribedSkus rows (skuPartNumber, capabilityStatus, prepaidUnits.enabled, servicePlans[].servicePlanName/provisioningStatus).
@@ -459,6 +466,10 @@ function New-FakeClients {
             $stageRows = @(Get-FakeTerraformStageChanges -State $s -Vars $vars -Stage $name -Label $name)
             try { Assert-DestructionPlanned -Stage $name -Changes $stageRows -Planned $plannedChanges } catch { Save-FakeState $s; throw }   # as the live client, before anything of the stage
             if ($name -in @('ca', 'singletons', 'all')) { Add-FakeStampIdentityObjects -State $s }
+            if ($name -eq 'desktop-user') {
+                $userRefused = Set-FakeDesktopUser -State $s -Vars $vars
+                if ($null -ne $userRefused) { Save-FakeState $s; throw (New-Refusal 'terraform-failed' "refused: terraform apply (desktop-user) exited 1: $userRefused (fake)") }
+            }
             if ($name -eq 'all') { $joinRefused = Add-FakeStampDeviceObjects -State $s -ReplaceCompliance:(@(Get-FakeOtherComplianceAddresses -State $s).Count -gt 0) }
             if ($name -eq 'all' -and $null -eq $joinRefused) {
                 # The session host with what a connection needs (A2, A3, A6); a refusal here stops the stage as Terraform would.
@@ -894,6 +905,27 @@ function Invoke-FakeBootstrapRequest {
             }
             return (& $out @($s.sps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) }))
         }
+        "^GET $G/users$" {
+            $upnFilter = if ($query -match "userPrincipalName eq '((?:[^']|'')*)'") { $Matches[1].Replace("''", "'") } else { $null }
+            return (& $out @($s.directory_users | Where-Object { $_.userPrincipalName -ieq $upnFilter } | ForEach-Object { [ordered]@{ id = $_.id; userPrincipalName = $_.userPrincipalName; userType = $_.userType; accountEnabled = $_.accountEnabled } }))
+        }
+        "^GET $G/users/([^/]+)/licenseDetails$" {
+            $u = @($s.directory_users | Where-Object { $_.id -ceq $Matches[1] })[0]
+            return (& $out @([ordered]@{ id = 'x'; servicePlans = @($u.licences | ForEach-Object { [pscustomobject]@{ servicePlanId = $_; provisioningStatus = 'Success' } }) }))
+        }
+        "^GET $G/reports/authenticationMethods/userRegistrationDetails/([^/]+)$" {
+            $u = @($s.directory_users | Where-Object { $_.id -ceq $Matches[1] })[0]
+            if ([string] $u.mfa -eq 'unread') { throw (New-Refusal 'forbidden' 'refused: 403') }
+            return [pscustomobject]@{ id = $u.id; isMfaRegistered = [bool] $u.mfa }
+        }
+        "^GET $G/users/([^/]+)/transitiveMemberOf/microsoft\.graph\.directoryRole$" {
+            throw (New-Refusal 'bad-request' 'refused: 400: an OData cast needs ConsistencyLevel: eventual and $count')
+        }
+        "^GET $G/users/([^/]+)/transitiveMemberOf$" {
+            # Everybody is in a group; a role stands beside it, told apart by @odata.type only.
+            $u = @($s.directory_users | Where-Object { $_.id -ceq $Matches[1] })[0]
+            return (& $out @(@([pscustomobject]@{ '@odata.type' = '#microsoft.graph.group'; id = 'g'; displayName = 'Everybody' }) + @($u.admin_roles | ForEach-Object { [pscustomobject]@{ '@odata.type' = '#microsoft.graph.directoryRole'; id = 'r'; displayName = $_ } })))
+        }
         "^GET $G/applications$" {
             # A LIST: every keyCredentials row comes back with key null (Learn, keyCredential: key is returned only for a single object).
             $rows = @($s.apps | Where-Object { ($null -eq $appIdFilter -or $_.appId -eq $appIdFilter) -and ($null -eq $nameFilter -or $_.displayName -ceq $nameFilter) } | ForEach-Object {
@@ -1228,7 +1260,7 @@ function Get-FakeTerraformStageChanges {
     $a = Get-FakeTerraformAddresses -State $State
     if (-not $State.Contains('tf_state') -or $null -eq $State.tf_state) { $State['tf_state'] = @() }
     $have = @($State.tf_state)
-    $want = @($a.strength) + @($a.policies.Values)
+    $want = $(if ($Stage -eq 'desktop-user') { @($(if ($a.vm -in $have) { $a.assign })) } else { @($a.strength) + @($a.policies.Values) })
     $sdGiven = $Vars.ContainsKey('TF_VAR_security_defaults_is_enabled') -and $Vars.ContainsKey('TF_VAR_security_defaults_current')
     $sdWrite = $sdGiven -and -not ([string] $Vars['TF_VAR_security_defaults_is_enabled'] -eq 'true' -and [string] $Vars['TF_VAR_security_defaults_current'] -eq 'true')
     $inScope = $Stage -in @('singletons', 'all')
@@ -1250,12 +1282,22 @@ function Get-FakeTerraformStageChanges {
         if ([bool] $State.vm.encryption_at_host -ne $wantEncryption) { $rows += [ordered]@{ stage = $Label; address = [string] $a.vm; action = 'update' } }
         if ($a.assign -in $have -and [string] $State.assigned_vm_id -ne [string] $State.vm.vm_id) { $rows += [ordered]@{ stage = $Label; address = [string] $a.assign; action = 'replace' } }
     }
+    # The desktop's user (modules/avd): another person in the values file replaces the two role assignments and updates the
+    # assignment; so does another value of the force parameter. The desktop-user stage holds the assignment alone.
+    if ($Stage -in @('all', 'desktop-user') -and $a.vm -in $have -and $State.Contains('tf_user') -and $null -ne $State.tf_user) {
+        $force = [string] $Vars['TF_VAR_desktop_user_takeover'] -eq 'true'
+        if ($a.assign -in $have -and ([string] $State.tf_user.assigned_upn -cne [string] $State.tf_values.desktop_user_upn -or [bool] $State.tf_user.force -ne $force) -and [string] $State.assigned_vm_id -eq [string] $State.vm.vm_id) { $rows += [ordered]@{ stage = $Label; address = [string] $a.assign; action = 'update' } }
+        if ($Stage -eq 'all' -and [string] $State.tf_user.role_principal -cne [string] $State.tf_values.desktop_user_object_id) {
+            foreach ($role in @($a.roles.application_group, $a.roles.virtual_machine)) { if ($role -in $have) { $rows += [ordered]@{ stage = $Label; address = [string] $role; action = 'replace' } } }
+        }
+    }
     # tf_replace: addresses that Terraform now replaces (a changed image, for one); done once an all stage has applied.
     if ($Stage -eq 'all') { foreach ($r in @($State.tf_replace | Where-Object { $_ -and $_ -in $have })) { $rows += [ordered]@{ stage = $Label; address = [string] $r; action = 'replace' } } }
     $gates = Get-StampData 'gates'
     $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
     $caState = if ($Vars.ContainsKey($enforcedVar) -and $Vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
     $names = Get-FakeStampNames
+    if ($Stage -eq 'desktop-user') { return @($rows) }
     foreach ($k in $names.policies.Keys) {
         $live = @($State.ca_policies | Where-Object { $_.displayName -eq $names.policies[$k].displayName })
         if ($a.policies[$k] -in $have -and $live.Count -eq 1 -and [string] $live[0].state -ne $caState) { $rows += [ordered]@{ stage = $Label; address = [string] $a.policies[$k]; action = 'update' } }
@@ -1435,14 +1477,29 @@ function Add-FakeDesktop {
         [ordered]@{ role = 'Virtual Machine User Login'; principal = [string] $tf.desktop_user_object_id; scope = "$rgScope/providers/Microsoft.Compute/virtualMachines/$(Get-FakeVmName)" },
         [ordered]@{ role = 'Desktop Virtualization Power On Contributor'; principal = [string] $tf.avd_service_principal_object_id; scope = $rgScope }
     )
-    if ([string] $State.assigned_vm_id -ne [string] $State.vm.vm_id) {
-        if ($null -eq $State.session_host) { return @{ error = [string] $facts.session_host_assign_before_registration.error; not_made = @($a.assign) } }
-        $held = [string] $State.session_host.assigned_user
-        if ($held -and $held -ine [string] $tf.desktop_user_upn) { return @{ error = [string] $facts.session_host_assigned_to_another.error; not_made = @($a.assign) } }
-        $State.session_host.assigned_user = [string] $tf.desktop_user_upn
-        $State.assigned_vm_id = [string] $State.vm.vm_id
-        $State.calls += @('terraform sessionHosts assignedUser PATCH')
-    }
+    if ($null -eq $State['tf_user']) { $State['tf_user'] = [ordered]@{ assigned_upn = ''; force = $false; role_principal = '' } }
+    $State.tf_user.role_principal = [string] $tf.desktop_user_object_id
+    $refused = Set-FakeDesktopUser -State $State -Vars $Vars
+    if ($null -ne $refused) { return @{ error = $refused; not_made = @($a.assign) } }
+    return $null
+}
+
+function Set-FakeDesktopUser {
+    # The one PATCH of assignedUser: sent when the VM, the person or the force parameter is not the one of the last time. The
+    # service refuses a host that has another user, unless force is sent (live-service.json). Returns $null or the error text.
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][hashtable] $Vars)
+    $facts = (Get-FakeLiveService).facts
+    if ($null -eq $State['tf_user']) { $State['tf_user'] = [ordered]@{ assigned_upn = ''; force = $false; role_principal = '' } }
+    $upn = [string] $State.tf_values.desktop_user_upn
+    $force = [string] $Vars['TF_VAR_desktop_user_takeover'] -eq 'true'
+    if ([string] $State.assigned_vm_id -eq [string] $State.vm.vm_id -and [string] $State.tf_user.assigned_upn -ceq $upn -and [bool] $State.tf_user.force -eq $force) { return $null }
+    if ($null -eq $State.session_host) { return [string] $facts.session_host_assign_before_registration.error }
+    $held = [string] $State.session_host.assigned_user
+    if ($State.desktop_user_patch_fails -or ($held -and $held -ine $upn -and -not $force)) { return [string] $facts.session_host_assigned_to_another.error }
+    $State.session_host.assigned_user = $upn
+    $State.assigned_vm_id = [string] $State.vm.vm_id
+    $State.tf_user.assigned_upn = $upn; $State.tf_user.force = $force
+    $State.calls += @("terraform sessionHosts assignedUser PATCH$(if ($force) { ' force' })")
     return $null
 }
 

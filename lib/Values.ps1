@@ -88,44 +88,48 @@ function New-FileWithAccessOf {
     [System.IO.File]::WriteAllBytes($Path, $Bytes)
 }
 
-function Set-ValuesFileSigner {
+function Set-ValuesFileKeys {
     <#
       .SYNOPSIS
-      stamp key, step 4: writes EXACTLY the two keys 'signer' and 'signer_thumbprint' into the operator's values file, and
-      may overwrite them (Save-ValuesFileIds never overwrites, on purpose; this is the one function that may, and only these
-      two). The file as it was is kept beside it as <name>.bak with the SAME access rules as the original (it holds the
-      same tenant ids). The new file is read back and compared: every other key is what it was, the two are the new values.
-      When the file names both values already (a run that stopped after this step and is run again), NOTHING is written: a
-      copy made then would be a copy of the new file, and the file as it was would be gone.
-      Anything that fails throws, and the caller leaves the old key in use. Returns @{ copy (the path of the copy); changed }.
+      The ONE function that overwrites keys of the operator's values file (Save-ValuesFileIds never overwrites, on purpose):
+      exactly the named ones, each as text. The file as it was is kept beside it as <name>.bak with the SAME access rules as
+      the original (it holds the same tenant ids). The new file is read back and compared before it takes the original's
+      place: every other key is what it was, the named ones are the new values. When the file holds all the values already
+      (a run that stopped after this and is run again), NOTHING is written: a copy made then would be a copy of the new
+      file, and the file as it was would be gone. Anything that fails throws. Returns @{ copy (the path of the copy); changed }.
     #>
-    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Signer, [Parameter(Mandatory)][string] $Thumbprint)
-    if ($Signer -cnotmatch '^[a-z]+$') { throw "refused: values-signer-shape: '$Signer' is not a signer name" }
-    if ($Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw "refused: values-thumbprint-shape: not a certificate thumbprint" }
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][System.Collections.IDictionary] $Keys)
     $original = [System.IO.File]::ReadAllBytes($Path)
     $raw = [System.Text.UTF8Encoding]::new($false).GetString($original)
     $doc = $raw | ConvertFrom-Json -Depth 32   # an object, so the key order stays
     $before = $raw | ConvertFrom-Json -AsHashtable -Depth 32
+    $names = @($Keys.Keys | ForEach-Object { [string] $_ })
     $copy = "$Path.bak"
-    if ([string] $before['signer'] -ceq $Signer -and [string] $before['signer_thumbprint'] -ceq $Thumbprint.ToUpperInvariant()) { return [ordered]@{ copy = $copy; changed = $false } }
-    foreach ($pair in @(@('signer', $Signer), @('signer_thumbprint', $Thumbprint.ToUpperInvariant()))) {
+    if (@($names | Where-Object { -not $before.ContainsKey($_) -or [string] $before[$_] -cne [string] $Keys[$_] }).Count -eq 0) { return [ordered]@{ copy = $copy; changed = $false } }
+    foreach ($k in $names) {
         # A key that is there keeps its place in the file; one that is missing goes to the end.
-        if ($doc.PSObject.Properties[$pair[0]]) { $doc.($pair[0]) = $pair[1] } else { $doc | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] }
+        if ($doc.PSObject.Properties[$k]) { $doc.$k = [string] $Keys[$k] } else { $doc | Add-Member -NotePropertyName $k -NotePropertyValue ([string] $Keys[$k]) }
     }
     New-FileWithAccessOf -Path $copy -AccessFrom $Path -Bytes $original
     $new = "$Path.new"
     New-FileWithAccessOf -Path $new -AccessFrom $Path -Bytes ([System.Text.UTF8Encoding]::new($false).GetBytes((($doc | ConvertTo-Json -Depth 32) + "`n")))
-    # Read back BEFORE it takes the original's place: two keys changed, nothing else.
     $after = Get-Content -LiteralPath $new -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable -Depth 32
     $problem = $null
-    if ([string] $after['signer'] -cne $Signer -or [string] $after['signer_thumbprint'] -cne $Thumbprint.ToUpperInvariant()) { $problem = 'the two keys were not written' }
-    foreach ($k in @(@($before.Keys) + @($after.Keys) | Sort-Object -Unique)) {
-        if ($k -in 'signer', 'signer_thumbprint') { continue }
+    foreach ($k in @(@($before.Keys) + @($after.Keys) + $names | Sort-Object -Unique)) {
+        if ($k -cin $names) { if (-not $after.ContainsKey($k) -or [string] $after[$k] -cne [string] $Keys[$k]) { $problem = "the key '$k' was not written" }; continue }
         if (-not $before.ContainsKey($k) -or -not $after.ContainsKey($k) -or (ConvertTo-Json -InputObject $before[$k] -Depth 32 -Compress) -cne (ConvertTo-Json -InputObject $after[$k] -Depth 32 -Compress)) { $problem = "the key '$k' would change" }
     }
     if ($problem) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue; throw "refused: values-readback: $problem; the values file was left as it is" }
     Move-Item -LiteralPath $new -Destination $Path -Force
     return [ordered]@{ copy = $copy; changed = $true }
+}
+
+function Set-ValuesFileSigner {
+    # stamp key, step 4: EXACTLY the two keys 'signer' and 'signer_thumbprint', checked for their shape, through the one writer.
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Signer, [Parameter(Mandatory)][string] $Thumbprint)
+    if ($Signer -cnotmatch '^[a-z]+$') { throw "refused: values-signer-shape: '$Signer' is not a signer name" }
+    if ($Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw "refused: values-thumbprint-shape: not a certificate thumbprint" }
+    return (Set-ValuesFileKeys -Path $Path -Keys ([ordered]@{ signer = $Signer; signer_thumbprint = $Thumbprint.ToUpperInvariant() }))
 }
 
 function Update-ValuesFile {
