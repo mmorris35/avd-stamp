@@ -33,6 +33,17 @@ internal static class WebRules
         s.IsWebMessageEnabled = false;
         core.NavigationStarting += (_, a) => { if (!MayNavigate(a.Uri, origin())) { a.Cancel = true; Log.Write("refused: navigation"); } };
         core.FrameNavigationStarting += (_, a) => { if (!MayNavigate(a.Uri, origin())) { a.Cancel = true; Log.Write("refused: frame navigation"); } };
+        // Cancelling a navigation keeps the page where it is, but the first request to the other address has left by then
+        // (seen on the Windows leg: the other address noted it). So every request is looked at before it is sent, and one
+        // that goes elsewhere is answered here, with nothing, and never leaves this PC.
+        // https://learn.microsoft.com/dotnet/api/microsoft.web.webview2.core.corewebview2.addwebresourcerequestedfilter
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, a) =>
+        {
+            if (MayNavigate(a.Request.Uri, origin())) { return; }
+            a.Response = core.Environment.CreateWebResourceResponse(null, 403, "Refused", "");
+            Log.Write("refused: request elsewhere");
+        };
         core.NewWindowRequested += (_, a) => { a.Handled = true; Log.Write("refused: new window"); };
         core.DownloadStarting += (_, a) => { a.Cancel = true; a.Handled = true; Log.Write("refused: download"); };
         core.PermissionRequested += (_, a) => { a.State = CoreWebView2PermissionState.Deny; a.Handled = true; Log.Write("refused: permission " + a.PermissionKind); };

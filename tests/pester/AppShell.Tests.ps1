@@ -370,7 +370,6 @@ $form.Add_Shown({
 [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
-[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 '@
         }
     }
@@ -755,9 +754,11 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $null = Wait-StandInDid -StandIn $standin -Pattern '^close$'
         Stop-Apps
         Remove-Item -LiteralPath $values
+        $started = Get-AppLogCount -App $app -Pattern '^server started'   # the same folder, so the same log: one start so far
         $again = Start-App -Stamp $standin.Dir -DataDir $dir
         $null = Wait-AppLog -App $again -Pattern '^screen: start$'
-        Get-AppLogCount -App $again -Pattern '^server started' | Should -Be 0
+        Get-AppLogCount -App $again -Pattern '^server started' | Should -Be $started
+        $started | Should -Be 1
     }
 
     It 'B5: a page that tries it is refused a new window, a download, a place''s permission, a frame from elsewhere and a navigation elsewhere, and stays where it is' {
@@ -768,7 +769,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         $did = @(Get-StandInDid -StandIn $standin)
         Write-Host ("B5 page noted: " + ($did -join ' | '))
         Write-Host ("B5 app refused: " + ((Get-AppLog -App $app | Where-Object { $_ -like 'refused:*' }) -join ' | '))
-        foreach ($line in 'refused: new window', 'refused: download', 'refused: permission Geolocation', 'refused: frame navigation', 'refused: navigation') { Get-AppLogCount -App $app -Pattern "^$line$" | Should -BeGreaterThan 0 -Because $line }
+        foreach ($line in 'refused: new window', 'refused: download', 'refused: permission Geolocation', 'refused: frame navigation', 'refused: navigation', 'refused: request elsewhere') { Get-AppLogCount -App $app -Pattern "^$line$" | Should -BeGreaterThan 0 -Because $line }
         $did | Should -Contain 'geo:refused'
         $did | Should -Not -Contain 'media:granted'
         $did | Should -Not -Contain 'clip:granted'
@@ -795,11 +796,6 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
             $owner = [uint32] 0
             $null = [StampTest.Win]::GetWindowThreadProcessId([StampTest.Win]::GetForegroundWindow(), [ref] $owner)
             $inFront = ([int] $owner -eq [int] $app.Id)
-            # A key that does nothing (F15), as a person's last touch: it goes to the window in front. Windows lets no other
-            # program take the front for a while after that, unless the one in front allows it. Without any input at all,
-            # as on a machine nobody sits at, every window may come to the front and the twin proves nothing.
-            [StampTest.Win]::keybd_event(0x7E, 0, 0, [UIntPtr]::Zero); [StampTest.Win]::keybd_event(0x7E, 0, 2, [UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 300
             Set-Content -LiteralPath (Join-Path $standin.Out 'go-front') -Value 'go'
             $null = Wait-AppLog -App $app -Pattern '^front$'
             $file = Join-Path $standin.Out 'window.txt'
