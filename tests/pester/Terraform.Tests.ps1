@@ -463,6 +463,22 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         ($out -join "`n") | Should -Match "'exit 69' in stamp.ps1 = 0"
         ($out -join "`n") | Should -Match 'smoke stamp bootstrap exit 2'
     }
+    It 'its two runs with the fakes off never see the Azure CLI folder of whoever starts it: each az gets a new, empty one' {
+        $dir = Join-Path $TestDrive 'az-stand-in'; $null = New-Item -ItemType Directory -Path $dir
+        $seen = Join-Path $dir 'seen.txt'; $own = Join-Path $TestDrive 'own-azure'; $null = New-Item -ItemType Directory -Path $own
+        # An az that is signed in to nothing and writes down which folder it was given, and what lay in it.
+        if ($IsWindows) { Set-Content -LiteralPath (Join-Path $dir 'az.cmd') -Value '@echo off', ('>>"' + $seen + '" echo %AZURE_CONFIG_DIR%'), ('dir /b "%AZURE_CONFIG_DIR%" >>"' + $seen + '" 2>nul'), 'exit /b 1' }
+        else { Set-Content -LiteralPath (Join-Path $dir 'az') -Value '#!/bin/sh', ('echo "$AZURE_CONFIG_DIR" >> "' + $seen + '"'), ('ls -A "$AZURE_CONFIG_DIR" >> "' + $seen + '" 2>/dev/null'), 'exit 1'; & chmod +x (Join-Path $dir 'az') }
+        $saved = $env:PATH, $env:AZURE_CONFIG_DIR
+        try {
+            $env:PATH = $dir + [System.IO.Path]::PathSeparator + $env:PATH; $env:AZURE_CONFIG_DIR = $own
+            $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
+            $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
+        } finally { $env:PATH, $env:AZURE_CONFIG_DIR = $saved }
+        $lines = @(Get-Content -LiteralPath $seen | ForEach-Object Trim | Where-Object { $_ })
+        $lines.Count | Should -BeGreaterThan 0 -Because 'without a call of az this test proves nothing'
+        foreach ($l in $lines) { $l | Should -Match 'stamp-live-seam-[0-9a-f]{8}[\\/]azure$' -Because 'the folder is the run''s own, and a line that is no folder would be a file in it' }
+    }
     It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back (a) and an unlisted Stub: line (b), the check fails by name both times' {
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') -Twin 2>&1 | ForEach-Object { "$_" }

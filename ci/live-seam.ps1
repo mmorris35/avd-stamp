@@ -68,7 +68,8 @@ function Get-Exit69Hits {
 }
 
 function Invoke-Smoke {
-    # stamp.ps1 <verb> against an example values file with no stamp identity, fakes unset. Returns @{ exit; output }.
+    # stamp.ps1 <verb> against an example values file with no stamp identity, fakes unset. Returns @{ exit; output }. The
+    # Azure CLI gets a new, empty folder: the run can never meet the sign-in of whoever starts this script.
     param([Parameter(Mandatory)][string] $Root, [string] $Verb = 'plan')
     $world = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-live-seam-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $world | Out-Null
@@ -82,12 +83,13 @@ function Invoke-Smoke {
             device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'
             state_resource_group_name = 'rg-stamp-state-example'; location = 'eastus'
         } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
-        $saved = $env:STAMP_FAKE_CLIENTS
+        $azure = Join-Path $world 'azure'; New-Item -ItemType Directory -Path $azure | Out-Null
+        $saved = $env:STAMP_FAKE_CLIENTS, $env:AZURE_CONFIG_DIR
         try {
-            $env:STAMP_FAKE_CLIENTS = $null
+            $env:STAMP_FAKE_CLIENTS = $null; $env:AZURE_CONFIG_DIR = $azure
             $out = "`n" | & $pwsh -NoProfile -NonInteractive -File (Join-Path $Root 'stamp.ps1') $Verb -Values $values 2>&1 | ForEach-Object { "$_" -replace '\x1b\[[0-9;]*m', '' }
             $code = $LASTEXITCODE
-        } finally { $env:STAMP_FAKE_CLIENTS = $saved }
+        } finally { $env:STAMP_FAKE_CLIENTS, $env:AZURE_CONFIG_DIR = $saved }
         return [ordered]@{ exit = $code; output = ($out -join "`n") }
     } finally { Remove-Item -LiteralPath $world -Recurse -Force -ErrorAction SilentlyContinue }
 }
