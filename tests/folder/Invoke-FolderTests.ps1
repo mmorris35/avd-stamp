@@ -1,9 +1,8 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  The ONE script that tests the folder the installer holds. The CI job "installer" calls it. For as long as that job has
-  no step of its own for the MSI, this script calls the MSI's one test script at its end
-  (tests/installer/Invoke-InstallerTests.ps1), so that every head tests the MSI.
+  The ONE script that tests the folder the installer holds. The CI job "installer" calls it, and after it the MSI's one
+  test script (tests/installer), as a step of its own.
 .DESCRIPTION
   Windows only (anywhere else it says so and ends well; the list, the plan and the comparison are tested on every system
   by tests/pester/Folder.Tests.ps1). It
@@ -99,9 +98,6 @@ try {
         if (Test-Path -LiteralPath $root) { Write-Host "folder: $root could not be deleted whole (a program still holds a file)" }
     }
 }
-# The MSI's tests, until the workflow calls them as a step of its own (tests/pester/Folder.Tests.ps1 holds that it is one or the other).
-& $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'installer' 'Invoke-InstallerTests.ps1')
-if ($LASTEXITCODE -ne 0) { $faults.Add('the MSI''s tests (tests/installer/Invoke-InstallerTests.ps1)') }
 foreach ($f in $faults) { Write-Host "folder: FAULT: $f" }
 if ($faults.Count -gt 0) { exit 1 }
 Write-Host 'folder: all good'

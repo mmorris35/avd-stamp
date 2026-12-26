@@ -259,6 +259,28 @@ BeforeAll {
         $text = "msiexec ended with $($Run.exit). Its log ($($Run.file)) says:`n$($lines -join "`n")"
         if ($Print) { $text -split "`n" | ForEach-Object { Write-Host "installer|   $_" } } else { return $text }
     }
+    function Show-MsiProducts {
+        # What Windows Installer itself holds of our products, for every user and for the PC: code, version, state, where.
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        try {
+            $all = Invoke-Com $installer 'ProductsEx' 'GetProperty' @('', 's-1-1-0', 7)
+            for ($n = 0; $n -lt [int] (Invoke-Com $all 'Count' 'GetProperty'); $n++) {
+                $one = Invoke-Com $all 'Item' 'GetProperty' @($n)
+                $code = [string] (Invoke-Com $one 'ProductCode' 'GetProperty')
+                $about = foreach ($name in 'ProductName', 'VersionString', 'InstallLocation', 'LocalPackage') { try { "$name=$(Invoke-Com $one 'InstallProperty' 'GetProperty' @($name))" } catch { "$name=?" } }
+                if (($about -join ' ') -notmatch "ProductName=$([regex]::Escape([string] $Rules.installer.product))( |$)") { continue }
+                Write-Host "installer|   product $code state $(Invoke-Com $one 'State' 'GetProperty') context $(Invoke-Com $one 'Context' 'GetProperty') user $(Invoke-Com $one 'UserSid' 'GetProperty') $($about -join ' ')"
+            }
+        } catch { Write-Host "installer|   the products could not be listed: $($_.Exception.Message)" }
+        finally { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) }
+    }
+    function Show-MsiLogEnd {
+        # The log from the first step that failed to its end, as it is: what the rollback did.
+        param($Run, [int] $Most = 260)
+        $lines = @($Run.log -split "`r?`n"); $at = 0
+        for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n] -cmatch 'Error 1720|Return value 3') { $at = $n; break } }
+        $lines[$at..([Math]::Min($lines.Count - 1, $at + $Most))] | Where-Object { $_ -cnotmatch '^Property\(|Note: 1: 2318 2:\s*$' } | ForEach-Object { Write-Host "installer|   $_" }
+    }
     function Compare-Installed {
         param([Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)] $Of)
         return @(Compare-StampFolder -Folder $Folder -Plan $Of.plan -Zip $Of.zip -Version $Of.version -Commit $NoCommit)
@@ -488,6 +510,8 @@ Describe 'install, update and uninstall with small MSIs: <kind>' -ForEach @(
     It 'an update that fails half way (n+2, after its files are written) leaves version n+1 whole, and Windows Installer knows nothing of n+2' {
         $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`"$extra" -AsUser:$user
         Show-MsiLog $run -Print
+        Show-MsiLogEnd $run
+        Show-MsiProducts
         $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
         $run.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails' -Because 'the step that fails was reached: the files of n+2 were written before it'
         $run.log | Should -Match 'Doing action: RemoveExistingProducts' -Because 'the old version was being removed inside the update that failed'
