@@ -478,7 +478,7 @@ pwsh ./stamp.ps1 tools -Values <path> -Get    # fetch what is missing
 
 Stamp as a program of its own: one window, no browser and no PowerShell window beside it. It is a small .NET 10 WinForms program with one WebView2. It starts `ui.ps1 -App` hidden, with the PowerShell that lies beside it, and shows the same page. It runs no verb itself and decides nothing about a run: whether something runs, whether the window may close and what the words are, the server answers. Every word the app shows before the server answers is in `data/ui.json` under `shell`.
 
-There is no installer yet. The program expects two folders beside `Stamp.exe`: `stamp` (the stamp's own files) and `pwsh` (PowerShell 7). One script lays that folder out whole; see "The folder for an installer" below.
+It is installed with one MSI, for one person or for the whole PC; see "The installer" below. The program expects two folders beside `Stamp.exe`: `stamp` (the stamp's own files) and `pwsh` (PowerShell 7). One script lays that folder out whole; see "The folder for the installer" below.
 
 The program alone, from the folder of this repository:
 
@@ -501,21 +501,23 @@ pwsh ./build/New-StampFolder.ps1 -Out <an empty folder>
 - **The page inside.** WebView2 runs in private mode, in a folder of its own that is deleted at the end. It can only show the server's own address: no other site, no new window, no download, no camera, microphone, location or clipboard. The release build has no developer tools and no context menu. If WebView2 crashes, the app loads the page again and the run goes on. If WebView2 is missing, the window says so and opens Microsoft's download page; if it is there and does not start, the window says that instead, with "Start again".
 - **Where it keeps things.** `%LOCALAPPDATA%\avd-stamp\app`: `settings.json` (the values file's path and the window's place), `app.log` (what the app did, in its own fixed words: no name, no address, no line of the server) and WebView2's folder while it runs. `STAMP_APP_DATA` names another folder. The program never writes into its own folder.
 - **One for each Windows user.** A second start brings the first window to the front.
+- **The title says UNSIGNED** for as long as a copy that was laid out for the installer carries no signature of ours (`build.json` says `signed: false`); the word is in `data/ui.json`. A copy started from a clone has no build file and says nothing.
+- **A copy of your own beside the one for the whole PC.** When Stamp is installed for everybody and you still have an older copy of your own, the copy for everybody says so at each start and says how to remove yours. Windows Installer does not see from one kind to the other, so the program does.
 - **The version.** The menu shows it, the foot of the page shows it with the commit, and every read-back holds both (`stamp_version`, `stamp_commit`). The page and the read-backs ask one function; the menu is there before the server is, so the app reads the same files itself, by the same rule.
 - **Where PowerShell refuses scripts that are not signed,** Stamp can't start: its scripts are not signed yet. That is so where an administrator's policy lets signed scripts run only (AllSigned), and also under PowerShell's own default on Windows (RemoteSigned) when Windows has marked the files as coming from the internet, as it does with a ZIP that a browser fetched. The window says that in words and names both causes. It learns it from PowerShell's own words when the server ended before it gave its address; it asks nothing and starts nothing for it.
 
-**Not there yet.** There is no installer yet: it is a later step, and so are signed scripts. First-time setup (`bootstrap`, `breakglass`) and `enforce` are not in the app; they stay typed commands. A relative `state_dir` in a values file is read from the folder a program was started in, and the app starts the server in its own data folder while the verbs run in the program's: under `-App` such a values file is refused (`state-dir-not-full`), and the window says to write the whole path. Plain `ui.ps1` takes it as before. Windows 11, 64-bit Intel or AMD only; on macOS and Linux `ui.ps1` works as before. The picture of the app in the taskbar and in the Start menu comes with the installer; today the window and the icon near the clock carry it.
+**Not there yet.** Nothing is signed yet: not the program, not its scripts, not the MSI. First-time setup (`bootstrap`, `breakglass`) and `enforce` are not in the app; they stay typed commands. A relative `state_dir` in a values file is read from the folder a program was started in, and the app starts the server in its own data folder while the verbs run in the program's: under `-App` such a values file is refused (`state-dir-not-full`), and the window says to write the whole path. Plain `ui.ps1` takes it as before. Windows 11, 64-bit Intel or AMD only; on macOS and Linux `ui.ps1` works as before. The Start menu entry carries the page's picture, and so do the window and the icon near the clock; `Stamp.exe` itself has none yet, so Explorer shows Windows' own picture for that file.
 
-### The folder for an installer (`build/New-StampFolder.ps1`)
+### The folder for the installer (`build/New-StampFolder.ps1`)
 
-There is no installer yet. What it will hold is this folder, laid out by one script into an empty folder, from a clone of this repository:
+The installer holds this folder and nothing else. One script lays it out into an empty folder, from a clone of this repository:
 
 | Part | What | From |
 |---|---|---|
 | the folder itself | the app, published self-contained for 64-bit Windows (never the twin build the tests use) | `dotnet publish` of `app/` |
 | `pwsh` | PowerShell 7.6.11, the long-term line | Microsoft's portable ZIP from github.com/PowerShell/PowerShell, refused unless its size and sha256 are the ones in `data/folder.json` |
 | `stamp` | the stamp's own files: the two scripts, `lib`, `data`, the signers, the page, the Terraform root and its modules, and of `tests/` the four files practice mode loads | this clone's commit, file by file from the list in `data/folder.json` |
-| `stamp/build.json` | this copy's version and commit | written by the script |
+| `stamp/build.json` | this copy's version and commit, and `signed` (always `false`: nothing is signed yet) | written by the script |
 | `licences` | the licence of each thing the folder hands on, its list of third-party notices, and `contents.json` | this clone, the ZIP, and the NuGet packages `dotnet publish` restored |
 
 - **The list is data.** `data/folder.json` names the stamp's own files one by one. PowerShell's files are the entries of its ZIP, and the app's are what `dotnet publish` wrote. Nothing else may be there: `tests/folder` holds the finished folder against that both ways, byte for byte, and a file too many fails as a file too few does. The other tests, `ops`, `rehearsal`, `s2-spike`, `ci`, `docs` and `cycle.ps1` are not on the list.
@@ -532,10 +534,63 @@ There is no installer yet. What it will hold is this folder, laid out by one scr
 | Microsoft Edge WebView2 SDK | the one `app/Stamp.csproj` pins | BSD 3-Clause, with its notices | the NuGet package `Microsoft.Web.WebView2` |
 
   `licences/contents.json` says the same for the folder at hand, with the exact versions and the sha256 of each text. WebView2 itself (the runtime) is part of Windows 11 and is not in the folder; Terraform and the Azure CLI are not in it either (`stamp tools`).
-- **Stamp says that it runs.** `stamp.ps1` and `ui.ps1` hold a named mutex for as long as they live (`Global\` and the upgrade code in `data/folder.json`), so that an installer can refuse to change the program's files in the middle of a run: a build whose server was killed, a verb in a terminal, a fetch of the tools and another Windows user's Stamp all count. Whoever makes it has every right on it; everybody else may wait on it and no more. Nobody ever waits on it or owns it: only that it is there counts. If Stamp can neither open nor make it, it says why and does not start (`stamp-running-mark`). The app's own mutex (one window for each Windows user) is another one. On macOS and Linux there is none.
+- **Stamp says that it runs.** `stamp.ps1`, `ui.ps1` and `Stamp.exe` hold a named mutex for as long as they live (`Global\` and the upgrade code in `data/folder.json`), so that the installer can refuse to change the program's files while they are in use: a build whose server was killed, a verb in a terminal, a fetch of the tools, another Windows user's Stamp, the app's first window with no server yet, and the window that stays when the server has ended all count. Whoever makes it has every right on it; everybody else may wait on it and no more. Nobody ever waits on it or owns it: only that it is there counts. If Stamp can neither open nor make it, it says why and does not start (`stamp-running-mark`). The app's own mutex (one window for each Windows user) is another one. On macOS and Linux there is none.
 - **The program never writes into this folder.** The tests run Stamp from it with the folder read-only for everybody, as a Windows user who is no administrator: practice mode with a whole build, `plan` as far as its refusal without a sign-in, `bootstrap`, `breakglass` and `tools`. Afterwards the folder is byte for byte the same.
 - **A shipped PowerShell means that its security fixes are ours to ship.** A newer patch is a new version, size and sha256 in `data/folder.json`.
-- **Not in this folder, and not tried:** an MSI, a signature on the program or on the scripts, a start by double click from Explorer, and a PC whose policy comes from a domain. The folder's tests run on CI's Windows machine only; nothing of the folder is uploaded from there.
+- **Not tried:** a signature on the program or on the scripts, a start by double click from Explorer, and a PC whose policy comes from a domain. The folder's tests run on CI's Windows machine only; nothing of the folder is uploaded from there.
+
+### The installer (`build/New-StampInstaller.ps1`)
+
+One MSI, `Stamp-<version>-UNSIGNED.msi`, made around the folder above. It installs for one person by default, and for the whole PC when an administrator says so.
+
+**The first copies are unsigned and are for our own test PCs only.** Neither the MSI nor the program nor its scripts carry a signature yet, and the file's name and the window's title say so. Windows will warn: SmartScreen may hold the file back ("Windows protected your PC"), and the question for an administrator names an unknown publisher. The first copy for anybody else is a signed one.
+
+| | For one person | For the whole PC |
+|---|---|---|
+| Who | anybody; no administrator is asked | an administrator |
+| By hand | double-click the file, or `msiexec /i Stamp-<version>-UNSIGNED.msi` | `msiexec /i Stamp-<version>-UNSIGNED.msi MSIINSTALLPERUSER=""` from a terminal that runs as administrator |
+| Silent | `msiexec /i Stamp-<version>-UNSIGNED.msi /qn /norestart` | `msiexec /i Stamp-<version>-UNSIGNED.msi MSIINSTALLPERUSER="" /qn /norestart` |
+| With a log | add `/l*v "%TEMP%\stamp-install.log"` | the same |
+| Where | `%LocalAppData%\Programs\Stamp` | `%ProgramFiles%\Stamp` |
+| Start menu | this person's | everybody's |
+| Remove | Settings, Apps, Installed apps, Stamp, Uninstall; or `msiexec /x Stamp-<version>-UNSIGNED.msi /qn` | the same, as an administrator |
+
+- **Intune.** Add the MSI as a line-of-business app or wrap it as a Win32 app. It is what Intune calls a dual mode app: with "App install context: Device" Intune installs it for the whole PC, under SYSTEM; with "User" it installs for the person who is signed in. For a Win32 app the install command is the silent line of the table for that kind.
+- **While Stamp is open, the installer refuses**: install, update, repair and uninstall, silent ones too. Stamp is open when its window is open (also the first window, and the window that says that the server has ended), when a run is still working behind a closed window or after the app has gone, and when anybody on the PC runs a verb in a terminal. The installer never closes Stamp and never asks it to close; Windows' Restart Manager is switched off in the MSI. A person who double-clicked reads the reason in a window. A silent install ends with exit code **1603**, and its log (`/l*v`) holds one line that begins `refused: stamp-running`. A custom action can't return a code of its own, so 1603 it is.
+  Intune tries a required app again by itself at a later check-in. For a quicker try, in a Win32 app add return code 1603 with the code type "Retry".
+- **A newer version replaces the older one**, of the same kind. An older one over a newer one is refused in words (`refused: stamp-newer-installed`), and so is **the same version again** from another build (`refused: stamp-same-version`: "this version is installed already, remove it first"): Windows would list two copies otherwise. An update that fails half way puts the old version back whole.
+- **Windows Installer does not see from one kind to the other.** The install for one person looks for the copy for the whole PC and refuses beside it, in words (`refused: stamp-whole-pc`). The other way round an administrator's install can't look into each person's profile, so the copy for the whole PC says at its start that this person still has one of their own (see "The Windows app").
+- **Uninstall removes the program, and nothing else.** These stay, for the next install or for you to delete:
+
+  | What | Where |
+  |---|---|
+  | the app's settings and log | `%LocalAppData%\avd-stamp\app` |
+  | the fetched tools (Terraform, the Azure CLI) | `%LocalAppData%\avd-stamp\tools` |
+  | Stamp's own Azure sign-in | `%LocalAppData%\avd-stamp\azure` |
+  | your values file, and its copy `<values file>.bak` | where you keep it |
+  | the state folder, with Terraform's own folder `terraform-data` in it | the folder your values file names as `state_dir` |
+
+  Sign out first (`stamp signout`, or the page) if the sign-in should not stay on the PC. Never delete the state folder of a desktop that still stands: without it the stamp can't plan against what it has built.
+- **First-time setup from an installed copy.** `bootstrap`, `breakglass` and `enforce` are still typed commands, and a person who installed Stamp has no `pwsh` on PATH. Use the PowerShell that came with Stamp, by its whole path. In a Command Prompt, for a copy of your own:
+
+  ```
+  "%LocalAppData%\Programs\Stamp\pwsh\pwsh.exe" -NoProfile -File "%LocalAppData%\Programs\Stamp\stamp\stamp.ps1" bootstrap -Values "C:\path\to\values.json"
+  ```
+
+  and for the copy for the whole PC:
+
+  ```
+  "%ProgramFiles%\Stamp\pwsh\pwsh.exe" -NoProfile -File "%ProgramFiles%\Stamp\stamp\stamp.ps1" bootstrap -Values "C:\path\to\values.json"
+  ```
+
+  `breakglass` and `enforce` go the same way, with the verb's name in place of `bootstrap`. In Windows PowerShell put `&` before the first quote and write `$env:LocalAppData` or `$env:ProgramFiles` for the names between percent signs. Stamp writes nothing into its own folder, so the copy under Program Files needs no administrator for this.
+- **How it is made.** `build/New-StampInstaller.ps1 -Layout <file> -Out <folder>`, on Windows, after `build/New-StampFolder.ps1` (the layout file holds that script's last line). The MSI has one file row for each row of the folder's plan, the same list the folder was laid out from: the script holds the folder against that plan first, both ways and byte for byte, and refuses a difference; nothing can switch that off. It is made with WiX 3.14.1, fetched from its makers and refused unless its size and sha256 are the ones in `data/folder.json`; no WiX of the machine is used, no WiX extension, and nothing of WiX is in the MSI. Windows Installer's own checks (the ICEs) all run, and a warning is an error. No file is uploaded anywhere by the build or by CI.
+- **The one custom action** is a small DLL of ours (`build/installer/running.c`), compiled where the MSI is made with that machine's own Visual Studio C compiler; its source is in this repository, the DLL is not. It is not elevated. The name it looks for is compiled in from `data/folder.json` and can't be given on a command line. Without a compiler the script refuses (`installer-no-compiler`): there is never an MSI without the check. It does not run when an old version is removed inside an update, so a fault in an old check can't block later updates. It does one more thing: when no Stamp runs and nobody set `REINSTALLMODE`, it sets it to `amus`, so that every file of the new version is written whatever its own version number says. Without that, Windows Installer leaves out a file whose version number went down between two versions and then deletes the old one with the old product. (A row in the MSI's Property table would do the same and is a warning of Windows Installer's own checks, ICE40.)
+- **Tested on CI's Windows machine** (`tests/installer`): the MSI's tables; `msiexec /a` unpacked and held against the plan; small MSIs from the same script for update, downgrade, the same version twice, a failed update and every case of "Stamp is open"; and the whole MSI installed, started and removed for a Windows user who is no administrator and for the whole PC. That machine is a Windows Server; its policy against installs by people who are no administrators (`DisableMSI`) is switched off for the test, as it is on Windows 11.
+- **Limits.**
+  - Between the installer's check and the moment it writes its files, a person can still start Stamp. Windows offers no clean way for a program to learn that an installation of one particular product is running: the mutex `Global\_MSIExecute` says that some installation runs, of anything. So Stamp does not look for it, and this gap stays. A Stamp started in that moment may find files half replaced and end with a fault; start it again when the installer has finished.
+  - A click on the Start menu entry lets Windows Installer look whether the program's files are all there, and repair them when one is missing. While Stamp is open that repair is refused like any other.
+  - Not tried on a real PC: the double click, Windows' warning for an unsigned file, the Start menu entry and its picture, an update while Stamp is open, and Intune.
 
 ### What contacts whom
 

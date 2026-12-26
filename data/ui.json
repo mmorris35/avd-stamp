@@ -401,6 +401,12 @@
       "learn": "https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_telemetry and https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_update_notifications",
       "values": { "POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off" }
     },
+    "unsigned": {
+      "comment": "A copy that was laid out for the installer and carries no signature of ours says so in the window's title, and the MSI's file name holds the same word (data/folder.json build, installer.file). Such a copy is for our own test PCs only. In a clone there is no build file, and nothing is added.",
+      "word": "UNSIGNED",
+      "title": "{title} - {word}"
+    },
+    "own_copy": "Stamp is now installed on this PC for everybody, and you still have an older copy of your own. Remove yours: open Windows' Settings, Apps, Installed apps, find the Stamp that Windows removes without asking for an administrator, and choose Uninstall. Your values file, your desktop and your sign-in stay as they are.",
     "signed_only": {
       "comment": "A PC where PowerShell refuses the stamp's scripts, because they are not signed yet: an administrator's policy lets signed scripts run only (AllSigned), or the policy is RemoteSigned, PowerShell's default on Windows, and Windows has marked the files as coming from the internet (a ZIP a browser fetched, unpacked by Explorer). PowerShell uses the same words for both, so sentence names both. It refuses ui.ps1 before its first line and the server never starts. PowerShell says why itself, in the words of said (its own message, about_Signing on Microsoft Learn: 'The file ... is not digitally signed'); when a server ended without its address and those words are among its last lines, the app shows sentence. The app asks nothing and starts nothing for this: under that policy PowerShell can't even load the module that would name the policy (seen on CI's Windows machine).",
       "said": "is not digitally signed",

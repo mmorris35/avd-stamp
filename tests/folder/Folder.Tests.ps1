@@ -1,4 +1,4 @@
-# The REAL folder an installer will hold, on Windows: laid out by build/New-StampFolder.ps1 from this clone (the real
+# The REAL folder the installer holds, on Windows: laid out by build/New-StampFolder.ps1 from this clone (the real
 # PowerShell ZIP, the real published app), held against its list both ways, and then USED: read-only for everybody, by a
 # Windows user who is no administrator. tests/folder/Invoke-FolderTests.ps1 lays it out, makes the user and runs this
 # file; it is not part of the suite's own list (tests/pester). No tenant and no sign-in: practice mode and the fakes of
