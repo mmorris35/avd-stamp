@@ -480,10 +480,17 @@ Stamp as a program of its own: one window, no browser and no PowerShell window b
 
 There is no installer yet. The program expects two folders beside `Stamp.exe`: `stamp` (the stamp's own files) and `pwsh` (PowerShell 7). One script lays that folder out whole; see "The folder for an installer" below.
 
+The program alone, from the folder of this repository:
+
 ```
 cd app
-dotnet publish Stamp.csproj -c Release -o <folder>      # the program alone
-pwsh ./build/New-StampFolder.ps1 -Out <an empty folder>  # the whole folder
+dotnet publish Stamp.csproj -c Release -o <folder>
+```
+
+The whole folder, from the folder of this repository too:
+
+```
+pwsh ./build/New-StampFolder.ps1 -Out <an empty folder>
 ```
 
 - **The first start.** With no values file known, a plain window offers "Look around in practice mode" and "I have a values file". Practice mode is `ui.ps1 -App -Offline`: made-up data, no tenant, no Terraform, no Azure CLI. The values file's path is remembered. The menu has "Choose another values file" and, in practice mode, "Leave practice mode"; both are refused while something runs.
@@ -494,8 +501,8 @@ pwsh ./build/New-StampFolder.ps1 -Out <an empty folder>  # the whole folder
 - **The page inside.** WebView2 runs in private mode, in a folder of its own that is deleted at the end. It can only show the server's own address: no other site, no new window, no download, no camera, microphone, location or clipboard. The release build has no developer tools and no context menu. If WebView2 crashes, the app loads the page again and the run goes on. If WebView2 is missing, the window says so and opens Microsoft's download page; if it is there and does not start, the window says that instead, with "Start again".
 - **Where it keeps things.** `%LOCALAPPDATA%\avd-stamp\app`: `settings.json` (the values file's path and the window's place), `app.log` (what the app did, in its own fixed words: no name, no address, no line of the server) and WebView2's folder while it runs. `STAMP_APP_DATA` names another folder. The program never writes into its own folder.
 - **One for each Windows user.** A second start brings the first window to the front.
-- **The version.** The menu shows it, the foot of the page shows it with the commit, and every read-back holds both (`stamp_version`, `stamp_commit`). All of them ask one function.
-- **A PC that runs signed scripts only.** Where an administrator's policy lets PowerShell run signed scripts only (AllSigned), Stamp can't start: its scripts are not signed yet. The window says that in words. It learns it from PowerShell's own words when the server ended before it gave its address; it asks nothing and starts nothing for it.
+- **The version.** The menu shows it, the foot of the page shows it with the commit, and every read-back holds both (`stamp_version`, `stamp_commit`). The page and the read-backs ask one function; the menu is there before the server is, so the app reads the same files itself, by the same rule.
+- **Where PowerShell refuses scripts that are not signed,** Stamp can't start: its scripts are not signed yet. That is so where an administrator's policy lets signed scripts run only (AllSigned), and also under PowerShell's own default on Windows (RemoteSigned) when Windows has marked the files as coming from the internet, as it does with a ZIP that a browser fetched. The window says that in words and names both causes. It learns it from PowerShell's own words when the server ended before it gave its address; it asks nothing and starts nothing for it.
 
 **Not there yet.** There is no installer yet: it is a later step, and so are signed scripts. First-time setup (`bootstrap`, `breakglass`) and `enforce` are not in the app; they stay typed commands. A relative `state_dir` in a values file is read from the folder a program was started in, and the app starts the server in its own data folder while the verbs run in the program's: under `-App` such a values file is refused (`state-dir-not-full`), and the window says to write the whole path. Plain `ui.ps1` takes it as before. Windows 11, 64-bit Intel or AMD only; on macOS and Linux `ui.ps1` works as before. The picture of the app in the taskbar and in the Start menu comes with the installer; today the window and the icon near the clock carry it.
 
@@ -507,11 +514,12 @@ There is no installer yet. What it will hold is this folder, laid out by one scr
 |---|---|---|
 | the folder itself | the app, published self-contained for 64-bit Windows (never the twin build the tests use) | `dotnet publish` of `app/` |
 | `pwsh` | PowerShell 7.6.11, the long-term line | Microsoft's portable ZIP from github.com/PowerShell/PowerShell, refused unless its size and sha256 are the ones in `data/folder.json` |
-| `stamp` | the stamp's own files: the two scripts, `lib`, `data`, the signers, the page, the Terraform root and its modules, and of `tests/` the four files practice mode loads | this clone, file by file from the list in `data/folder.json` |
+| `stamp` | the stamp's own files: the two scripts, `lib`, `data`, the signers, the page, the Terraform root and its modules, and of `tests/` the four files practice mode loads | this clone's commit, file by file from the list in `data/folder.json` |
 | `stamp/build.json` | this copy's version and commit | written by the script |
 | `licences` | the licence of each thing the folder hands on, its list of third-party notices, and `contents.json` | this clone, the ZIP, and the NuGet packages `dotnet publish` restored |
 
 - **The list is data.** `data/folder.json` names the stamp's own files one by one. PowerShell's files are the entries of its ZIP, and the app's are what `dotnet publish` wrote. Nothing else may be there: `tests/folder` holds the finished folder against that both ways, byte for byte, and a file too many fails as a file too few does. The other tests, `ops`, `rehearsal`, `s2-spike`, `ci`, `docs` and `cycle.ps1` are not on the list.
+- **It is the commit, not the working folder.** git writes the commit out into a folder of its own, and the app and every file of the stamp are taken from there. So a file git does not know never gets into the program, and on Windows the files have the commit's line ends.
 - **Version and commit.** An installed copy has no `.git`. The script writes the version (from `data/version.json`) and the commit of the clone into `build.json`, the one file nothing else writes, and Stamp reads it where there is no `.git`. In a clone `.git` says the commit and `data/version.json` the version, so a `build.json` forgotten in a clone never speaks. The script refuses where there is no clone, and when a file of the clone was changed.
 - **What the folder hands on**, each with its licence text in `licences`:
 
@@ -539,7 +547,7 @@ Stamp is several programs, and each makes its own connections. What has a switch
 | the same | the tenant's own services, for the work itself: login.microsoftonline.com, graph.microsoft.com, management.azure.com, the state account at blob.core.windows.net; and the two services that say this PC's public address | when a verb runs | none: that is the work. The hosts are `data/live-clients.json` | `lib/clients/Http.ps1`, the one transport; `ci/one_transport.py` |
 | the same | releases.hashicorp.com and azcliprod.blob.core.windows.net: the two archives | only on "Get them" or `stamp tools -Get` | not asked: nothing is fetched | `data/tools.json` |
 | the app itself (`Stamp.exe`, the .NET runtime in it) | nothing by its own code: it has no HTTP client, and the test R1 holds that. The .NET runtime inside a program sends no usage data; that is a matter of the SDK's own commands, which are not in the folder | | | `tests/pester/AppShell.Tests.ps1` R1; learn.microsoft.com/dotnet/core/tools/telemetry |
-| PowerShell (`pwsh`, started by the app) | usage data to Microsoft at its start | each start | off: `POWERSHELL_TELEMETRY_OPTOUT=1`, set by the app for the server and everything below it | learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_telemetry; `data/ui.json` shell.server_environment |
+| PowerShell (`pwsh`, started by the app) | usage data to Microsoft | at its start, and from time to time while it runs | off: `POWERSHELL_TELEMETRY_OPTOUT=1`, set by the app for the server and everything below it | learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_telemetry; `data/ui.json` shell.server_environment |
 | PowerShell | a look for a newer PowerShell | only in a session a person types into, which the server is not | off all the same: `POWERSHELL_UPDATECHECK=Off` | about_update_notifications, same site |
 | PowerShell that you start yourself (`pwsh ./stamp.ps1` in a terminal) | both of the above | as you have set it | yours: Stamp sets nothing in your own PowerShell | the same pages |
 | WebView2 (the page's window) | crash data to Microsoft | when it crashes | off: `IsCustomCrashReportingEnabled` | learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy |

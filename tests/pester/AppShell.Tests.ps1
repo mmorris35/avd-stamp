@@ -1385,6 +1385,18 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
         Wait-AppLog -App $app -Pattern '^menu version: ' | Should -Be ('menu version: ' + (Get-StampVersion))
     }
 
+    It 'PowerShell uses the same words under its default for a file Windows marked as coming from the internet, and the sentence names both causes (twin: the same file without the mark runs)' {
+        $one = Join-Path $TestDrive 'marked.ps1'
+        Set-Content -LiteralPath $one -Value "'ran'"
+        $ask = { @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $one 2>&1 | ForEach-Object { [string] $_ }) -join ' ' }
+        (& $ask) | Should -BeExactly 'ran' -Because 'twin: without the mark an unsigned script runs under RemoteSigned'
+        Set-Content -LiteralPath $one -Stream 'Zone.Identifier' -Value '[ZoneTransfer]', 'ZoneId=3'
+        $says = & $ask
+        Write-Host "a marked file under RemoteSigned: PowerShell said: $says"
+        ($says -replace '\s+', ' ') | Should -Match ([regex]::Escape([string] $Data.shell.signed_only.said)) -Because 'the app can not tell the two causes apart by PowerShell''s words'
+        [string] $Data.shell.signed_only.sentence | Should -Match 'administrator lets only signed scripts run, or Windows has marked these files as coming from the internet'
+    }
+
     It 'a PC that runs signed scripts only: the window says so in data''s words, not only that the server has ended (twin: only that); the policy is put back' {
         # Windows' policy for this account (the registry key a group policy writes for PowerShell 7), set for this one test
         # and put back in it. Where the runner does not take it, the same refusal comes from the process's own policy
@@ -1432,7 +1444,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
             Push-AppElement -App $twin -Name ([string] $Data.shell.start.practice)
             $null = Wait-AppLog -App $twin -Pattern '^screen: ended'
             $null = Find-AppElement -App $twin -Name ([string] $Data.shell.ended.sentence)
-            Find-AppElement -App $twin -Name ([string] $Data.shell.signed_only.sentence) -Optional | Should -BeNullOrEmpty -Because 'the twin does not ask; if it says the sentence too, this test proves nothing'
+            Find-AppElement -App $twin -Name ([string] $Data.shell.signed_only.sentence) -Optional | Should -BeNullOrEmpty -Because 'the twin does not look at PowerShell''s words; if it says the sentence too, this test proves nothing'
         } finally {
             if ($had) {
                 foreach ($n in $names) { if ($before.ContainsKey($n)) { Set-ItemProperty -LiteralPath $key -Name $n -Value $before[$n] } else { Remove-ItemProperty -LiteralPath $key -Name $n -ErrorAction SilentlyContinue } }

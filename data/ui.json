@@ -402,9 +402,9 @@
       "values": { "POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off" }
     },
     "signed_only": {
-      "comment": "A PC whose policy lets PowerShell run signed scripts only (AllSigned). The stamp's scripts are not signed yet, so PowerShell refuses ui.ps1 before its first line and the server never starts. PowerShell says why itself, in the words of said (its own message, about_Signing on Microsoft Learn: 'The file ... is not digitally signed'); when a server ended without its address and those words are among its last lines, the app shows sentence. The app asks nothing and starts nothing for this: under that policy PowerShell can't even load the module that would name the policy (seen on CI's Windows machine).",
+      "comment": "A PC where PowerShell refuses the stamp's scripts, because they are not signed yet: an administrator's policy lets signed scripts run only (AllSigned), or the policy is RemoteSigned, PowerShell's default on Windows, and Windows has marked the files as coming from the internet (a ZIP a browser fetched, unpacked by Explorer). PowerShell uses the same words for both, so sentence names both. It refuses ui.ps1 before its first line and the server never starts. PowerShell says why itself, in the words of said (its own message, about_Signing on Microsoft Learn: 'The file ... is not digitally signed'); when a server ended without its address and those words are among its last lines, the app shows sentence. The app asks nothing and starts nothing for this: under that policy PowerShell can't even load the module that would name the policy (seen on CI's Windows machine).",
       "said": "is not digitally signed",
-      "sentence": "This PC runs signed scripts only, and the scripts of Stamp are not signed yet, so Stamp can't start here. Your administrator sets that rule."
+      "sentence": "PowerShell refuses Stamp's scripts on this PC, because they are not signed yet. Either your administrator lets only signed scripts run, or Windows has marked these files as coming from the internet."
     },
     "starting": "Stamp is starting.",
     "ended": {

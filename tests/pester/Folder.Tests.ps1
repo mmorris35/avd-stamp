@@ -179,6 +179,35 @@ Describe 'the commit the folder carries is the clone''s, or the build refuses' {
         Set-Content -LiteralPath (Join-Path $c 'new.txt') -Value 'x'
         Get-StampFolderCommit -Repo $c | Should -Match '^[0-9a-f]{40}$'
     }
+    It 'what the folder is made from is the commit: no file git does not know, and the commit''s line ends (twin: the working folder of the same clone has all of it, and git calls it unchanged)' {
+        $c = New-Clone
+        $commit = Get-StampFolderCommit -Repo $c
+        $file = Join-Path $c 'a.txt'
+        [System.IO.File]::ReadAllBytes($file) | Should -Not -Contain 13 -Because 'the commit has no CR'
+        # A clone as Git for Windows makes it: every line of the working folder ends in CR LF.
+        $null = & git -C $c config core.autocrlf true
+        Remove-Item -LiteralPath $file
+        $null = & git -C $c checkout -q -- a.txt 2>&1
+        $null = New-Item -ItemType Directory -Path (Join-Path $c 'app')
+        Set-Content -LiteralPath (Join-Path $c 'app' 'Stray.cs') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $c 'Directory.Build.props') -Value 'x'
+        [System.IO.File]::ReadAllBytes($file) | Should -Contain 13 -Because 'twin: the working folder has other bytes than the commit'
+        @(Get-ChildItem -LiteralPath $c -Recurse -File | ForEach-Object Name | Sort-Object) | Should -Be @('a.txt', 'Directory.Build.props', 'Stray.cs')
+        Get-StampFolderCommit -Repo $c | Should -Be $commit -Because 'twin: git calls all of it unchanged'
+
+        $work = Join-Path $TestDrive ('work-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $source = Export-StampFolderSource -Repo $c -Commit $commit -Work $work
+        @(Get-ChildItem -LiteralPath $source -Recurse -File -Force | ForEach-Object Name) | Should -Be @('a.txt')
+        [string] (& git -C $c hash-object --no-filters (Join-Path $source 'a.txt')) | Should -Be ([string] (& git -C $c rev-parse "${commit}:a.txt")) -Because 'the bytes of the commit'
+        Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work $work } | Should -Be 'folder-not-empty'
+        Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit ('0' * 40) -Work (Join-Path $work 'no-commit') } | Should -Be 'folder-no-clone'
+    }
+    It 'the build script takes everything from the written-out commit, never from the clone (twin: a line that publishes from the clone is found)' {
+        $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'New-StampFolder.ps1') -Raw
+        $from = { param([string] $t) @([regex]::Matches($t, '(Publish-StampFolderApp|Get-StampFolderPlan) -Repo (\$\w+)') | ForEach-Object { $_.Groups[2].Value }) }
+        & $from $text | Should -Be @('$source', '$source')
+        & $from $text.Replace('Publish-StampFolderApp -Repo $source', 'Publish-StampFolderApp -Repo $repo') | Should -Contain '$repo'
+    }
 }
 
 Describe 'the real folder, on Windows (tests/folder)' -Skip:(-not $IsWindows) {

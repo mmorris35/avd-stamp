@@ -6,7 +6,9 @@
 .DESCRIPTION
   Windows only (anywhere else it says so and ends well; the list, the plan and the comparison are tested on every system
   by tests/pester/Folder.Tests.ps1). It
-  1. lays the folder out with build/New-StampFolder.ps1, from this clone, into a new folder outside every profile;
+  1. clones this clone's commit as Git for Windows does (lines end in CR LF), puts files into it that git does not know
+     (a class under app/, a Directory.Build.props), and lays the folder out with that clone's build/New-StampFolder.ps1
+     into a new folder outside every profile;
   2. makes a Windows user who is no administrator, with a folder of their own;
   3. runs tests/folder/Folder.Tests.ps1: the folder against its list, both ways; then, with the folder read-only for
      everybody, Stamp from the folder as that user: practice mode with a whole build, plan as far as its refusal without
@@ -37,8 +39,16 @@ $faults = [System.Collections.Generic.List[string]]::new()
 $userMade = $false
 try {
     foreach ($d in $root, $userHome) { $null = New-Item -ItemType Directory -Path $d }
+    # The hardest clone a build may meet: other line ends than the commit, and files git does not know that the compiler
+    # would take. Nothing is put into the clone this script stands in. tests/folder/Folder.Tests.ps1 looks for the two words.
+    $null = Get-StampFolderCommit -Repo $repo   # refuses when this clone was changed: the clone below would not have it
+    $clone = Join-Path $root 'clone'
+    $said = & git -c core.autocrlf=true clone -q -c core.autocrlf=true $repo $clone 2>&1
+    if ($LASTEXITCODE -ne 0) { $said | ForEach-Object { Write-Host "  $_" }; throw 'the clone was not made' }
+    Set-Content -LiteralPath (Join-Path $clone 'app' 'Stray.cs') -Value 'namespace Stamp; internal static class StampStrayClass { }'
+    Set-Content -LiteralPath (Join-Path $clone 'Directory.Build.props') -Value '<Project><PropertyGroup><Product>StampStrayProps</Product></PropertyGroup></Project>'
     Write-Host "folder: laying out into $out"
-    $lines = @(& $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'build' 'New-StampFolder.ps1') -Out $out -Work (Join-Path $root 'work') -Cache (Join-Path $root 'cache') 2>&1 | ForEach-Object { "$_" })
+    $lines = @(& $pwsh -NoProfile -NonInteractive -File (Join-Path $clone 'build' 'New-StampFolder.ps1') -Out $out -Work (Join-Path $root 'work') -Cache (Join-Path $root 'cache') 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { $lines | ForEach-Object { Write-Host "  $_" }; throw 'the folder was not laid out' }
     $info = $lines[-1] | ConvertFrom-Json -AsHashtable
     Write-Host "folder: laid out, version $($info.version), commit $($info.commit)"
@@ -48,7 +58,7 @@ try {
     $userMade = $true
     $null = & icacls.exe $userHome /grant "${user}:(OI)(CI)M" /Q 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'the user''s folder could not be given to the user' }
-    $info['user'] = $user; $info['home'] = $userHome; $info['root'] = $root; $info['before'] = (Join-Path $root 'before.json')
+    $info['user'] = $user; $info['home'] = $userHome; $info['root'] = $root; $info['clone'] = $clone; $info['before'] = (Join-Path $root 'before.json')
     $infoFile = Join-Path $root 'info.json'
     $info | ConvertTo-Json | Set-Content -LiteralPath $infoFile
     $env:STAMP_FOLDER_INFO = $infoFile

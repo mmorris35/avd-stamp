@@ -17,6 +17,22 @@ function Get-StampFolderCommit {
     return $commit
 }
 
+function Export-StampFolderSource {
+    # The files of ONE commit, written out by git into a new folder under -Work; returns that folder. Everything of ours in
+    # the folder comes from there, and so does the app's source, never from the clone's working folder: that one can hold
+    # files git does not know (dotnet publish compiles every .cs under app/, and takes a Directory.Build.props above it)
+    # and, on Windows, other line ends than the commit (core.autocrlf), and git calls both unchanged.
+    param([Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Commit, [Parameter(Mandatory)][string] $Work)
+    $source = Join-Path $Work 'source'
+    if (Test-Path -LiteralPath $source) { throw (New-Refusal 'folder-not-empty' "refused: folder-not-empty: $source is there already") }
+    $null = [System.IO.Directory]::CreateDirectory($Work)
+    $archive = Join-Path $Work 'source.zip'
+    $said = (& git -C $Repo -c core.autocrlf=false archive --format=zip "--output=$archive" $Commit 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw (New-Refusal 'folder-no-clone' "refused: folder-no-clone: git could not write out the commit $Commit of ${Repo}: $($said.Trim())") }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $source)
+    return $source
+}
+
 function Save-StampFolderPowerShell {
     # PowerShell's pinned ZIP in -Cache: fetched from its maker when it is not there, and refused, and deleted, unless it
     # has the size and the sha256 of data. Returns its path. The address is GitHub's, which answers with a redirect to its

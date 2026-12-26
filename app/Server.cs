@@ -118,7 +118,7 @@ internal sealed class Server
     {
         try { while (!process.WaitForExit(1000)) { } } catch (InvalidOperationException) { }
         if (!Twin.On) { reader.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); } else { reader.Join(); }
-        // What PowerShell itself said at its end (a PC that runs signed scripts only) is read before the end is told.
+        // What PowerShell itself said at its end (it refuses unsigned scripts) is read before the end is told.
         errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000);
         ended = true;
         events.Enqueue(new ServerEvent(LineKind.Exit, "", null, generation));

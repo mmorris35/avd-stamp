@@ -18,10 +18,18 @@ BeforeAll {
     $script:FolderPwsh = Join-Path $Out ([string] $Rules.parts.powershell) ([string] $Rules.powershell.program)
     $script:Fakes = Join-Path $Stamp 'tests' 'pester' 'fakes' 'Clients.ps1'
     $script:Mark = [string] $Rules.running.prefix + [string] $Rules.upgrade_code
-    $script:Plan = Get-StampFolderPlan -Repo $RepoRoot -Zip ([string] $Info.zip) -Published ([string] $Info.published)
+    $script:Plan = Get-StampFolderPlan -Repo ([string] $Info.source) -Zip ([string] $Info.zip) -Published ([string] $Info.published)
     $script:Started = [System.Collections.Generic.List[object]]::new()
 
     function Compare-Folder { return @(Compare-StampFolder -Folder $Out -Plan $Plan -Zip ([string] $Info.zip) -Version ([string] $Info.version) -Commit ([string] $Info.commit)) }
+    function Find-InFile {
+        # Whether a file holds a text, as one-byte or two-byte characters. Latin1 gives one character for each byte, so a
+        # search in the text is a search in the bytes.
+        param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Text)
+        $all = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($Path))
+        foreach ($enc in [System.Text.Encoding]::ASCII, [System.Text.Encoding]::Unicode) { if ($all.IndexOf([System.Text.Encoding]::Latin1.GetString($enc.GetBytes($Text)), [System.StringComparison]::Ordinal) -ge 0) { return $true } }
+        return $false
+    }
     function New-UserStartInfo {
         # A program started as the ordinary user (or, with -AsRunner, under this account), with pipes. Its own folders
         # (temp, profile, the Azure CLI's) are under the user's folder; the fakes are off unless -Environment turns them on.
@@ -119,6 +127,31 @@ BeforeAll {
 }
 AfterAll { foreach ($p in @($Started.ToArray())) { try { if (-not $p.HasExited) { $p.Kill($true) } } catch { Write-Debug 'already ended' } } }
 
+Describe 'the folder is made from the commit, not from the working folder of the clone' {
+    It 'a class under app/ and a Directory.Build.props that git does not know are not in the program (twin: published from the working folder, both are)' {
+        $git = @(& git -C ([string] $Info.clone) status --porcelain --untracked-files=all | Sort-Object)
+        $git | Should -Be @('?? app/Stray.cs', '?? Directory.Build.props') -Because 'both lie in the clone the folder was laid out from'
+        $library = Join-Path $Out ([string] $Rules.app.program_library)
+        foreach ($word in 'StampStrayClass', 'StampStrayProps') { Find-InFile -Path $library -Text $word | Should -BeFalse -Because $word }
+        $twin = Publish-StampFolderApp -Repo ([string] $Info.clone) -Work (Join-Path ([string] $Info.root) 'twin')
+        foreach ($word in 'StampStrayClass', 'StampStrayProps') { Find-InFile -Path (Join-Path $twin ([string] $Rules.app.program_library)) -Text $word | Should -BeTrue -Because "twin: $word" }
+    }
+    It 'every file of the stamp''s part has the bytes of the commit (twin: the clone''s own files have Windows line ends and other bytes)' {
+        $blobs = @{}
+        foreach ($line in @(& git -C $RepoRoot ls-tree -r ([string] $Info.commit))) { if ($line -match '^\d+ blob ([0-9a-f]+)\t(.+)$') { $blobs[$Matches[2]] = $Matches[1] } }
+        $files = @($Rules.stamp_files.files | ForEach-Object { [string] $_ })
+        $bytes = { param([string] $Root) @($files | ForEach-Object { (Join-Path $Root $_).Replace('\', '/') } | & git -C $RepoRoot hash-object --no-filters --stdin-paths) }
+        $want = @($files | ForEach-Object { $blobs[$_] })
+        $is = & $bytes $Stamp
+        $is.Count | Should -Be $files.Count
+        @(0..($files.Count - 1) | Where-Object { $is[$_] -cne $want[$_] } | ForEach-Object { $files[$_] }) | Should -BeNullOrEmpty
+        $working = & $bytes ([string] $Info.clone)
+        $other = @(0..($files.Count - 1) | Where-Object { $working[$_] -cne $want[$_] })
+        $other.Count | Should -BeGreaterThan 100 -Because 'twin: this clone ends its lines as Windows does; if it did not, this test would prove nothing'
+        Write-Host "folder: $($files.Count) files of the stamp have the commit's bytes; in the working folder $($other.Count) of them have other bytes"
+    }
+}
+
 Describe 'the folder is exactly its list, both ways' {
     It 'no difference: every file of the plan is there, byte for byte, and nothing else is' {
         $lines = Compare-Folder
@@ -171,19 +204,11 @@ Describe 'the folder is exactly its list, both ways' {
         Compare-Folder | Should -BeNullOrEmpty
     }
     It 'the program in the folder is not the twin build: the name STAMP_TWIN_ONLY is not in it (the same search finds a text that is)' {
-        $find = {
-            param([byte[]] $Bytes, [string] $Text)
-            # Latin1 gives one character for each byte, so a search in the text is a search in the bytes.
-            $all = [System.Text.Encoding]::Latin1.GetString($Bytes)
-            foreach ($enc in [System.Text.Encoding]::ASCII, [System.Text.Encoding]::Unicode) { if ($all.IndexOf([System.Text.Encoding]::Latin1.GetString($enc.GetBytes($Text)), [System.StringComparison]::Ordinal) -ge 0) { return $true } }
-            return $false
-        }
         $word = [string] $Rules.app.not_in_program
         $word | Should -BeExactly 'STAMP_TWIN_ONLY'
         (Get-Content -LiteralPath (Join-Path $RepoRoot 'app' 'Twin.cs') -Raw) | Should -Match ('GetEnvironmentVariable\("' + $word + '"\)') -Because 'the twin build reads this variable; that is how it is told apart'
-        $library = [System.IO.File]::ReadAllBytes((Join-Path $Out ([string] $Rules.app.program_library)))
-        & $find $library 'ui.ps1' | Should -BeTrue -Because 'twin of the search: a text the program does hold is found'
-        foreach ($f in @(Get-ChildItem -LiteralPath $Out -File -Force)) { & $find ([System.IO.File]::ReadAllBytes($f.FullName)) $word | Should -BeFalse -Because $f.Name }
+        Find-InFile -Path (Join-Path $Out ([string] $Rules.app.program_library)) -Text 'ui.ps1' | Should -BeTrue -Because 'twin of the search: a text the program does hold is found'
+        foreach ($f in @(Get-ChildItem -LiteralPath $Out -File -Force)) { Find-InFile -Path $f.FullName -Text $word | Should -BeFalse -Because $f.Name }
         Test-Path -LiteralPath (Join-Path $Out ([string] $Rules.app.program)) -PathType Leaf | Should -BeTrue
     }
     It 'the build file holds this clone''s commit and data''s version; the list of contents names each thing with its version, licence, source and sha256' {

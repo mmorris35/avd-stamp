@@ -7,10 +7,13 @@
   Everything that goes in is data/folder.json: the app (dotnet publish, self-contained, never the twin), PowerShell's
   pinned ZIP beside it (fetched from its maker, refused unless size and sha256 are data's), the stamp's own files one by
   one, the licences with the list of contents, and the build file with the version and the commit. The commit is the
-  clone's: the script refuses where there is no clone and when a file of the clone was changed. Needs Windows' or any
-  other system's .NET SDK (app/global.json) and git. -Work: where dotnet publish writes (kept, so that a test can hold the
-  folder against it); -Cache: where the ZIP is kept. Both default to new folders beside -Out's parent's temp.
-  The last line it writes is one line of JSON: out, work, published, zip, version, commit.
+  clone's: the script refuses where there is no clone and when a file of the clone was changed. git writes that commit
+  out into a folder of its own, and the app and every file of the stamp are taken from there: a file git does not know,
+  or the line ends of a Windows clone, never get into the folder. Needs Windows' or any other system's .NET SDK
+  (app/global.json) and git. -Work: where the commit and dotnet publish's output lie (kept, so that a test can hold the
+  folder against them); -Cache: where the ZIP is kept. Without them, both are new folders under the temp folder of this
+  account, and they stay there after the run.
+  The last line it writes is one line of JSON: out, work, source, published, zip, version, commit.
   Exit codes: 0 laid out, 2 refused by name, 1 anything else.
 #>
 [CmdletBinding()]
@@ -35,11 +38,12 @@ try {
     $null = [System.IO.Directory]::CreateDirectory($Work)
 
     $zip = Save-StampFolderPowerShell -Cache $Cache
-    $published = Publish-StampFolderApp -Repo $repo -Work $Work
-    $plan = Get-StampFolderPlan -Repo $repo -Zip $zip -Published $published
+    $source = Export-StampFolderSource -Repo $repo -Commit $commit -Work $Work
+    $published = Publish-StampFolderApp -Repo $source -Work $Work
+    $plan = Get-StampFolderPlan -Repo $source -Zip $zip -Published $published
 
     New-StampFolderFromPlan -Out $Out -Plan $plan -Zip $zip -Version $version -Commit $commit
-    [Console]::Out.WriteLine(([ordered]@{ out = $Out; work = $Work; published = $published; zip = $zip; version = $version; commit = $commit } | ConvertTo-Json -Compress))
+    [Console]::Out.WriteLine(([ordered]@{ out = $Out; work = $Work; source = $source; published = $published; zip = $zip; version = $version; commit = $commit } | ConvertTo-Json -Compress))
 } catch {
     $ex = $_.Exception
     while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }

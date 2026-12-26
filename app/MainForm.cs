@@ -308,7 +308,7 @@ internal sealed class MainForm : Form
                 break;
             default:
                 // B3: the server ended by itself. The window says so and does not close.
-                // A PC that runs signed scripts only never starts the server: PowerShell refuses ui.ps1 before its first
+                // Where PowerShell refuses unsigned scripts the server never starts: it refuses ui.ps1 before its first
                 // line, and says why itself. When its words (data) are among the server's last lines, the window says
                 // that in words too (data), not only that the server has ended.
                 if (!Twin.On && !addressSeen && refusedName.Length == 0 && details.Holds(words.Text("shell", "signed_only", "said"))) { signedOnly = true; Log.Write("scripts: signed only"); }
