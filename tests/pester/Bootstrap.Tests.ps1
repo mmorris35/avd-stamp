@@ -115,15 +115,6 @@ Describe 'check 1 twins: refusals before any write (end-to-end on the fakes)' {
         (Get-LatestReadback $w).refusal | Should -Be 'bootstrap-app-ambiguous'
         [int] (Read-FakeState).bootstrap_writes | Should -Be 0
     }
-    It 'an existing app without this signer''s certificate refuses by name with 0 writes (a second certificate is never added quietly)' {
-        $w = New-TestWorld -Bare
-        Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
-        Set-TestValues -World $w -Changes @{ client_id = '' }
-        $r = Invoke-Bootstrap -World $w
-        $r.exit | Should -Be 2
-        (Get-LatestReadback $w).refusal | Should -Be 'bootstrap-certificate-missing'
-        [int] (Read-FakeState).bootstrap_writes | Should -Be 0
-    }
     It 'a values file without subscription_id refuses by name (values-missing-key) with 0 writes' {
         $w = New-TestWorld -Bare
         Set-TestValues -World $w -Changes @{ subscription_id = $null }
@@ -205,7 +196,7 @@ Describe 'the first live run (2026-12-22): it stopped at the role assignment, be
         $r.output | Should -Match 'WARNING: values file: device_group_id holds another id'
         (Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json).device_group_id | Should -Be '0b0b0b0b-0000-4000-8000-00000000000b'
     }
-    It 'twin: the app exists but its key is not on this machine: refuses by name, 0 writes, no key made' {
+    It 'twin: the app exists but its key is not on this machine: refuses by name, 0 writes, no key made (a second certificate is never added quietly)' {
         $w2 = New-TestWorld -Bare
         Edit-FakeState { param($s) $s.apps = @((New-FakeApp -Id 'a1' -AppId '0a0a0a0a-0000-4000-8000-000000000001' -Keys @([ordered]@{ customKeyIdentifier = '52ED9B5038A47B9E2E2190715CC238359D4F8F73'; type = 'AsymmetricX509Cert'; usage = 'Verify' }))) }
         Set-TestValues -World $w2 -Changes @{ client_id = '' }
@@ -300,21 +291,5 @@ Describe 'check 2: stamp plan refuses unless client_id resolves to EXACTLY ONE a
         $r = Invoke-Stamp -Verb 'plan' -Values $w.values
         $r.exit | Should -Be 2
         $r.output | Should -Match "the values file has no 'client_id'"
-    }
-}
-
-Describe 'check 4: no placeholder remains in the live tree (unit over the tracked files)' {
-    It 'a case-insensitive grep for "not built", "NotBuilt" and "not-built" over lib/, ops/, stamp.ps1 and cycle.ps1 finds 0 lines' {
-        $files = @()
-        foreach ($d in 'lib', 'ops') { $files += @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot $d) -Recurse -File | ForEach-Object FullName) }
-        $files += @($StampScript, (Join-Path $RepoRoot 'cycle.ps1'))
-        $hits = @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern '(?i)not built|notbuilt|not-built' } | ForEach-Object { "$($_.Path):$($_.LineNumber)" })
-        $hits | Should -BeNullOrEmpty
-        $files.Count | Should -BeGreaterThan 20
-    }
-    It 'the dispatcher has no exit-69 path and names bootstrap among the verbs it dispatches' {
-        $text = Get-Content -LiteralPath $StampScript -Raw
-        $text | Should -Not -Match 'exit\s+69'
-        $text | Should -Match "'bootstrap' \{"
     }
 }

@@ -106,7 +106,6 @@ function New-FakeState {
         sign_ins            = @()
         sign_ins_throw      = $false
         signin_result_default = 'reportOnlySuccess'
-        signin_rows_per_policy = 2
         # azure_resources: GET /subscriptions/{id}/resourceGroups/{rg}/resources rows (id, type, tags) the fake apply creates.
         azure_resources     = @()
         list_resources_throws = $false
@@ -1405,9 +1404,9 @@ function Add-FakeStampIdentityObjects {
         $State.auth_strengths = @($State.auth_strengths) + @([ordered]@{ id = $names.strength.id; displayName = $names.strength.displayName; allowedCombinations = @(Get-FakeServiceOrder -Combinations @($strength.combinations)) })
         $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $names.strength.id; type = 'authenticationStrengthPolicy' })
     }
-    # The operator's sign-ins after a report-only apply: signin_rows_per_policy rows per new policy, inside the window, with the default result.
+    # The operator's sign-ins after a report-only apply: two rows per new policy, inside the window, with the default result.
     $now = (Get-FakeClockBase).AddSeconds([int] $State.clock_seconds)
-    $perPolicy = [int] $State.signin_rows_per_policy
+    $perPolicy = 2
     foreach ($p in $created) {
         for ($i = 1; $i -le $perPolicy; $i++) {
             $State.sign_ins = @($State.sign_ins) + @([ordered]@{ id = [guid]::NewGuid().ToString(); createdDateTime = $now.AddMinutes(-10 * $i).ToString('o'); userId = [string] $State.operator_object_id; status = @{ errorCode = 0 }; appliedConditionalAccessPolicies = @(@{ id = $p.id; displayName = $p.displayName; result = [string] $State.signin_result_default }) })

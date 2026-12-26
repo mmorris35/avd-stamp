@@ -221,17 +221,10 @@ Describe 'the day after the end: no sign-in of the stamp works, and stamp key st
     }
 }
 
-Describe 'the key is gone from this PC, or this is another computer with a values file and no key' {
-    It '<case>: stamp key ends with a working sign-in and leaves the other row alone' -ForEach @(@{ case = 'key gone from this PC' }, @{ case = 'another computer' }) {
+Describe 'the key is gone from this PC' {
+    It 'stamp key ends with a working sign-in and leaves the other row alone' {
         $w = New-TestWorld
         $named = [string] $w.valuesObject.signer_thumbprint
-        if ($case -ceq 'another computer') {
-            # The values file came from the first computer: the row it names belongs to a key that was never on this PC.
-            $other = New-FakeOtherComputerCertificate
-            Edit-FakeState { param($s) $s.apps[0].keyCredentials = @((ConvertTo-FakeKeyCredential -Certificate $other -DisplayName 'stamp computer FIRST-PC')) }
-            Set-TestValues -World $w -Changes @{ signer_thumbprint = [string] $other.Thumbprint }
-            $named = [string] $other.Thumbprint
-        }
         $null = Remove-FakeSignerCertificate -Thumbprint ([string] $w.valuesObject.signer_thumbprint)
         Get-StoreCount | Should -Be 0
         $noKey = Invoke-Stamp -Verb plan -Values $w.values

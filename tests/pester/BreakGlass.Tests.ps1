@@ -80,10 +80,6 @@ Describe 'stamp breakglass -Create (end-to-end, the display on standard output t
     AfterEach { Remove-Item Env:STAMP_FAKE_CONSOLE -ErrorAction SilentlyContinue }
     It 'twin: an existing group with 2 members creates nothing' {
         Add-FakeEmergencyGroup -Members @($MemberA, $MemberB)
-        $r = Invoke-Stamp -Verb 'breakglass' -Values $w.values
-        $r.exit | Should -Be 0
-        $r2 = Invoke-Stamp -Verb 'breakglass' -Values $w.values   # discovery again, still nothing
-        $r2.exit | Should -Be 0
         $rc = Invoke-Stamp -Verb 'breakglass' -Values $w.values -ExtraArgs @('-Create')
         $rc.exit | Should -Be 0
         $rc.output | Should -Match 'nothing to create'

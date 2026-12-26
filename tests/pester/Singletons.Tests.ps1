@@ -185,6 +185,7 @@ Describe 'apply, re-apply, undo through the wrapper (end-to-end, fake clients)' 
         $rb = Get-LatestReadback $w
         $rb.counts.prior_records_written | Should -Be 0
         $rb.counts.prior_records_verified | Should -Be 1
+        $r.output | Should -Match 'left alone'
         @((Read-FakeState).calls | Where-Object { $_ -like 'PUT blob *' }).Count | Should -Be 1
     }
     It 'undo restores the recorded value BEFORE destroy (the PATCH precedes the destroy call)' {
@@ -199,6 +200,7 @@ Describe 'apply, re-apply, undo through the wrapper (end-to-end, fake clients)' 
         $destroy | Should -BeGreaterThan $patch
         $rb = Get-LatestReadback $w
         @($rb.objects | Where-Object { $_.state -eq 'restored' }).Count | Should -Be 1
+        $rb.counts.prior_records_verified | Should -Be 1
     }
 }
 
