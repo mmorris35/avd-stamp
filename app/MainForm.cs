@@ -656,7 +656,7 @@ internal sealed class MainForm : Form
         // https://learn.microsoft.com/microsoft-edge/webview2/concepts/user-data-folder
         var folder = Path.Combine(AppPaths.WebViewRoot, $"wv-{Environment.ProcessId}-{viewCount++}");
         Directory.CreateDirectory(folder);
-        var made = await CoreWebView2Environment.CreateAsync(null, folder, Twin.On ? null : WebRules.Options());
+        var made = await CoreWebView2Environment.CreateAsync(null, folder, Twin.Without("web-options") ? null : WebRules.Options());
         // Private mode: the cookie stays in memory and no profile data is kept.
         // https://learn.microsoft.com/microsoft-edge/webview2/concepts/multi-profile-support
         var options = made.CreateCoreWebView2ControllerOptions();

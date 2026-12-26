@@ -81,7 +81,7 @@ internal sealed class Server
         foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-File", Path.Combine(AppPaths.StampDir, "ui.ps1") }.Concat(arguments)) { info.ArgumentList.Add(a); }
         // C5: what the shipped PowerShell would send to its maker by itself and has a switch for is off (data), for the
         // server and for everything it starts below itself.
-        foreach (var (name, value) in words.Pairs("shell", "server_environment", "values")) { info.Environment[name] = value; }
+        foreach (var (name, value) in words.Pairs("shell", "server_environment", "values")) { if (!Twin.Without("environment")) info.Environment[name] = value; }
         Directory.CreateDirectory(AppPaths.DataDir);
         var process = Process.Start(info) ?? throw new InvalidOperationException();
         var server = new Server(process, events, wake, details, words, generation);
@@ -119,7 +119,7 @@ internal sealed class Server
         try { while (!process.WaitForExit(1000)) { } } catch (InvalidOperationException) { }
         if (!Twin.On) { reader.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); } else { reader.Join(); }
         // What PowerShell itself said at its end (it refuses unsigned scripts) is read before the end is told.
-        errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000);
+        if (!Twin.Without("errors-join")) errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000);
         ended = true;
         events.Enqueue(new ServerEvent(LineKind.Exit, "", null, generation));
         wake();

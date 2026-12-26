@@ -29,7 +29,7 @@ internal static class WebRules
         // C5: SmartScreen asks Microsoft about the addresses a page visits. This page has one address, on this PC, and every
         // request elsewhere is answered here (below), so there is nothing to ask about.
         // https://learn.microsoft.com/dotnet/api/microsoft.web.webview2.core.corewebview2settings.isreputationcheckingrequired
-        s.IsReputationCheckingRequired = false;
+        if (!Twin.Without("smartscreen")) { s.IsReputationCheckingRequired = false; }
 #if !DEBUG
         // The release build: no developer tools, no context menu, no status bar.
         s.AreDevToolsEnabled = false;
