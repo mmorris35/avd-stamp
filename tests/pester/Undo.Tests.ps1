@@ -118,14 +118,23 @@ Describe 'undo twins (end-to-end)' {
         (Get-LatestReadback $w).refusal | Should -Be 'intune-unassign-readback'
         @((Read-FakeState).calls | Select-Object -Skip $n | Where-Object { $_ -eq 'destroy' }).Count | Should -Be 0
     }
-    It 'twin: a CA write that does not take refuses before the singleton restore and the destroy' {
-        # No fake switch models a sticky CA policy, so prove the order from the passing run instead: the SD PATCH never precedes the CA PATCHes.
+    It 'the rules go back to report-only before Security Defaults is restored' {
         $n = @((Read-FakeState).calls).Count
         (Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped).exit | Should -Be 0
         $calls = @((Read-FakeState).calls | Select-Object -Skip $n)
         $lastCa = @(0..($calls.Count - 1) | Where-Object { $calls[$_] -like 'terraform ca-policy *' })[-1]
         $sd = Get-CallIndex -Calls $calls -Like "PATCH $SdUrl isEnabled=True"
         $lastCa | Should -BeLessThan $sd
+    }
+    It 'twin: rules that do not read back report-only refuse by name; Security Defaults stays, nothing is destroyed, and the record still says enforced' {
+        Edit-FakeState { param($s) $s.ca_state_stays = $true }
+        $n = @((Read-FakeState).calls).Count
+        $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
+        $r.exit | Should -Be 2 -Because $r.output
+        (Get-LatestReadback $w).refusal | Should -Be 'ca-report-only-readback'
+        @((Read-FakeState).calls | Select-Object -Skip $n | Where-Object { $_ -eq 'destroy' -or $_ -like "PATCH $SdUrl*" }).Count | Should -Be 0
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeFalse
+        (Get-Content -LiteralPath (Join-Path $w.state 'current.json') -Raw | ConvertFrom-Json).enforced | Should -BeTrue
     }
 }
 

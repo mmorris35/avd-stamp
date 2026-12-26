@@ -1,8 +1,8 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  One scripted stamp cycle: against the offline fakes (-Offline, job J7 check 9) or the operator's first live session
-  (-Live, MVP-PLAN row L1; job J8b check 4).
+  One scripted stamp cycle against the offline fakes (-Offline, job J7 check 9). It never runs against a real tenant: it ends
+  with undo, which would remove a desktop that is in use.
 .DESCRIPTION
   cycle.ps1 -Offline [-BundleDir <path>]
   Runs, as separate stamp.ps1 processes: plan, apply, readback, undo, verify-clean, ONE REFUSED re-plan (the deleted VM's
@@ -13,30 +13,18 @@
   write), undo, verify-clean; then collects every step's bundle (logs and read-back JSON, counts only) under -BundleDir and scans it
   for secrets. Each step's EXIT CODE is asserted, never its text. Nothing here touches a tenant.
 
-  cycle.ps1 -Live -Values <path> [-BundleDir <path>]
-  The L1 sequence against the real tenant, as separate stamp.ps1 processes with the live clients: plan (the J7 gates, each a
-  named refusal), apply, readback, undo, verify-clean. Before anything runs it refuses by name unless: -Values names a readable
-  values file (profile, mode, dirs: lib/Values.ps1); STAMP_FAKE_CLIENTS is unset (a live cycle never runs on the fakes); the
-  operator typed the tenant pair (the default domain and the tenant id, the latter equal to the values file's tenant_id) and the
-  undo phrase. The typed lines are handed to the confirming steps (apply, undo) through stdin; Graph checks the pair there. The
-  first step with an unexpected exit code stops the cycle (a refusal, exit 2, is passed through; anything else is 1). The
-  bundle goes under -BundleDir (default: <state_dir>/cycle-bundles/<stamp>) and is scanned for secrets like the offline one.
-  Exit codes: 0 every step as expected; 1 a step's exit code differed (named); 2 refused (no mode, both modes, -Live without
-  its inputs, or a live step refused).
+  Exit codes: 0 every step as expected; 1 a step's exit code differed (named); 2 refused (no -Offline).
 #>
 [CmdletBinding()]
 param(
     [switch] $Offline,
-    [switch] $Live,
-    [string] $Values,
     [string] $BundleDir
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
-if ($Offline -and $Live) { Write-Error -Message 'refused: -Offline and -Live together; one cycle is one mode' -ErrorAction Continue; exit 2 }
-if (-not $Offline -and -not $Live) { Write-Error -Message 'refused: give -Offline (the fakes) or -Live -Values <path> (the operator''s L1 session, MVP-PLAN L1)' -ErrorAction Continue; exit 2 }
+if (-not $Offline) { Write-Error -Message 'refused: give -Offline; the cycle runs against the fakes only' -ErrorAction Continue; exit 2 }
 
 $repo = $PSScriptRoot
 foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'StateFirewall', 'Readback', 'Clients', 'TerraformArgs', 'CaReadback', 'Singletons', 'breakglass', 'gates/Gates', 'gates/Enforce', 'readback/Assemble', 'undo/Undo') {
@@ -46,64 +34,6 @@ foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'Stat
 }
 $fakes = Join-Path $repo 'tests' 'pester' 'fakes' 'Clients.ps1'
 . $fakes
-
-if ($Live) {
-    # J8b check 4: the refusals, each by name, BEFORE any stamp.ps1 process runs. Nothing below this block runs for -Live.
-    if ([string]::IsNullOrWhiteSpace($Values)) { Write-Error -Message 'refused: live-values-missing: -Live needs -Values <path>, the operator''s values file (never committed)' -ErrorAction Continue; exit 2 }
-    if ($env:STAMP_FAKE_CLIENTS) { Write-Error -Message 'refused: live-with-fakes: STAMP_FAKE_CLIENTS is set; a live cycle never runs on the fakes (unset it, or use -Offline)' -ErrorAction Continue; exit 2 }
-    try { $v = Get-StampValues -Path $Values } catch {
-        $ex = $_.Exception
-        while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
-        Write-Error -Message "refused: live-values-invalid: $($ex.Message)" -ErrorAction Continue; exit 2
-    }
-    $expectedTenant = [string] $(if ($v.ContainsKey('tenant_id')) { $v['tenant_id'] } else { '' })
-    if ([string]::IsNullOrWhiteSpace($expectedTenant)) { Write-Error -Message "refused: live-values-missing-key: the values file has no 'tenant_id' (data/gates.json values_keys account_guard)" -ErrorAction Continue; exit 2 }
-    $confirm = Get-StampData 'confirmations'
-    Write-Information -MessageData "[cycle] live: profile $($v.profile), mode $($v.mode), tenant $expectedTenant."
-    # The yes apply asks for is given by starting this cycle.
-    Show-PhraseRequest -Name 'undo' -Data $confirm -About 'cycle'
-    $typedUndo = (Read-TypedLine -Prompt ([string] $confirm.prompts.entry)).Trim()
-    if ($typedUndo -cne [string] $confirm.phrases.undo) { Write-Error -Message 'refused: live-undo-phrase-mismatch: the typed phrase is not the undo phrase (data/confirmations.json)' -ErrorAction Continue; exit 2 }
-    # With Security Defaults already off, apply and maybe undo ask one more phrase each: ask now, or the cycle would stop on it
-    # half way. If the setting can't be read here, the plan step fails on the same cause and says it.
-    $extra = [ordered]@{ apply = @(); undo = @() }
-    try { $extra = Get-CycleExtraPhrases -Graph (New-StampClients -Values $v).graph }
-    catch { Write-Information -MessageData "[cycle] Security Defaults could not be read before the start: $($_.Exception.Message)" }
-    try { foreach ($name in @($extra.apply) + @($extra.undo)) { Confirm-TypedPhrase -Name $name | Out-Null } }
-    catch { Write-Error -Message "refused: live-extra-phrase-mismatch: $($_.Exception.Message)" -ErrorAction Continue; exit 2 }
-    $liveStateDir = Resolve-PriorRecordsDir -Dir ([string] $v.state_dir)
-    if (-not $BundleDir) { $BundleDir = Join-Path $liveStateDir 'cycle-bundles' ((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
-    New-Item -ItemType Directory -Path $BundleDir -Force | Out-Null
-    $pwsh = (Get-Process -Id $PID).Path
-    $steps = [System.Collections.Generic.List[object]]::new()
-    $plan = @(
-        [ordered]@{ name = 'plan'; verb = 'plan'; typed = @() },
-        [ordered]@{ name = 'apply'; verb = 'apply'; typed = @([string] $confirm.phrases.apply) + @($extra.apply | ForEach-Object { [string] $confirm.phrases[$_] }) },
-        [ordered]@{ name = 'readback'; verb = 'readback'; typed = @() },
-        [ordered]@{ name = 'undo'; verb = 'undo'; typed = @($extra.undo | ForEach-Object { [string] $confirm.phrases[$_] }) + @($typedUndo) },
-        [ordered]@{ name = 'verify-clean'; verb = 'verify-clean'; typed = @() }
-    )
-    $stopped = 0
-    foreach ($st in $plan) {
-        $stdin = (@($st.typed) -join "`n") + "`n"
-        $out = $stdin | & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'stamp.ps1') $st.verb -Values $Values 2>&1 | ForEach-Object { "$_" }
-        $code = $LASTEXITCODE
-        $ok = ($code -eq 0)
-        Write-Information -MessageData ("[cycle] {0,-14} {1,-13} exit {2} (expected 0) {3}" -f $st.name, $st.verb, $code, $(if ($ok) { 'ok' } else { 'STOPPED' }))
-        foreach ($l in $out) { Write-Information -MessageData "    $l" }
-        $steps.Add([ordered]@{ step = $st.name; verb = $st.verb; exit = $code; expected = 0; ok = $ok })
-        if (-not $ok) { $stopped = $code; break }
-    }
-    $runBundles = Join-Path $liveStateDir ([string] (Get-StampData 'gates').bundle.dir)
-    if (Test-Path -LiteralPath $runBundles) { Copy-Item -LiteralPath $runBundles -Destination (Join-Path $BundleDir 'runs') -Recurse -Force }
-    Write-JsonFile -Path (Join-Path $BundleDir 'steps.json') -Value @{ mode = 'live'; steps = @($steps); stopped_at_exit = $stopped; written_utc = (Get-Date).ToUniversalTime().ToString('o') }
-    $hits = Test-RunBundle -Dir $BundleDir
-    Write-Information -MessageData "[cycle] bundle $BundleDir : $(@(Get-ChildItem -LiteralPath $BundleDir -Recurse -File).Count) file(s); forbidden-pattern hits $hits"
-    Write-Information -MessageData "[cycle] live steps run $($steps.Count) of $($plan.Count)$(if ($stopped -ne 0) { "; stopped at exit $stopped" })"
-    if ($hits -gt 0) { exit 1 }
-    if ($stopped -eq 2) { exit 2 }
-    exit $(if ($stopped -eq 0) { 0 } else { 1 })
-}
 
 # The offline world: a temp dir outside the repo, the fake tenant that passes every gate, a values file naming it.
 . (Join-Path $repo 'tests' 'pester' 'fakes' 'OfflineWorld.ps1')

@@ -71,6 +71,7 @@ function New-FakeState {
         devices             = @()
         users               = @()
         ca_policies         = @()
+        ca_state_stays      = $false   # terraform says done, and the rules keep their state
         ca_platforms_stay   = $false   # a state change that leaves the platforms as they were
         auth_strengths      = @()
         # compliance_policies: /deviceManagement/deviceCompliancePolicies rows (id, displayName, the windows10CompliancePolicy
@@ -502,7 +503,7 @@ function New-FakeClients {
             $enforcedVar = "TF_VAR_$($gates.enforce.ca_enforced_variable)"
             $caState = if ($vars.ContainsKey($enforcedVar) -and $vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
             foreach ($p in @($s.ca_policies | Where-Object { (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) })) {
-                if ([string] $p.state -ne $caState) { $p.state = $caState; $s.calls += @("terraform ca-policy $($p.id) state=$caState") }
+                if ([string] $p.state -ne $caState -and -not $s.ca_state_stays) { $p.state = $caState; $s.calls += @("terraform ca-policy $($p.id) state=$caState") }
                 $template = @((Get-StampData 'ca-templates').templates.Values | Where-Object { "$($gates.name_conflicts.policy_prefix): $($_.display_name)" -ceq $p.displayName })[0]
                 if (-not $s.ca_platforms_stay) { $p.conditions.platforms = Get-FakePlatforms -Template $template -Enforced ($caState -ceq [string] $gates.enforce.ca_enabled_state) }
             }

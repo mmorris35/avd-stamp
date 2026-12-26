@@ -6,7 +6,7 @@
 .DESCRIPTION
   ci/settings_review.ps1 -For watch     the daily job (.github/workflows/settings-review.yml): fails from watch_days on, so that
                                         there is time to look at the settings again before anybody is asked about an old review
-  ci/settings_review.ps1 -For release   the release workflow: fails when the review is older than max_age_days. A version that
+  ci/settings_review.ps1 -For release   for a release (no workflow runs it yet): fails when the review is older than max_age_days. A version that
                                         asks for old words on its first day is not released
   Both fail when the review is missing, is dated ahead, or does not fit the settings. Exit 0 when it is fine, else 1.
   -Now and -Root are for the tests (tests/pester/Freshness.Tests.ps1).
