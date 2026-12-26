@@ -76,7 +76,7 @@ function Complete-EncryptionAtHostFeature {
             } catch [StampRefusal] { Write-StampLog "encryption at host: the subscription feature reads $want, but $($r.provider_namespace) did not finish registering again ($($_.Exception.Reason)); run bootstrap again later" }
         } else { Write-StampLog "encryption at host: the subscription feature reads $want" }
     } catch {
-        # A read or a registration the service refused: said, never an error. The desktop can be built without the feature.
+        # A read or a registration the service refused: said, never an error: bootstrap itself is done. The plan refuses until the feature is registered.
         Write-StampLog ([string] $r.bootstrap_line_failed).Replace('{reason}', (Get-ReadFailure -ErrorRecord $_))
         return [ordered]@{ writes = $writes; state = 'unread'; registered = $false }
     }
