@@ -252,10 +252,12 @@ BeforeAll {
         return [pscustomobject]@{ exit = $p.ExitCode; log = $text; file = $log; folder = $folder.TrimEnd('\') }
     }
     function Show-MsiLog {
-        # The lines of an installer's log that say why: for a test that failed.
-        param($Run)
-        $lines = @($Run.log -split "`r?`n" | Where-Object { $_ -match 'refused:|Error \d+|Return value 3|Note: 1:|ALLUSERS|MSIINSTALLPERUSER|STAMP|REINSTALLMODE|Disallowing|Won''t Overwrite|RemoveExistingProducts|1603|1625|This installation is forbidden' } | Select-Object -First 80)
-        return "msiexec ended with $($Run.exit). Its log ($($Run.file)) says:`n$($lines -join "`n")"
+        # The lines of an installer's log that say why: for a test that failed, or (-Print) for the run's own output.
+        param($Run, [switch] $Print)
+        $why = 'refused:|Error \d{4}|Return value 3|Note: 1: (1708|1709|1925|2318|1720|2738|2739)|PROPERTY CHANGE: (Adding|Deleting|Modifying) (ALLUSERS|MSIINSTALLPERUSER|STAMP[A-Z]+|REINSTALLMODE|Installed|UPGRADINGPRODUCTCODE)|Disallowing|Won''t Overwrite|Doing action: (RemoveExistingProducts|StampRunningCheck|LaunchConditions)|Rollback|Original package|forbidden|Product: .* -- |MainEngineThread is returning|Executing op: (ProductPublish|ProductUnpublish|ProductRegister|ProductUnregister|CustomActionSchedule|CustomActionRollback)|is not installed|This action is only valid'
+        $lines = @($Run.log -split "`r?`n" | Where-Object { $_ -cmatch $why } | Select-Object -First 70)
+        $text = "msiexec ended with $($Run.exit). Its log ($($Run.file)) says:`n$($lines -join "`n")"
+        if ($Print) { $text -split "`n" | ForEach-Object { Write-Host "installer|   $_" } } else { return $text }
     }
     function Compare-Installed {
         param([Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)] $Of)
@@ -337,12 +339,12 @@ BeforeAll {
     $script:V2 = New-SmallMsi -Of (New-SmallInput -Name 'n-plus-1' -Version '1.0.1' -Library $Low.path)
     $script:V1Again = New-SmallMsi -Of (New-SmallInput -Name 'n-again' -Version '1.0.0' -Library $High.path)
     $script:V1Stuck = New-SmallMsi -Of (New-SmallInput -Name 'n-stuck' -Version '1.0.0' -Library $High.path) -MarkName $TestMark
-    # n+1 with a step that fails after its files are written: a script action just before InstallFinalize, in the part
-    # Windows Installer rolls back. Only this test's copy has it.
-    $script:V2Fails = Join-Path $Small 'n-plus-1-fails.msi'
-    [System.IO.File]::Copy($V2.msi, $V2Fails)
-    $finalize = [int] (@(Get-MsiRows -Msi $V2Fails -Sql 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`' | Where-Object { $_[0] -ceq 'InstallFinalize' })[0][1])
-    Edit-Msi -Msi $V2Fails -Sql @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('StampTestFails', 1061, 'throw new Error(""a step of this test fails"");')", "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StampTestFails', $($finalize - 1))")
+    # n+2 with a step that fails after its files are written: a script action just before InstallFinalize, in the part
+    # Windows Installer rolls back. A build of its own (its own product and package code), changed after it was made;
+    # only this test's file has the action.
+    $script:V3Fails = New-SmallMsi -Of (New-SmallInput -Name 'n-plus-2-fails' -Version '1.0.2' -Library $Low.path)
+    $finalize = [int] (@(Get-MsiRows -Msi $V3Fails.msi -Sql 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`' | Where-Object { $_[0] -ceq 'InstallFinalize' })[0][1])
+    Edit-Msi -Msi $V3Fails.msi -Sql @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('StampTestFails', 1061, 'throw new Error(""a step of this test fails"");')", "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StampTestFails', $($finalize - 1))")
 }
 
 AfterAll {
@@ -453,14 +455,6 @@ Describe 'install, update and uninstall with small MSIs: <kind>' -ForEach @(
         $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.same))
         Compare-Installed -Folder $Installed -Of $V1 | Should -BeNullOrEmpty
     }
-    It 'an update that fails half way leaves version n whole' {
-        $run = Invoke-Msi -Arguments "/i `"$V2Fails`"$extra" -AsUser:$user
-        $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
-        $run.log | Should -Match 'StampTestFails'
-        $run.log | Should -Match 'RemoveExistingProducts' -Because 'the old version was being removed inside the update that failed'
-        Compare-Installed -Folder $Installed -Of $V1 | Should -BeNullOrEmpty
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeTrue
-    }
     It 'twin: an update with Windows Installer''s own rule for file versions (REINSTALLMODE=omus) loses the library whose version went down' {
         $run = Invoke-Msi -Arguments "/i `"$($V2.msi)`" REINSTALLMODE=omus$extra" -AsUser:$user
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
@@ -487,9 +481,21 @@ Describe 'install, update and uninstall with small MSIs: <kind>' -ForEach @(
         Compare-Installed -Folder $Installed -Of $V2 | Should -BeNullOrEmpty
     }
     It 'beside the copy for the whole PC, an install for one person is refused in words' -Skip:$user {
-        $run = Invoke-Msi -Arguments "/i `"$($V2.msi)`"" -AsUser
+        $run = Invoke-Msi -Arguments "/i `"$($V1Again.msi)`"" -AsUser
         $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
         $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.whole_pc)) -Because (Show-MsiLog $run)
+    }
+    It 'an update that fails half way (n+2, after its files are written) leaves version n+1 whole, and Windows Installer knows nothing of n+2' {
+        $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`"$extra" -AsUser:$user
+        Show-MsiLog $run -Print
+        $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
+        $run.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails' -Because 'the step that fails was reached: the files of n+2 were written before it'
+        $run.log | Should -Match 'Doing action: RemoveExistingProducts' -Because 'the old version was being removed inside the update that failed'
+        Compare-Installed -Folder $Installed -Of $V2 | Should -BeNullOrEmpty
+        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeTrue
+        $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)" -AsUser:$user
+        Show-MsiLog $after -Print
+        $after.exit | Should -Be 1605 -Because "1605 is Windows Installer's 'this product is not installed': n+2 was rolled back whole. $(Show-MsiLog $after)"
     }
     It 'uninstall removes the program and nothing of the person''s: settings and log, tools, the Azure sign-in''s folder, the values file and the state folder are byte for byte the same' {
         $run = Invoke-Msi -Arguments "/x $($V2.product_code)" -AsUser:$user
@@ -649,7 +655,12 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
     }
     It 'the server has ended and the window is still there: refused' {
         $data = Join-Path ([string] $Info.home) 'app-ended'; $null = New-Item -ItemType Directory -Path $data -Force
-        @{ Values = (Join-Path $data 'no-such-values.json') } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $data 'settings.json')
+        # A values file whose state_dir is no whole path: under -App the server refuses it by name and ends (the README's "Not there yet").
+        $values = Join-Path $data 'values.json'
+        [ordered]@{ profile = 'personal-research'; mode = 'CMMC'; state_storage_account = 'ststampexample'; tenant_id = '11111111-2222-3333-4444-555555555555'; subscription_id = '44444444-4444-4444-4444-444444444444'
+            stamp_admin_group_id = '22222222-2222-2222-2222-222222222222'; operator_user_object_id = '77777777-7777-7777-7777-777777777777'; device_group_id = '33333333-3333-3333-3333-333333333333'; resource_group_name = 'rg-stamp-example'
+            state_resource_group_name = 'rg-stamp-state-example'; location = 'eastus'; prior_records_dir = 'prior'; state_dir = 'state' } | ConvertTo-Json | Set-Content -LiteralPath $values -Encoding utf8
+        @{ Values = $values } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $data 'settings.json')
         $app = Start-Program -File (Join-Path $Out ([string] $Rules.app.program)) -Environment @{ STAMP_APP_DATA = $data }
         try {
             $until = [datetime]::UtcNow.AddSeconds(180); $log = ''
