@@ -149,6 +149,10 @@ function Get-StampInstallerSource {
         foreach ($c in $node.children) { "<Directory Id=`"$($tree[$c].id)`" Name=`"$(& $x ([string] $tree[$c].name))`">"; & $write $c; '</Directory>' }
     }
     $code = [string] $all.upgrade_code
+    # An install for one person beside the copy for the whole PC: the registry value under HKLM is there, and this install
+    # is not for the whole PC (ALLUSERS is 1, or still 2 with MSIINSTALLPERUSER taken away). Then that one refusal speaks,
+    # and the two about versions keep quiet. https://learn.microsoft.com/windows/win32/msi/allusers
+    $beside = 'STAMPWHOLEPC AND NOT (ALLUSERS=1 OR (ALLUSERS=2 AND NOT MSIINSTALLPERUSER))'
     $registry = "<Component Id=`"StampPlace`" Guid=`"$(Get-StampInstallerGuid -Text "$code registry")`"><RegistryValue Root=`"HKMU`" Key=`"$(& $x ([string] $rules.registry.key))`" Name=`"$(& $x ([string] $rules.registry.name))`" Type=`"string`" Value=`"[INSTALLFOLDER]`" KeyPath=`"yes`" /></Component>"
     $lines = @(
         '<?xml version="1.0" encoding="utf-8"?>'
@@ -167,9 +171,9 @@ function Get-StampInstallerSource {
         "<UpgradeVersion Property=`"STAMPSAME`" Minimum=`"$Version`" IncludeMinimum=`"yes`" Maximum=`"$Version`" IncludeMaximum=`"yes`" OnlyDetect=`"yes`" />"
         "<UpgradeVersion Property=`"STAMPNEWER`" Minimum=`"$Version`" IncludeMinimum=`"no`" OnlyDetect=`"yes`" />"
         '</Upgrade>'
-        "<Condition Message=`"$(& $x ([string] $rules.words.older))`">Installed OR NOT STAMPNEWER</Condition>"
-        "<Condition Message=`"$(& $x ([string] $rules.words.same))`">Installed OR NOT STAMPSAME</Condition>"
-        "<Condition Message=`"$(& $x ([string] $rules.words.whole_pc))`">Installed OR NOT STAMPWHOLEPC OR ALLUSERS=1</Condition>"
+        "<Condition Message=`"$(& $x ([string] $rules.words.older))`">Installed OR NOT STAMPNEWER OR ($beside)</Condition>"
+        "<Condition Message=`"$(& $x ([string] $rules.words.same))`">Installed OR NOT STAMPSAME OR ($beside)</Condition>"
+        "<Condition Message=`"$(& $x ([string] $rules.words.whole_pc))`">Installed OR NOT ($beside)</Condition>"
         "<UI><Error Id=`"$([int] $rules.check.error)`">$(& $x ([string] $rules.words.running))</Error></UI>"
         "<Binary Id=`"StampRunning`" SourceFile=`"$(& $x $Library)`" />"
         "<CustomAction Id=`"$([string] $rules.check.action)`" BinaryKey=`"StampRunning`" DllEntry=`"$([string] $rules.check.entry)`" Execute=`"immediate`" Return=`"check`" />"

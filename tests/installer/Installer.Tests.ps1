@@ -43,7 +43,7 @@ BeforeAll {
         finally { $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($db); $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer); [GC]::Collect(); [GC]::WaitForPendingFinalizers() }
     }
     function Get-MsiRows {
-        # The rows of one query, each an array of texts. A table the MSI does not have gives no rows.
+        # The rows of one query, each an array of texts, one after the other: wrap the call in @(). A table the MSI does not have gives no rows.
         param([Parameter(Mandatory)][string] $Msi, [Parameter(Mandatory)][string] $Sql)
         $rows = [System.Collections.Generic.List[object]]::new()
         $query = $Sql
@@ -59,7 +59,7 @@ BeforeAll {
             }
             $null = Invoke-Com $view 'Close'; $null = [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
         }
-        return , @($rows.ToArray())
+        foreach ($r in $rows) { , $r }
     }
     function Edit-Msi {
         param([Parameter(Mandatory)][string] $Msi, [Parameter(Mandatory)][string[]] $Sql)
@@ -106,13 +106,13 @@ BeforeAll {
         if (@($binary.Keys).Count -ne 1) { "Binary: $(@($binary.Keys).Count) rows, not exactly one" }
         elseif ([string] @($binary.Values)[0] -cne (Get-FileSha256 -Path $Library)) { 'Binary: the DLL in the MSI is not the one that was just compiled' }
         if (-not (Find-InFile -Path $Library -Text $MarkName)) { "Binary: the compiled DLL does not hold the mark's name" }
-        $actions = Get-MsiRows -Msi $Msi -Sql 'SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`'
+        $actions = @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`')
         if ($actions.Count -ne 1) { "CustomAction: $($actions.Count) rows, not exactly one ($(@($actions | ForEach-Object { $_[0] }) -join ', '))" }
         foreach ($a in $actions) {
             if ($a[0] -cne [string] $check.action -or $a[3] -cne [string] $check.entry) { "CustomAction: $($a[0]) calls $($a[3])" }
             if ($a[1] -cne '1') { "CustomAction: $($a[0]) has type $($a[1]), not 1 (a DLL of the Binary table, immediate, not elevated)" }
         }
-        $property = @{}; foreach ($p in (Get-MsiRows -Msi $Msi -Sql 'SELECT `Property`, `Value` FROM `Property`')) { $property[$p[0]] = $p[1] }
+        $property = @{}; foreach ($p in @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Property`, `Value` FROM `Property`')) { $property[$p[0]] = $p[1] }
         foreach ($want in @(@('ALLUSERS', '2'), @('MSIINSTALLPERUSER', '1'), @('MSIRESTARTMANAGERCONTROL', 'Disable'), @('UpgradeCode', [string] $Rules.upgrade_code), @('Manufacturer', [string] $Rules.publisher), @('ProductName', [string] $Rules.installer.product))) {
             if (-not $property.ContainsKey($want[0]) -or [string] $property[$want[0]] -cne $want[1]) { "Property: $($want[0]) is '$($property[$want[0]])', not '$($want[1])'" }
         }
@@ -127,8 +127,8 @@ BeforeAll {
         if (@(Get-MsiRows -Msi $Msi -Sql 'SELECT `VersionMin`, `VersionMax`, `Attributes` FROM `Upgrade`' | Where-Object { $_[0] -ceq $version -and $_[1] -ceq $version -and (([int] $_[2]) -band 2) -eq 2 }).Count -ne 1) { 'Upgrade: no row that only detects the same version' }
         $tables = @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Name` FROM `_Tables`' | ForEach-Object { $_[0] })
         foreach ($table in 'ServiceInstall', 'ServiceControl', 'MsiAssembly', 'Environment') { if ($tables -ccontains $table) { "${table}: the MSI has this table" } }
-        foreach ($r in (Get-MsiRows -Msi $Msi -Sql 'SELECT `Registry`, `Root` FROM `Registry`')) { if ($r[1] -cne '-1') { "Registry: $($r[0]) has root $($r[1]), not -1" } }
-        $files = (Get-MsiRows -Msi $Msi -Sql 'SELECT `File` FROM `File`').Count
+        foreach ($r in @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Registry`, `Root` FROM `Registry`')) { if ($r[1] -cne '-1') { "Registry: $($r[0]) has root $($r[1]), not -1" } }
+        $files = @(Get-MsiRows -Msi $Msi -Sql 'SELECT `File` FROM `File`').Count
         if ($files -ne @($OfPlan.rows).Count) { "File: $files rows for $(@($OfPlan.rows).Count) rows of the plan" }
     }
 
@@ -513,12 +513,12 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
         $held = Enter-StampRunning
         try { $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`"" } finally { $held.Dispose() }
         Assert-Refused $run
-        $run.folder | Should -Not -BeNullOrEmpty
-        Test-Path -LiteralPath $run.folder | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path ([string] $env:LOCALAPPDATA) 'Programs' ([string] $Rules.installer.folder)) | Should -BeFalse -Because 'nothing was installed'
         Wait-Mark -There $false
         $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         $script:Mine = $run.folder
+        $Mine | Should -Be (Join-Path ([string] $env:LOCALAPPDATA) 'Programs' ([string] $Rules.installer.folder))
         Compare-Installed -Folder $Mine -Of $V1 | Should -BeNullOrEmpty
     }
     It 'the mark is held: <what> is refused, and version n stays whole' -ForEach @(
@@ -591,6 +591,62 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
         } finally { $app.Kill($true); $null = $app.WaitForExit(30000) }
         Wait-Mark -There $false
     }
+    It 'the mark is one, in two languages: made by Stamp.exe and opened by the scripts'' function, made by that function and opened by Stamp.exe, with the same rights on it' {
+        function Get-MarkRights {
+            $m = [System.Threading.MutexAcl]::OpenExisting($Mark, [System.Security.AccessControl.MutexRights]::ReadPermissions -bor [System.Security.AccessControl.MutexRights]::Synchronize)
+            try { return [System.Threading.ThreadingAclExtensions]::GetAccessControl($m).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access) } finally { $m.Dispose() }
+        }
+        Wait-Mark -There $false
+        $data = Join-Path ([string] $Info.home) 'app-mark'; $null = New-Item -ItemType Directory -Path $data -Force
+        $program = Join-Path $Out ([string] $Rules.app.program)
+        # Made by Stamp.exe, opened by lib/Common.ps1 Enter-StampRunning.
+        $app = Start-Program -File $program -Environment @{ STAMP_APP_DATA = $data }
+        try {
+            Wait-Mark -There $true
+            $fromApp = Get-MarkRights
+            $opened = Enter-StampRunning
+            $opened | Should -Not -BeNullOrEmpty
+            $app.Kill($true); $null = $app.WaitForExit(30000)
+            Test-Mark | Should -BeTrue -Because 'the scripts'' function opened the mark the app made, and holds it alone now'
+            $opened.Dispose()
+        } finally { if (-not $app.HasExited) { $app.Kill($true); $null = $app.WaitForExit(30000) } }
+        Wait-Mark -There $false
+        # Made by Enter-StampRunning, opened by Stamp.exe.
+        $made = Enter-StampRunning
+        $app = $null
+        try {
+            $fromScript = Get-MarkRights
+            $fromApp | Should -BeExactly $fromScript -Because 'whoever makes it has every right, everybody else SYNCHRONIZE, and nothing is inherited: the same in both languages'
+            $fromScript | Should -Match '^D:P' -Because 'nothing inherited'
+            $fromScript | Should -Match '\(A;;0x100000;;;WD\)' -Because 'everybody: SYNCHRONIZE and no more'
+            Remove-Item -LiteralPath (Join-Path $data 'app.log') -ErrorAction SilentlyContinue
+            $app = Start-Program -File $program -Environment @{ STAMP_APP_DATA = $data }
+            $until = [datetime]::UtcNow.AddSeconds(120); $log = ''
+            while ($log -notmatch 'window shown' -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500; $log = if (Test-Path -LiteralPath (Join-Path $data 'app.log')) { Get-Content -LiteralPath (Join-Path $data 'app.log') -Raw } else { '' } }
+            $log | Should -Match 'window shown' -Because "the app starts beside a mark somebody else made. Its log: $log"
+            $made.Dispose(); $made = $null
+            Test-Mark | Should -BeTrue -Because 'the app opened the mark the function made, and holds it alone now'
+        } finally { if ($null -ne $made) { $made.Dispose() }; if ($null -ne $app -and -not $app.HasExited) { $app.Kill($true); $null = $app.WaitForExit(30000) } }
+        Wait-Mark -There $false
+    }
+    It 'the mark''s name is taken by something that is no mutex: Stamp.exe says so and does not start, the scripts refuse by name, and the installer counts it as running' {
+        Wait-Mark -There $false
+        $data = Join-Path ([string] $Info.home) 'app-shut'; $null = New-Item -ItemType Directory -Path $data -Force
+        $other = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, $Mark)
+        $app = $null
+        try {
+            Get-RefusalReason { Enter-StampRunning } | Should -Be 'stamp-running-mark'
+            $app = Start-Program -File (Join-Path $Out ([string] $Rules.app.program)) -Environment @{ STAMP_APP_DATA = $data }
+            $until = [datetime]::UtcNow.AddSeconds(90); $log = ''
+            while ($log -notmatch 'running mark refused' -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500; $log = if (Test-Path -LiteralPath (Join-Path $data 'app.log')) { Get-Content -LiteralPath (Join-Path $data 'app.log') -Raw } else { '' } }
+            $log | Should -Match 'running mark refused' -Because "the app's log: $log"
+            Start-Sleep -Seconds 3
+            (Get-Content -LiteralPath (Join-Path $data 'app.log') -Raw) | Should -Not -Match 'started|window shown' -Because 'the app does not start'
+            @(Get-ChildProcesses -Of $app.Id | Where-Object Name -eq ([string] $Rules.powershell.program)).Count | Should -Be 0
+            Assert-Refused (Invoke-Msi -Arguments "/x $($V2.product_code)")
+        } finally { $other.Dispose(); if ($null -ne $app -and -not $app.HasExited) { $app.Kill($true); $null = $app.WaitForExit(30000) } }
+        Wait-Mark -There $false
+    }
     It 'the server has ended and the window is still there: refused' {
         $data = Join-Path ([string] $Info.home) 'app-ended'; $null = New-Item -ItemType Directory -Path $data -Force
         @{ Values = (Join-Path $data 'no-such-values.json') } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $data 'settings.json')
@@ -609,7 +665,7 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
         Wait-Mark -There $false
     }
     It 'the server was killed and its verb still runs: refused; the run then finishes' {
-        $s = Start-Server -Environment @{ STAMP_FAKE_EVENT_DELAY_MS = '1500' }
+        $s = Start-Server -Environment @{ STAMP_FAKE_EVENT_DELAY_MS = '600' }
         $state = Wait-ServerState -Server $s -State 'sign_in_first', 'nothing_built', 'problem'
         if ([string] $state.state -ceq 'sign_in_first') {
             (Send-Server -Server $s -Method POST -Path '/api/run' -Body '{"action":"signin"}').Status | Should -BeIn 202, 409

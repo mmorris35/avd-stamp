@@ -348,12 +348,14 @@ BeforeAll {
         return [int] $answer
     }
     function New-StandIn {
-        # A folder that looks like a stamp to the app: this checkout's data/ui.json and icon, and a server of the test's own
+        # A folder that looks like a stamp to the app: this checkout's data/ui.json, data/folder.json (the running mark's
+        # name: without it the app does not start) and icon, and a server of the test's own
         # that speaks the lines of ui.ps1 -App. What it does is in standin.json; what happened is in the folder 'out'.
         param([string] $Name, [hashtable] $Config = @{})
         $dir = Join-Path $TestDrive "standin-$Name"; $out = Join-Path $dir 'out'
         foreach ($d in (Join-Path $dir 'data'), (Join-Path $dir 'ui'), $out) { $null = New-Item -ItemType Directory -Path $d -Force }
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'data' 'ui.json') -Destination (Join-Path $dir 'data' 'ui.json')
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'data' 'folder.json') -Destination (Join-Path $dir 'data' 'folder.json')
         Copy-Item -LiteralPath (Join-Path $RepoRoot 'ui' 'icon.png') -Destination (Join-Path $dir 'ui' 'icon.png')
         $all = @{ out = $out; page = 'plain'; refuse_first = 0; refuse_name = 'ui-already-running'; exit_after_ms = 0; on_close = 'stop'; child_seconds = 0 }
         foreach ($k in @($Config.Keys)) { $all[$k] = $Config[$k] }

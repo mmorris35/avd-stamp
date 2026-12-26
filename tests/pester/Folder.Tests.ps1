@@ -236,8 +236,8 @@ Describe 'the MSI is made from the folder''s own plan (build/Installer.ps1)' {
         @($files | ForEach-Object { [string] $_.Source } | Sort-Object) | Should -Be @($F.Plan.rows | ForEach-Object { Join-Path $F.Out ([string] $_.to).Replace('/', $sep) } | Sort-Object)
         @($xml.GetElementsByTagName('Component')).Count | Should -Be (@($F.Plan.rows).Count + 1) -Because 'one component for each file, and the one with the registry value'
         @($xml.GetElementsByTagName('ComponentRef')).Count | Should -Be (@($F.Plan.rows).Count + 1)
-        $text | Should -Not -Match '[*?]"\s*/?>|<(ComponentGroupRef|FragmentRef|Fragment|DirectoryRef|Merge)\b'
-        @($files | Where-Object { ([string] $_.Source).Contains('*') }).Count | Should -Be 0
+        $text | Should -Not -Match '<(ComponentGroupRef|ComponentGroup|FragmentRef|Fragment|DirectoryRef|Merge|CopyFile)\b'
+        @($files | Where-Object { "$([string] $_.Source)$([string] $_.Name)" -match '[*?]' }).Count | Should -Be 0
     }
     It 'the source says what the brief asks: both kinds in one package, the upgrade code and publisher of data, one action, the Restart Manager off, no InstallScope' {
         $text = Get-StampInstallerSource -Plan $F.Plan -Folder $F.Out -Version '1.2.3' -Library (Join-Path $In.Root 'check.dll') -Icon (Join-Path $In.Root 'icon.ico') -ProductCode '{11111111-1111-1111-1111-111111111111}'
