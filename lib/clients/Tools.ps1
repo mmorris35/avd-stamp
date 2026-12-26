@@ -202,12 +202,14 @@ function Expand-StampToolArchive {
     } finally { $zip.Dispose() }
 }
 
+function Get-StampToolWaits { return @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries }) }   # the pauses the records use, one list
+
 function Move-StampToolFolder {
     # The unpacked folder gets its name. On Windows a folder can't be renamed while another program holds a file in it open
     # (a virus scanner is often still in a fresh folder), so it is tried again with the waits of data/files.json (waits), the
     # same list the records use. After that: tools-folder-held, with what the system said.
     param([Parameter(Mandatory)][string] $From, [Parameter(Mandatory)][string] $To, [Parameter(Mandatory)] $Row, [AllowNull()][int[]] $Waits, [scriptblock] $Mover = { param($a, $b) [System.IO.Directory]::Move($a, $b) })
-    if ($null -eq $Waits) { $Waits = @(foreach ($w in @((Get-StampData 'files').waits)) { @([int] $w.ms) * [int] $w.tries }) }
+    if ($null -eq $Waits) { $Waits = Get-StampToolWaits }
     for ($try = 0; ; $try++) {
         try { & $Mover $From $To; return }
         catch {
@@ -281,17 +283,42 @@ function Save-StampTool {
 }
 
 function Assert-StampToolStarts {
-    # After a fetch: the program is asked for its version once. A PC that does not let a program in a person's own folder
-    # start (AppLocker, App Control) answers here, and that has its own refusal with the next step.
-    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)][scriptblock] $Runner)
+    # After a fetch, and for one that was there already: the program has to say the version of the list. A PC that does not let
+    # a program in a person's own folder start (AppLocker, App Control) answers here, or lets it start and stops a part of it,
+    # so that it ends with an error. The stamp's own folder comes before PATH, so a copy that does not run is taken away
+    # first: then one on PATH is used, and Get is offered again. Its own refusal says the next step (tools-program-blocked).
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)][scriptblock] $Runner, [AllowNull()][int[]] $Waits)
     $row = Get-StampToolRow -Name $Name
-    $program = [System.IO.Path]::Combine([string[]] (@((Get-StampToolHome -Row $row -Folder $Folder)) + @($row.program)))
-    try { $null = Get-StampToolVersion -Name $Name -Path $program -Runner $Runner }
-    catch {
+    $home0 = Get-StampToolHome -Row $row -Folder $Folder
+    $program = [System.IO.Path]::Combine([string[]] (@($home0) + @($row.program)))
+    $seen = @{ exit = $null }; $ask = $Runner
+    $asked = { param($StartInfo) $r = & $ask $StartInfo; $seen.exit = [int] $r.exit; $r }.GetNewClosure()
+    try {
+        $said = Get-StampToolVersion -Name $Name -Path $program -Runner $asked
+        if ($said -ceq [string] $row.version) { return }
+        $words = (Get-ToolRules).lines
+        $why = $(if ($said) { ([string] $words.says_other).Replace('{found}', $said) } elseif ([int] $seen.exit -ne 0) { ([string] $words.ended_with).Replace('{exit}', [string] $seen.exit) } else { [string] $words.says_nothing })
+    } catch {
         $ex = $_.Exception
         while ($null -ne $ex.InnerException -and $ex -isnot [System.ComponentModel.Win32Exception]) { $ex = $ex.InnerException }
-        if ($ex -is [StampRefusal]) { throw }
-        throw (New-Refusal 'tools-program-blocked' (Get-ToolRefusalText -Name 'tools-program-blocked' -Row $row -Fill @{ path = $program; error = $ex.Message.TrimEnd('.') }))
+        $why = $ex.Message.TrimEnd('.')
+    }
+    Remove-StampToolHome -Path $home0 -Waits $Waits
+    throw (New-Refusal 'tools-program-blocked' (Get-ToolRefusalText -Name 'tools-program-blocked' -Row $row -Fill @{ path = $program; error = $why }))
+}
+
+function Remove-StampToolHome {
+    # A tool's folder is deleted, with the waits of data/files.json: a program that was just asked, or a virus scanner, may still
+    # hold a file in it. When it can't be, the log says which folder to delete by hand, because it stands before PATH.
+    param([Parameter(Mandatory)][string] $Path, [AllowNull()][int[]] $Waits)
+    if ($null -eq $Waits) { $Waits = Get-StampToolWaits }
+    for ($try = 0; Test-Path -LiteralPath $Path; $try++) {
+        try { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop }
+        catch {
+            if ($try -lt $Waits.Count) { Start-Sleep -Milliseconds $Waits[$try]; continue }
+            Write-StampLog ([string] (Get-ToolRules).lines.delete_by_hand).Replace('{path}', $Path).Replace('{error}', $_.Exception.Message.TrimEnd('.'))
+            return
+        }
     }
 }
 

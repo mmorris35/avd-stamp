@@ -72,6 +72,10 @@
     "fetched": "tools: {label} {version} is in {path}",
     "there": "tools: {label} {version} is there already; nothing was fetched",
     "nothing": "tools: nothing is missing; nothing was fetched",
+    "says_other": "it says it is {found}",
+    "ended_with": "it ended with code {exit}",
+    "says_nothing": "it did not say its version",
+    "delete_by_hand": "WARNING: {path} could not be deleted ({error}). Delete it yourself: Stamp uses what lies there before anything on PATH",
     "get_hint": "tools: stamp tools -Get fetches what is missing, from its maker, into the stamp's own folder",
     "elsewhere": "tools: this list holds Windows programs for 64-bit Intel or AMD only. On this system, install what is missing yourself and put it on PATH"
   },
@@ -86,6 +90,6 @@
     "tools-folder-held": "refused: {label} {version} was fetched and checked, and its folder could not get its name ({error}). Another program holds a file in it open, often a virus scanner. Nothing was kept. Try again in a moment",
     "tools-no-connection": "refused: {host} could not be reached, so {label} was not fetched. Look at the network. On a work PC a proxy may stand in between: ask your administrator to allow {host}, or to install {label} {version} for you; one on PATH is enough",
     "tools-download-blocked": "refused: something between this PC and {host} answered instead of it ({reason}), so {label} was not fetched. Ask your administrator to allow {host}, or to install {label} {version} for you; one on PATH is enough",
-    "tools-program-blocked": "refused: {label} {version} is in {path}, and this PC does not let it start ({error}). A rule against programs in a person's own folder does that. Ask your administrator to allow that folder, or to install {label} {version} for you; one on PATH is enough"
+    "tools-program-blocked": "refused: {label} {version} was fetched and checked, but it does not run from {path} ({error}). It was taken away again, so that one on PATH is used. A rule against programs in a person's own folder does that. Ask your administrator to allow that folder, or to install {label} {version} for you"
   }
 }

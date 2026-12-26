@@ -131,11 +131,12 @@ Describe 'D1: data/tools.json is the only list' {
         Get-Reason { Save-StampTool -Client $Client -Name 'terraform' -Folder (New-ToolsFolder) -Row $row } | Should -Be 'tools-not-listed'
         @(Get-Asked).Count | Should -Be $before
     }
-    It 'the list names no wait of its own: the folder''s rename uses data/files.json waits, the list the records use' {
+    It 'the list names no wait of its own: the folder''s rename and its removal use data/files.json waits, the list the records use' {
         ($Rules | ConvertTo-Json -Depth 8) | Should -Not -Match '"(waits|tries)"'
         $code = Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'clients' 'Tools.ps1') -Raw
         $code | Should -Match "Get-StampData 'files'\)\.waits"
-        @([regex]::Matches($code, 'Start-Sleep')).Count | Should -Be 1
+        @([regex]::Matches($code, 'Start-Sleep')).Count | Should -Be 2 -Because 'the rename and the removal'
+        @([regex]::Matches($code, 'Start-Sleep -Milliseconds \$Waits\[\$try\]')).Count | Should -Be 2
     }
     It 'the list is for 64-bit Windows; on <os> <arch> it fits: <fits>' -ForEach @(
         @{ os = 'windows'; arch = 'X64'; fits = $true }, @{ os = 'windows'; arch = 'Arm64'; fits = $false }, @{ os = 'linux'; arch = 'X64'; fits = $false }, @{ os = 'macos'; arch = 'Arm64'; fits = $false }
@@ -358,14 +359,28 @@ exit 1
             } finally { $null = $holder.WaitForExit(20000); $holder.Dispose() }
         }
     }
-    It 'a PC that does not let the fetched program start: its own refusal with the next step; twin: a program that starts is fine' {
+    It 'a fetched program that does not run here (<what>): its own refusal with the next step, its folder is gone, and the one on PATH is used; twin: one that says the listed version stays' -ForEach @(
+        @{ what = 'not let to start'; run = { param($StartInfo) $null = $StartInfo; throw [System.ComponentModel.Win32Exception]::new(1260, 'This program is blocked by group policy') }; why = 'blocked by group policy' },
+        @{ what = 'it ends with an error'; run = { param($StartInfo) $null = $StartInfo; @{ exit = 1; stdout = ''; stderr = 'no' } }; why = 'ended with code 1' },
+        @{ what = 'it says another version'; run = { param($StartInfo) $null = $StartInfo; @{ exit = 0; stdout = '{"terraform_version":"0.0.1"}'; stderr = '' } }; why = 'says it is 0\.0\.1' },
+        @{ what = 'it says nothing'; run = { param($StartInfo) $null = $StartInfo; @{ exit = 0; stdout = '{}'; stderr = '' } }; why = 'did not say its version' }
+    ) {
         $folder = New-ToolsFolder; $row = New-TestRow
+        $version = [string] (Get-StampData 'terraform').cli.version
+        $good = { param($StartInfo) $null = $StartInfo; @{ exit = 0; stdout = (@{ terraform_version = $version } | ConvertTo-Json); stderr = '' } }
         $null = Save-StampTool -Client $Client -Name 'terraform' -Folder $folder -Row $row
-        $blocked = { param($StartInfo) $null = $StartInfo; throw [System.ComponentModel.Win32Exception]::new(1260, 'This program is blocked by group policy') }
-        $thrown = ({ Assert-StampToolStarts -Name 'terraform' -Folder $folder -Runner $blocked } | Should -Throw -PassThru).Exception
-        $thrown.Reason | Should -Be 'tools-program-blocked'
-        $thrown.Message | Should -Match 'blocked by group policy.*Ask your administrator to allow that folder, or to install Terraform'
-        { Assert-StampToolStarts -Name 'terraform' -Folder $folder -Runner { param($StartInfo) $null = $StartInfo; @{ exit = 0; stdout = '{}'; stderr = '' } } } | Should -Not -Throw
+        { Assert-StampToolStarts -Name 'terraform' -Folder $folder -Runner $good } | Should -Not -Throw
+        $dir = Join-Path $TestDrive 'admin-path'; $onPath = New-FakeProgram -Dir $dir -Name 'terraform'
+        Invoke-WithPath -Dirs @($dir) -Body {
+            (Get-StampToolPath -Name 'terraform' -Values @{} -Folder $folder).source | Should -Be 'own'
+            $thrown = ({ Assert-StampToolStarts -Name 'terraform' -Folder $folder -Runner $run -Waits @() } | Should -Throw -PassThru).Exception
+            $thrown.Reason | Should -Be 'tools-program-blocked'
+            $thrown.Message | Should -Match "$why.*Ask your administrator to allow that folder, or to install Terraform"
+            Get-Leftovers $folder | Should -BeNullOrEmpty
+            $at = Get-StampToolPath -Name 'terraform' -Values @{} -Folder $folder
+            $at.source | Should -Be 'path'; $at.path | Should -Be $onPath
+        }
+        Invoke-WithPath -Dirs @($folder) -Body { (Get-StampToolStatus -Name 'terraform' -Values @{} -Folder $folder -Runner $good).state | Should -Be 'missing' -Because 'nothing on PATH: Get is offered again' }
     }
 }
 
