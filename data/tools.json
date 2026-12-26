@@ -65,6 +65,7 @@
     "other_enough": "tools: {label} is there in another version ({found}; this list names {version}; {where}), and that is enough: {path}",
     "unread": "tools: {label} is there ({where}), and it did not say which version it is: {path}",
     "missing": "tools: {label} {version} is missing",
+    "missing_named": "tools: {label} is missing: the values file names a file that is not there ({key}). Correct that line or take it out",
     "where": { "values": "the values file names it", "own": "the stamp's own folder", "path": "on PATH" },
     "values_wins": "tools: the values file names a {label} ({key}), and that one is used whatever is fetched. Take the line out of the values file to use the stamp's own",
     "fetching": "tools: fetching {label} {version} from {host} ({size} bytes, {licence})",

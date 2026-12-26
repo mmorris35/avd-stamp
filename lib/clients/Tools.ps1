@@ -147,13 +147,20 @@ function Get-StampToolStatus {
       source; path; needed }. state is data/tools.json states: right, other-version (also when it did not say its
       version) or missing. needed: whether the stamp can't work with what is there (a Terraform in another version is
       missing for us; an Azure CLI in another version is enough). A copy in the stamp's own folder is not started: its
-      folder is named after the version, and its archive was checked when it arrived.
+      folder is named after the version, and its archive was checked when it arrived. A file the values file names and that is
+      not there is missing with the source 'values': this look never refuses for it, and no fetch can help.
     #>
     param([Parameter(Mandatory)][string] $Name, [AllowNull()][hashtable] $Values, [string] $Folder, [Parameter(Mandatory)][scriptblock] $Runner)
     $rules = Get-ToolRules
     $row = Get-StampToolRow -Name $Name
     $out = [ordered]@{ name = $Name; label = [string] $row.label; version = [string] $row.version; state = [string] $rules.states.missing; found = ''; source = ''; path = $null; needed = $true }
-    $at = Get-StampToolPath -Name $Name -Values $Values -Folder $Folder
+    try { $at = Get-StampToolPath -Name $Name -Values $Values -Folder $Folder }
+    catch {
+        $ex = $_.Exception
+        if ($ex -isnot [StampRefusal] -or [string] $ex.Reason -cne [string] $row.missing_refusal) { throw }
+        $out.source = [string] $rules.sources.values
+        return $out
+    }
     if ($null -eq $at.path) { return $out }
     $out.source = [string] $at.source; $out.path = [string] $at.path
     if ([string] $at.source -ceq [string] $rules.sources.own) { $out.found = [string] $row.version }
@@ -314,8 +321,8 @@ function Invoke-StampTools {
     <#
       .SYNOPSIS
       stamp tools: says for each tool whether it is there and right, there in another version, or missing, and writes that
-      into the read-back (tools: rows of name, state, source, needed and, for the page, the list's own label, version, maker,
-      licence and size; get_offered: whether this system can fetch them).
+      into the read-back (tools: rows of name, state, source, needed and, for the page, the name of its values key and the
+      list's own label, version, maker, licence and size; get_offered: whether this system can fetch them).
       stamp tools -Get fetches what is needed and missing from here, one after the other, then says again what is there.
       On a system data/tools.json has no programs for, -Get refuses tools-system. A tool the values file names is never
       fetched over: the values file wins, and a line says so.
@@ -325,9 +332,9 @@ function Invoke-StampTools {
     $say = {
         param($rows)
         foreach ($s in @($rows)) {
-            $line = $(if ([string] $s.state -ceq [string] $rules.states.missing) { 'missing' } elseif ([string] $s.state -ceq [string] $rules.states.right) { 'right' } elseif (-not $s.found) { 'unread' } elseif (-not $s.needed) { 'other_enough' } else { 'other' })
+            $line = $(if ([string] $s.state -ceq [string] $rules.states.missing) { $(if ($s.source) { 'missing_named' } else { 'missing' }) } elseif ([string] $s.state -ceq [string] $rules.states.right) { 'right' } elseif (-not $s.found) { 'unread' } elseif (-not $s.needed) { 'other_enough' } else { 'other' })
             $where = $(if ($s.source) { [string] $rules.lines.where[[string] $s.source] } else { '' })
-            Write-StampLog (([string] $rules.lines[$line]).Replace('{label}', [string] $s.label).Replace('{version}', [string] $s.version).Replace('{found}', [string] $s.found).Replace('{where}', $where).Replace('{path}', [string] $s.path))
+            Write-StampLog (([string] $rules.lines[$line]).Replace('{label}', [string] $s.label).Replace('{version}', [string] $s.version).Replace('{found}', [string] $s.found).Replace('{where}', $where).Replace('{path}', [string] $s.path).Replace('{key}', [string] (Get-StampToolRow -Name ([string] $s.name)).values_key))
         }
     }
     $rows = @($Tools.Status())
@@ -343,12 +350,12 @@ function Invoke-StampTools {
             if ([string] $done -ceq 'there') { Write-StampLog (([string] $rules.lines.there).Replace('{label}', [string] $s.label).Replace('{version}', [string] $s.version)) }
             $fetched++
         }
-        if ($fetched -eq 0) { Write-StampLog ([string] $rules.lines.nothing) }
+        if ($fetched -eq 0 -and @($rows | Where-Object { $_.needed }).Count -eq 0) { Write-StampLog ([string] $rules.lines.nothing) }
         $rows = @($Tools.Status())
     }
     & $say $rows
-    $missing = @($rows | Where-Object { $_.needed })
+    $missing = @($rows | Where-Object { $_.needed -and [string] $_.source -cne [string] $rules.sources.values })   # what a fetch can help with
     if (-not $Get -and $missing.Count -gt 0) { Write-StampLog ([string] $(if ($SystemFits) { $rules.lines.get_hint } else { $rules.lines.elsewhere })) }
-    $Readback['tools'] = [ordered]@{ get_offered = [bool] $SystemFits; rows = @($rows | ForEach-Object { $r = Get-StampToolRow -Name ([string] $_.name); [ordered]@{ name = [string] $_.name; state = [string] $_.state; source = [string] $_.source; needed = [bool] $_.needed; label = [string] $r.label; version = [string] $r.version; from = [string] $r.from; licence = [string] $r.licence; size = [long] $r.size } }) }
+    $Readback['tools'] = [ordered]@{ get_offered = [bool] $SystemFits; rows = @($rows | ForEach-Object { $r = Get-StampToolRow -Name ([string] $_.name); [ordered]@{ name = [string] $_.name; state = [string] $_.state; source = [string] $_.source; needed = [bool] $_.needed; values_key = [string] $r.values_key; label = [string] $r.label; version = [string] $r.version; from = [string] $r.from; licence = [string] $r.licence; size = [long] $r.size } }) }
     return $rows
 }

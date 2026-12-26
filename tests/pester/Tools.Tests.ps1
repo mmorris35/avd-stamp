@@ -412,6 +412,14 @@ Describe 'D3: which copy is used: the values file, then the stamp''s own folder,
         Get-Reason { Get-StampToolPath -Name 'terraform' -Values @{ terraform_path = (Join-Path $TestDrive 'not-there') } -Folder $Own } | Should -Be 'terraform-missing'
         Get-Reason { Get-StampToolPath -Name 'az' -Values @{ az_path = (Join-Path $TestDrive 'not-there') } -Folder $Own } | Should -Be 'az-cli-missing'
     }
+    It 'the look itself does not refuse for it: missing, with the values file as its source; twin: without that line it is found on PATH' {
+        $runner = { param($StartInfo) $null = $StartInfo; @{ exit = 0; stdout = (@{ terraform_version = $Version } | ConvertTo-Json); stderr = '' } }
+        Invoke-WithPath -Dirs @($OnPath) -Body {
+            $s = Get-StampToolStatus -Name 'terraform' -Values @{ terraform_path = (Join-Path $TestDrive 'not-there') } -Folder $Empty -Runner $runner
+            $s.state | Should -Be 'missing'; $s.source | Should -Be 'values'; $s.needed | Should -BeTrue; $s.path | Should -BeNullOrEmpty
+            (Get-StampToolStatus -Name 'terraform' -Values @{} -Folder $Empty -Runner $runner).state | Should -Be 'right'
+        }
+    }
     It 'Terraform on PATH in <found>: <state>, and Get is offered: <needed>' -ForEach @(
         @{ found = 'the pinned version'; other = $false; state = 'right'; needed = $false },
         @{ found = 'another version'; other = $true; state = 'other-version'; needed = $true }
@@ -733,6 +741,47 @@ Describe 'D4: the page says what is missing, in data''s words, from what the ver
             $without.next | Should -Match '(?i)install'
         }
         $with.message | Should -Be $without.message
+    }
+    It 'a program the values file names, not there or in another version (<state>): the line to correct instead of a button that can''t help; twin: without that line in the values file the button is there' -ForEach @(@{ state = 'missing' }, @{ state = 'other-version' }) {
+        $s = New-ToolsSession -Missing 'terraform'
+        $row = $s.tools.rows[0]; $row.values_key = 'terraform_path'
+        $last = @{ result = 'refused'; refusal = 'terraform-version' }
+        (Get-UiToolsView -Session $s -Active $false).button.action | Should -Be 'tools-get'
+        (Get-UiProblemView -Last $last -Tools $s.tools).button.action | Should -Be 'tools-get'
+        $row.source = 'values'; $row.state = $state
+        $v = Get-UiToolsView -Session $s -Active $false
+        $v.button | Should -BeNullOrEmpty; $v.note | Should -BeNullOrEmpty
+        $v.items[0] | Should -Match '^The values file names a Terraform .*\(terraform_path\)\. Correct that line or take it out'
+        $p = Get-UiProblemView -Last $last -Tools $s.tools
+        $p.button | Should -BeNullOrEmpty; $p.next | Should -Be $v.items[0]
+        (Get-UiProblemView -Last @{ result = 'refused'; refusal = 'az-cli-missing' } -Tools $s.tools).button.action | Should -Be 'tools-get' -Because 'the other program is a matter of its own'
+        # With the Azure CLI missing as well, the button is there for that one.
+        $s.tools.rows[1].needed = $true; $s.tools.rows[1].state = 'missing'
+        (Get-UiToolsView -Session $s -Active $false).button.action | Should -Be 'tools-get'
+    }
+    It 'end to end: a values file that names a Terraform that is not there gets an answer, and the server asks only once; a look that is refused starts no second one by itself' {
+        $w = New-TestWorld
+        Set-TestValues -World $w -Changes @{ terraform_path = (Join-Path $w.root 'no-terraform') }
+        $saved = @{ clients = $env:STAMP_FAKE_CLIENTS; azure = $env:AZURE_CONFIG_DIR }
+        $session = New-UiSession -ValuesPath $w.values
+        $wait = { $until = [datetime]::UtcNow.AddSeconds(120); while ($null -ne $session.run -and [datetime]::UtcNow -lt $until) { Update-UiRun -Session $session; Start-Sleep -Milliseconds 100 } }
+        $session.read_once = $true
+        try {
+            $env:STAMP_FAKE_CLIENTS = $null; $env:AZURE_CONFIG_DIR = (Join-Path $w.root 'no-azure')   # the real look: it signs in nowhere
+            Start-UiToolsLook -Session $session | Should -BeTrue
+            & $wait
+        } finally { $env:STAMP_FAKE_CLIENTS = $saved.clients; $env:AZURE_CONFIG_DIR = $saved.azure }
+        $row = @($session.tools.rows | Where-Object { $_.name -eq 'terraform' })[0]
+        $row.state | Should -Be 'missing'; $row.source | Should -Be 'values'; $row.values_key | Should -Be 'terraform_path'
+        @((Get-UiState -Session $session).tools.items | Where-Object { $_ -match 'terraform_path' }).Count | Should -Be 1
+        # Refused for another reason: no answer, and no second look by itself.
+        $session.tools = $null; $session.tools_clock = $null
+        Set-TestValues -World $w -Changes @{ profile = 'no-such-profile' }
+        Start-UiToolsLook -Session $session | Should -BeTrue
+        & $wait
+        $session.tools | Should -BeNullOrEmpty
+        $session.tools_clock = $null
+        Start-UiToolsLook -Session $session | Should -BeFalse
     }
     It 'while they are fetched the line under the sentence says which one and how far' {
         $s = New-ToolsSession -Missing 'terraform'

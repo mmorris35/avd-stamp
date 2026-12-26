@@ -437,7 +437,7 @@
     "none": "There is no newer version to open."
   },
   "tools": {
-    "comment": "The line at the top when a program Stamp needs is missing (data/tools.json: Terraform and the Azure CLI). The server starts the quiet action named by action (stamp.ps1 tools) by itself: after the page's first read of the desktop or first_after_seconds, and again every retry_seconds until one has answered. It shows what that verb wrote into its read-back and decides nothing: which programs are needed, whether this system can fetch them (get_offered), and each one's name, version, maker, licence and size. counts: the sentence by how many are missing; count_other for a number without a row. button starts get_action. item: one line for each program that would be fetched ({size} in MB); item_plain and no_button on a system that can't fetch. steps: the line under the sentence while they are fetched, by the id of the verb's newest progress event. In practice mode there is no look and no line.",
+    "comment": "The line at the top when a program Stamp needs is missing (data/tools.json: Terraform and the Azure CLI). The server starts the quiet action named by action (stamp.ps1 tools) by itself: after the page's first read of the desktop or first_after_seconds, and again every retry_seconds until one has answered. It shows what that verb wrote into its read-back and decides nothing: which programs are needed, whether this system can fetch them (get_offered), and each one's name, version, maker, licence and size. counts: the sentence by how many are missing; count_other for a number without a row. button starts get_action. item: one line for each program that would be fetched ({size} in MB); item_plain and no_button on a system that can't fetch. item_named: the values file names the program and it is not there or in another version; no fetch helps, so such a program has no part in the button, here or in the refusals (get.tool says which program a refusal is about). steps: the line under the sentence while they are fetched, by the id of the verb's newest progress event. In practice mode there is no look and no line.",
     "action": "tools",
     "get_action": "tools-get",
     "first_after_seconds": 20,
@@ -447,6 +447,7 @@
     "button": "Get them",
     "item": "{label} {version}, from {from}: about {size} MB, under the {licence}.",
     "item_plain": "{label} {version}, from {from}.",
+    "item_named": "The values file names a {label} that is not there or is not {version} ({key}). Correct that line or take it out, then start Stamp again.",
     "no_button": "Stamp can't fetch them on this system. Install them and put them on PATH; the README names the versions.",
     "steps": {
       "tools fetch": "Fetching {label}: {percent}%",
@@ -484,7 +485,7 @@
       "signout-shared-folder": { "message": "Stamp does not sign out here: AZURE_CONFIG_DIR is set on this PC, and other work uses the same sign-in.", "next": "Sign out with az logout if that is what you want.", "calm": true },
       "signout-failed": { "message": "The sign-out did not finish.", "next": "Try it again.", "action": "signout", "label": "Sign out" },
       "signin-failed": { "message": "The sign-in did not finish.", "next": "Try signing in again.", "action": "signin", "label": "Sign in" },
-      "az-cli-missing": { "message": "The Azure command-line tool is not installed on this PC.", "next": "Install it, then sign in.", "get": { "next": "Stamp can fetch it for you. Then sign in.", "action": "tools-get", "label": "Get them" } },
+      "az-cli-missing": { "message": "The Azure command-line tool is not installed on this PC.", "next": "Install it, then sign in.", "get": { "tool": "az", "next": "Stamp can fetch it for you. Then sign in.", "action": "tools-get", "label": "Get them" } },
       "wrong-tenant": { "message": "You are signed in to a different tenant or subscription than the values file names.", "next": "Sign in to the right one.", "action": "signin", "label": "Sign in" },
       "tenant-mismatch": { "message": "You are signed in to a different tenant than the values file names.", "next": "Sign in to the right tenant, or fix the values file.", "action": "signin", "label": "Sign in" },
       "signin-subscription": { "message": "The subscription in the values file could not be selected.", "next": "Check the subscription in the values file, then sign in again.", "action": "signin", "label": "Sign in" },
@@ -526,8 +527,8 @@
       "name-conflict": { "message": "Something in the tenant already has a name the stamp uses.", "next": "See the log for which one, then rename or remove it." },
       "terraform-failed": { "message": "A step failed while making changes. What was made so far is still there.", "next": "See the log, then make a plan to finish it or remove what was built.", "action": "plan", "label": "Make a plan" },
       "terraform-state-locked": { "message": "The stamp's records are locked by another run.", "next": "If a run is still going, let it finish. If the last run was killed, see the log for the lock to release." },
-      "terraform-missing": { "message": "Terraform is not installed on this PC.", "next": "Install the version the README names.", "get": { "next": "Stamp can fetch the right version for you. Then try again.", "action": "tools-get", "label": "Get them" } },
-      "terraform-version": { "message": "The Terraform on this PC is not the version the stamp needs.", "next": "Install the version the README names.", "get": { "next": "Stamp can fetch the right version for you. Then try again.", "action": "tools-get", "label": "Get them" } },
+      "terraform-missing": { "message": "Terraform is not installed on this PC.", "next": "Install the version the README names.", "get": { "tool": "terraform", "next": "Stamp can fetch the right version for you. Then try again.", "action": "tools-get", "label": "Get them" } },
+      "terraform-version": { "message": "The Terraform on this PC is not the version the stamp needs.", "next": "Install the version the README names.", "get": { "tool": "terraform", "next": "Stamp can fetch the right version for you. Then try again.", "action": "tools-get", "label": "Get them" } },
       "tools-system": { "message": "Stamp can't fetch programs on this system.", "next": "Install Terraform and the Azure CLI yourself and put them on PATH." },
       "tools-not-listed": { "message": "This copy of Stamp does not know the file to fetch for the version it needs. Nothing was fetched.", "next": "Get a fresh copy of Stamp, or install the program yourself." },
       "tools-get-running": { "message": "Another Stamp is fetching the programs right now.", "next": "Wait for it to finish, then look again." },
