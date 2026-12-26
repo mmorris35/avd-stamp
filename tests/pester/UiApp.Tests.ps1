@@ -787,3 +787,193 @@ Describe 'A3: the look for a new version' {
         }
     }
 }
+
+Describe 'the running mark: a named mutex says to the whole PC that a Stamp runs (data/folder.json running, lib/Common.ps1 Enter-StampRunning)' {
+    BeforeAll {
+        function New-MarkName { return ([string] (Get-StampData 'folder').running.prefix + '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}') }
+        function Test-Mark {
+            # What an installer asks: is it there? Only "it does not exist" means no; "may not be opened" counts as there.
+            param([string] $Name)
+            $m = $null
+            try { if ([System.Threading.MutexAcl]::TryOpenExisting($Name, [System.Security.AccessControl.MutexRights]::Synchronize, [ref] $m)) { $m.Dispose(); return $true }; return $false }
+            catch [System.UnauthorizedAccessException] { return $true }
+        }
+        function New-MarkCopy {
+            # The stamp's own files (the list of data/folder.json) in a folder of the test's own, with a mark of its own
+            # name, so that no other Stamp on this machine is seen. -Twin: the same without the verb's line in stamp.ps1,
+            # so that only the server holds the mark.
+            param([string] $Name, [switch] $Twin)
+            $root = Join-Path $TestDrive $Name
+            $null = New-StampCopy -To $root
+            $file = Join-Path $root 'data' 'folder.json'
+            $rules = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable
+            $rules.upgrade_code = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+            $rules | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $file
+            if ($Twin) {
+                $stamp = Join-Path $root 'stamp.ps1'
+                $text = Get-Content -LiteralPath $stamp -Raw
+                $line = 'try { $script:StampRunning = Enter-StampRunning } catch { Write-Error -Message $_.Exception.Message -ErrorAction Continue; exit 2 }'
+                $text.Contains($line) | Should -BeTrue -Because 'the twin is the same script without this one line'
+                Set-Content -LiteralPath $stamp -Value $text.Replace($line, '$script:StampRunning = $null') -NoNewline
+            }
+            return [pscustomobject]@{ Root = $root; Mark = ([string] $rules.running.prefix + [string] $rules.upgrade_code) }
+        }
+        function Start-MarkServerBuild {
+            # A server in the copy, a build under way, and the verb's own process (the PowerShell below the server).
+            param($Copy)
+            $ui = Start-AppUi -Root $Copy.Root -DelayMs 700
+            $null = Step-AppToPlan -Ui $ui
+            (Start-AppAction -Ui $ui -Action 'apply').Status | Should -Be 202
+            $null = Wait-AppState -Ui $ui -State 'confirm', 'problem'
+            (Send-App -Ui $ui -Method POST -Path '/api/confirm' -Body '{}').Status | Should -Be 200
+            $until = [datetime]::UtcNow.AddSeconds(120)
+            do { Start-Sleep -Milliseconds 100; $s = Get-AppState -Ui $ui } while ([datetime]::UtcNow -lt $until -and -not ($s.state -ceq 'building' -and $s.build -and [int] $s.build.done -ge 1))
+            $s.state | Should -Be 'building'
+            $verb = @(Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId = $($ui.Pid)" | Where-Object { [string] $_.CommandLine -match 'stamp\.ps1' } | ForEach-Object { Get-Process -Id ([int] $_.ProcessId) -ErrorAction SilentlyContinue })
+            $verb.Count | Should -Be 1 -Because 'the build is one stamp.ps1 below the server'
+            return [pscustomobject]@{ Ui = $ui; Verb = $verb[0] }
+        }
+        function Get-MarkSamples {
+            # After the server was killed: looks at the mark, then at the verb, again and again until the verb has ended.
+            # A sample counts only when the verb was still alive AFTER the look at the mark.
+            param([string] $Mark, $Verb)
+            $samples = [System.Collections.Generic.List[bool]]::new()
+            $until = [datetime]::UtcNow.AddSeconds(240)
+            while ([datetime]::UtcNow -lt $until) {
+                $there = Test-Mark -Name $Mark
+                if ($Verb.HasExited) { break }
+                $samples.Add($there)
+                Start-Sleep -Milliseconds 20
+            }
+            return @($samples.ToArray())
+        }
+    }
+    BeforeEach { $script:mui = $null }
+    AfterEach { if ($script:mui) { Stop-AppUi -Ui $script:mui; $script:mui = $null } }
+
+    It 'on macOS and Linux the function does nothing' -Skip:($IsWindows) {
+        Enter-StampRunning | Should -BeNullOrEmpty
+        Enter-StampRunning -Name 'Global\anything' | Should -BeNullOrEmpty
+    }
+    It 'the name is data''s: the prefix and the upgrade code, and both scripts call the one function and keep what it returns' {
+        $rules = Get-StampData 'folder'
+        foreach ($f in 'stamp.ps1', 'ui.ps1') {
+            $text = Get-Content -LiteralPath (Join-Path $RepoRoot $f) -Raw
+            [regex]::Matches($text, '\$script:StampRunning = Enter-StampRunning\b').Count | Should -Be 1 -Because $f
+            $text | Should -Not -Match 'Mutex' -Because 'no second way to the mark'
+        }
+        (Get-Content -LiteralPath (Join-Path $RepoRoot 'lib' 'Common.ps1') -Raw) | Should -Match '\$Name = \[string\] \$rules\.running\.prefix \+ \[string\] \$rules\.upgrade_code'
+        [string] $rules.running.refused | Should -Match '^refused: stamp-running-mark: '
+        (Get-StampData 'ui').refusals.known.ContainsKey('stamp-running-mark') | Should -BeTrue
+    }
+    Context 'on Windows' -Skip:(-not $IsWindows) {
+        It 'the first one makes it: every right for this account, SYNCHRONIZE for everybody else and no more, nothing inherited' {
+            $name = New-MarkName
+            Test-Mark -Name $name | Should -BeFalse
+            $made = Enter-StampRunning -Name $name
+            try {
+                Test-Mark -Name $name | Should -BeTrue
+                $rules = @([System.Threading.ThreadingAclExtensions]::GetAccessControl($made).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+                $rules.Count | Should -Be 2
+                $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                (@($rules | Where-Object { $_.IdentityReference.Value -ceq $me })[0]).MutexRights | Should -Be ([System.Security.AccessControl.MutexRights]::FullControl)
+                (@($rules | Where-Object { $_.IdentityReference.Value -ceq 'S-1-1-0' })[0]).MutexRights | Should -Be ([System.Security.AccessControl.MutexRights]::Synchronize)
+                @($rules | Where-Object { $_.IsInherited -or $_.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow }) | Should -BeNullOrEmpty
+            } finally { $made.Dispose() }
+            Test-Mark -Name $name | Should -BeFalse -Because 'nobody holds it any more'
+        }
+        It 'several hold it at once: the second one opens the one that exists, asking for SYNCHRONIZE only, and a held handle keeps it alive after the first has gone' {
+            $name = New-MarkName
+            $first = Enter-StampRunning -Name $name
+            $second = Enter-StampRunning -Name $name
+            try {
+                { [System.Threading.ThreadingAclExtensions]::GetAccessControl($second) } | Should -Throw -Because 'the second handle has SYNCHRONIZE and no more: it may not even read the rights'
+                $first.Dispose()
+                Test-Mark -Name $name | Should -BeTrue -Because 'the second one still holds it'
+            } finally { $first.Dispose(); $second.Dispose() }
+            Test-Mark -Name $name | Should -BeFalse
+        }
+        It 'a mark that can neither be opened nor made: refused by name, with the reason; and "may not be opened" counts as running' {
+            # Somebody made the name with rights for nobody but the system: this account can't open it and can't make it.
+            $name = New-MarkName
+            $shut = [System.Security.AccessControl.MutexSecurity]::new()
+            $shut.SetAccessRuleProtection($true, $false)
+            $shut.AddAccessRule([System.Security.AccessControl.MutexAccessRule]::new([System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'), [System.Security.AccessControl.MutexRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow))
+            $new = $false
+            $held = [System.Threading.MutexAcl]::Create($false, $name, [ref] $new, $shut)
+            try {
+                $new | Should -BeTrue
+                Test-Mark -Name $name | Should -BeTrue -Because 'it may not be opened, and that counts as running'
+                $e = $null
+                try { $null = Enter-StampRunning -Name $name } catch { $e = $_.Exception }
+                $e | Should -BeOfType ([StampRefusal])
+                $e.Reason | Should -Be 'stamp-running-mark'
+                $e.Message | Should -Match 'UnauthorizedAccessException'
+            } finally { $held.Dispose() }
+        }
+        It 'a verb in a terminal: the mark is there until the verb has ended, and gone after it (twin, only the server holds it: never there)' {
+            foreach ($kind in 'real', 'twin') {
+                $copy = New-MarkCopy -Name "terminal-$kind" -Twin:($kind -ceq 'twin')
+                $w = New-TestWorld
+                $start = {
+                    param([string] $Verb)
+                    $si = [System.Diagnostics.ProcessStartInfo]::new($Pwsh)
+                    $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true; $si.CreateNoWindow = $true
+                    $si.WorkingDirectory = $copy.Root
+                    foreach ($a in @('-NoProfile', '-NonInteractive', '-File', (Join-Path $copy.Root 'stamp.ps1'), $Verb, '-Values', $w.values)) { $si.ArgumentList.Add($a) }
+                    $si.Environment['STAMP_FAKE_CLIENTS'] = Join-Path $copy.Root 'tests' 'pester' 'fakes' 'Clients.ps1'
+                    $si.Environment['STAMP_FAKE_STATE_DIR'] = $w.fake
+                    $started = [System.Diagnostics.Process]::Start($si)
+                    $null = $started.StandardError.ReadToEndAsync()
+                    return $started
+                }
+                # A plan first, so that apply has one and waits at its question for as long as the test wants.
+                $plan = & $start 'plan'
+                $planText = $plan.StandardOutput.ReadToEndAsync()
+                $plan.StandardInput.Close()
+                $plan.WaitForExit(180000) | Should -BeTrue
+                $plan.ExitCode | Should -Be 0 -Because $planText.Result
+                Test-Mark -Name $copy.Mark | Should -BeFalse -Because 'the plan has ended'
+                $p = & $start 'apply'
+                try {
+                    $null = $p.StandardOutput.ReadToEndAsync()   # read, so that the verb never waits for a full pipe
+                    $seen = $false
+                    $until = [datetime]::UtcNow.AddSeconds($(if ($kind -ceq 'real') { 60 } else { 20 }))
+                    while ([datetime]::UtcNow -lt $until -and -not $p.HasExited) { if (Test-Mark -Name $copy.Mark) { $seen = $true; break }; Start-Sleep -Milliseconds 100 }
+                    if ($kind -ceq 'real') {
+                        $seen | Should -BeTrue -Because 'the verb holds the mark from its start'
+                        Start-Sleep -Seconds 5   # past its start and on its way to the question, or at it
+                        $p.HasExited | Should -BeFalse -Because 'the verb waits for its answer'
+                        Test-Mark -Name $copy.Mark | Should -BeTrue
+                    } else {
+                        $seen | Should -BeFalse -Because 'the twin''s verb never holds it; if it does, this test proves nothing'
+                    }
+                    $p.StandardInput.Close()   # no answer: the verb ends by its own refusal
+                    $p.WaitForExit(120000) | Should -BeTrue
+                    Test-Mark -Name $copy.Mark | Should -BeFalse -Because 'the verb has ended'
+                } finally { if (-not $p.HasExited) { $p.Kill($true) } }
+            }
+        }
+        It 'the server is killed during an apply: the mark is there for as long as the verb lives, and gone after it' {
+            $copy = New-MarkCopy -Name 'killed-real'
+            $run = Start-MarkServerBuild -Copy $copy; $script:mui = $run.Ui
+            Test-Mark -Name $copy.Mark | Should -BeTrue
+            (Get-Process -Id $run.Ui.Pid).Kill()   # the server alone, not the verb below it
+            $samples = @(Get-MarkSamples -Mark $copy.Mark -Verb $run.Verb)
+            $samples.Count | Should -BeGreaterThan 0 -Because 'the verb outlives the server at least for a moment; without a sample this test proves nothing'
+            @($samples | Where-Object { -not $_ }).Count | Should -Be 0 -Because 'the verb holds the mark itself'
+            $run.Verb.WaitForExit(240000) | Should -BeTrue
+            $until = [datetime]::UtcNow.AddSeconds(15)
+            while ((Test-Mark -Name $copy.Mark) -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
+            Test-Mark -Name $copy.Mark | Should -BeFalse -Because 'server and verb have ended'
+        }
+        It 'twin: when only the server holds it, the mark is gone with the server while the verb still works' {
+            $copy = New-MarkCopy -Name 'killed-twin' -Twin
+            $run = Start-MarkServerBuild -Copy $copy; $script:mui = $run.Ui
+            Test-Mark -Name $copy.Mark | Should -BeTrue -Because 'the server holds it'
+            (Get-Process -Id $run.Ui.Pid).Kill()
+            $samples = @(Get-MarkSamples -Mark $copy.Mark -Verb $run.Verb)
+            @($samples | Where-Object { -not $_ }).Count | Should -BeGreaterThan 0 -Because 'the verb lives and the mark is gone: what the real one must never show'
+        }
+    }
+}

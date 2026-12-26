@@ -79,6 +79,9 @@ internal sealed class Server
             WorkingDirectory = AppPaths.DataDir,   // never the program's own folder (R5b)
         };
         foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-File", Path.Combine(AppPaths.StampDir, "ui.ps1") }.Concat(arguments)) { info.ArgumentList.Add(a); }
+        // C5: what the shipped PowerShell would send to its maker by itself and has a switch for is off (data), for the
+        // server and for everything it starts below itself.
+        foreach (var (name, value) in words.Pairs("shell", "server_environment", "values")) { info.Environment[name] = value; }
         Directory.CreateDirectory(AppPaths.DataDir);
         var process = Process.Start(info) ?? throw new InvalidOperationException();
         var server = new Server(process, events, wake, details, words, generation);
@@ -137,6 +140,42 @@ internal sealed class Server
         try { process.StandardInput.Write(line + "\n"); process.StandardInput.Flush(); }
         catch (IOException) { }
         catch (InvalidOperationException) { }
+    }
+}
+
+/// <summary>
+/// A PC that runs signed scripts only (group policy AllSigned): the stamp's scripts are not signed yet, so PowerShell
+/// refuses ui.ps1 and the server never starts. Asked of the shipped PowerShell itself, once, after a server has ended
+/// without an address: a command is no script, so it runs under every policy. The policy's name is data's.
+/// https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies
+/// </summary>
+internal static class ScriptPolicy
+{
+    public static bool SignedOnly(Words words)
+    {
+        var name = words.Text("shell", "signed_only", "policy");
+        if (name.Length == 0) { return false; }
+        try
+        {
+            var info = new ProcessStartInfo(AppPaths.Pwsh)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                WorkingDirectory = AppPaths.DataDir,   // never the program's own folder (R5b)
+            };
+            foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-Command", "Get-ExecutionPolicy" }) { info.ArgumentList.Add(a); }
+            foreach (var (key, value) in words.Pairs("shell", "server_environment", "values")) { info.Environment[key] = value; }
+            using var asked = Process.Start(info);
+            if (asked == null) { return false; }
+            var answer = asked.StandardOutput.ReadToEndAsync();
+            _ = asked.StandardError.ReadToEndAsync();
+            if (!asked.WaitForExit(Math.Max(1, words.Number(20, "shell", "signed_only", "wait_seconds")) * 1000))
+            {
+                asked.Kill();
+                return false;
+            }
+            return answer.Wait(2000) && string.Equals(answer.Result.Trim(), name, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or AggregateException) { return false; }
     }
 }
 

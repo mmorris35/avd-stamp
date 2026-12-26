@@ -92,11 +92,23 @@ function Remove-FakeLeftoverDevice {
     return $gone.Count
 }
 
+function New-StampCopy {
+    # The stamp's own files, as data/folder.json lists them one by one, in a folder of the test's own: a copy of Stamp
+    # without a .git, as an installed one is. Returns the folder.
+    param([Parameter(Mandatory)][string] $To)
+    foreach ($f in @((Get-StampData 'folder').stamp_files.files)) {
+        $path = Join-Path $To $f
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+        Copy-Item -LiteralPath (Join-Path $script:RepoRoot $f) -Destination $path
+    }
+    return $To
+}
+
 function Invoke-Stamp {
     # Runs stamp.ps1 as its own process (the way the operator does), with optional typed lines on stdin.
-    param([Parameter(Mandatory)][AllowEmptyString()][string] $Verb, [string] $Values, [string[]] $Typed = @(), [string] $WorkingDirectory = $script:RepoRoot, [string[]] $ExtraArgs = @())
+    param([Parameter(Mandatory)][AllowEmptyString()][string] $Verb, [string] $Values, [string[]] $Typed = @(), [string] $WorkingDirectory = $script:RepoRoot, [string[]] $ExtraArgs = @(), [string] $Script = $script:StampScript)   # -Script: the stamp.ps1 of a copy (New-StampCopy)
     $pwsh = (Get-Process -Id $PID).Path
-    $argList = @('-NoProfile', '-NonInteractive', '-File', $script:StampScript, $Verb)
+    $argList = @('-NoProfile', '-NonInteractive', '-File', $Script, $Verb)
     if ($Values) { $argList += @('-Values', $Values) }
     $argList += $ExtraArgs
     $stdin = ($Typed -join "`n") + "`n"

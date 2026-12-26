@@ -41,6 +41,9 @@ foreach ($f in 'Common', 'PriorRecords') { . (Join-Path $PSScriptRoot 'lib' "$f.
 . (Join-Path $PSScriptRoot 'lib' 'ui' 'Server.ps1')
 
 try {
+    # The whole PC can see that a Stamp runs, for as long as this server lives (lib/Common.ps1 Enter-StampRunning).
+    $script:StampRunning = Enter-StampRunning
+    Write-Debug "running mark held: $($null -ne $script:StampRunning)"
     if ($Offline) {
         if ($Values) { throw (New-Refusal 'ui-offline-with-values' 'refused: -Offline makes its own practice world; give -Offline or -Values <path>, not both') }
         # The ONE offline world (tests/pester/fakes/OfflineWorld.ps1, the function cycle.ps1 -Offline calls), built by a child

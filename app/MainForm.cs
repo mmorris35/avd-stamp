@@ -56,6 +56,8 @@ internal sealed class MainForm : Form
     private string? shutdownSentence;
     private string? chosenValues;
     private string refusedName = "";
+    private bool addressSeen;
+    private bool signedOnly;
     private string origin = "";
     private string? nextAddress;
     private Task? creating;
@@ -88,6 +90,13 @@ internal sealed class MainForm : Form
         leavePractice.Visible = false;
         leavePractice.Click += (_, _) => Later(LeavePractice);
         top.DropDownItems.Add(values); top.DropDownItems.Add(leavePractice);
+        // C4: the version, from the place the stamp itself reads it. It is a line to read, not a thing to click.
+        var number = StampBuild.Version();
+        if (number.Length > 0)
+        {
+            top.DropDownItems.Add(new ToolStripMenuItem(words.Text("shell", "menu", "version").Replace("{version}", number)) { Name = "version", Enabled = false });
+        }
+        Log.Write("menu version: " + (number.Length > 0 ? number : "none"));
         menu.Items.Add(top);
         MainMenuStrip = menu;
 
@@ -134,7 +143,7 @@ internal sealed class MainForm : Form
 
     private void StartServer(bool silent)
     {
-        asked = Asked.Nothing; refusedName = ""; stoppedForShutdown = false; endedUnsaid = null;
+        asked = Asked.Nothing; refusedName = ""; stoppedForShutdown = false; endedUnsaid = null; addressSeen = false; signedOnly = false;
         generation++;
         details.Clear();
         if (!silent) { Show(Screen.Starting); }
@@ -181,6 +190,7 @@ internal sealed class MainForm : Form
         switch (e.Kind)
         {
             case LineKind.Address:
+                addressSeen = true;
                 if (!exiting) { Navigate(e.Text); }
                 break;
             case LineKind.Front:
@@ -298,6 +308,9 @@ internal sealed class MainForm : Form
                 break;
             default:
                 // B3: the server ended by itself. The window says so and does not close.
+                // A PC that runs signed scripts only never starts the server: PowerShell refuses ui.ps1 before its first
+                // line. The window then says that in words (data), not only that the server has ended.
+                if (!Twin.On && !addressSeen && refusedName.Length == 0 && ScriptPolicy.SignedOnly(words)) { signedOnly = true; Log.Write("scripts: signed only"); }
                 if (windowClosed) { Reveal(); }
                 Show(Screen.Ended);
                 break;
@@ -332,7 +345,8 @@ internal sealed class MainForm : Form
             case Screen.Ended:
                 sentence.Text = words.Text("shell", "ended", "sentence");
                 // A refusal is shown by its name's words from data (refusals), never by the stamp's own sentence.
-                if (refusedName.Length > 0) { second.Text = (words.Text("refusals", "known", refusedName, "message") + " " + words.Text("refusals", "known", refusedName, "next")).Trim(); }
+                if (signedOnly) { second.Text = words.Text("shell", "signed_only", "sentence"); }
+                else if (refusedName.Length > 0) { second.Text = (words.Text("refusals", "known", refusedName, "message") + " " + words.Text("refusals", "known", refusedName, "next")).Trim(); }
                 Button(first, "again", words.Text("shell", "ended", "again"));
                 Button(other, "details", words.Text("shell", "ended", "details"));
                 break;
@@ -641,7 +655,7 @@ internal sealed class MainForm : Form
         // https://learn.microsoft.com/microsoft-edge/webview2/concepts/user-data-folder
         var folder = Path.Combine(AppPaths.WebViewRoot, $"wv-{Environment.ProcessId}-{viewCount++}");
         Directory.CreateDirectory(folder);
-        var made = await CoreWebView2Environment.CreateAsync(null, folder, null);
+        var made = await CoreWebView2Environment.CreateAsync(null, folder, Twin.On ? null : WebRules.Options());
         // Private mode: the cookie stays in memory and no profile data is kept.
         // https://learn.microsoft.com/microsoft-edge/webview2/concepts/multi-profile-support
         var options = made.CreateCoreWebView2ControllerOptions();

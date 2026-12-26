@@ -380,6 +380,8 @@
     if (S.state !== lastState) { if (S.screen && (lastState === null || S.running)) { screen = S.screen; } lastState = S.state; }
     if (!screen) { screen = S.screen || S.screens[0].id; }
     drawTop(); drawUpdate(); drawTools(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); placeConfirm(); drawLog();
+    // Which copy of Stamp this is: the server's line (data/ui.json footer); the page decides nothing.
+    $('version').textContent = S.version || '';
   }
 
   function timedRead() {

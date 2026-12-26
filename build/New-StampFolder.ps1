@@ -1,0 +1,49 @@
+#!/usr/bin/env pwsh
+<#
+.SYNOPSIS
+  Lays out the folder an installer will hold, into an empty folder. There is no installer yet: no MSI, no signing.
+.DESCRIPTION
+  build/New-StampFolder.ps1 -Out <a folder that is not there, or is empty> [-Work <folder>] [-Cache <folder>]
+  Everything that goes in is data/folder.json: the app (dotnet publish, self-contained, never the twin), PowerShell's
+  pinned ZIP beside it (fetched from its maker, refused unless size and sha256 are data's), the stamp's own files one by
+  one, the licences with the list of contents, and the build file with the version and the commit. The commit is the
+  clone's: the script refuses where there is no clone and when a file of the clone was changed. Needs Windows' or any
+  other system's .NET SDK (app/global.json) and git. -Work: where dotnet publish writes (kept, so that a test can hold the
+  folder against it); -Cache: where the ZIP is kept. Both default to new folders beside -Out's parent's temp.
+  The last line it writes is one line of JSON: out, work, published, zip, version, commit.
+  Exit codes: 0 laid out, 2 refused by name, 1 anything else.
+#>
+[CmdletBinding()]
+param([Parameter(Mandatory)][string] $Out, [string] $Work, [string] $Cache)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $repo 'lib' 'Common.ps1')
+. (Join-Path $repo 'lib' 'clients' 'Tools.ps1')
+. (Join-Path $PSScriptRoot 'Folder.ps1')
+try {
+    $rules = Get-StampData 'folder'
+    $commit = Get-StampFolderCommit -Repo $repo
+    $version = [string] (Get-StampData 'version').version
+    if ($version -cnotmatch [string] $rules.build.version_pattern) { throw (New-Refusal 'folder-version' "refused: folder-version: data/version.json does not hold three numbers") }
+    if ((Test-Path -LiteralPath $Out) -and @(Get-ChildItem -LiteralPath $Out -Force).Count -gt 0) { throw (New-Refusal 'folder-not-empty' "refused: folder-not-empty: $Out is not empty; the folder is laid out into an empty one") }
+    $null = [System.IO.Directory]::CreateDirectory($Out)
+    $Out = (Resolve-Path -LiteralPath $Out).Path
+    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('stamp-folder-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    if (-not $Work) { $Work = Join-Path $scratch 'work' }
+    if (-not $Cache) { $Cache = Join-Path $scratch 'cache' }
+    $null = [System.IO.Directory]::CreateDirectory($Work)
+
+    $zip = Save-StampFolderPowerShell -Cache $Cache
+    $published = Publish-StampFolderApp -Repo $repo -Work $Work
+    $plan = Get-StampFolderPlan -Repo $repo -Zip $zip -Published $published
+
+    New-StampFolderFromPlan -Out $Out -Plan $plan -Zip $zip -Version $version -Commit $commit
+    [Console]::Out.WriteLine(([ordered]@{ out = $Out; work = $Work; published = $published; zip = $zip; version = $version; commit = $commit } | ConvertTo-Json -Compress))
+} catch {
+    $ex = $_.Exception
+    while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+    Write-Error -Message $ex.Message -ErrorAction Continue
+    exit $(if ($ex -is [StampRefusal]) { 2 } else { 1 })
+}
+exit 0

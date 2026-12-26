@@ -77,6 +77,9 @@ BeforeAll {
     function Publish-App {
         # dotnet publish, self-contained, warnings as errors, into a folder of the test's own; nothing is written into app/.
         param([ValidateSet('real', 'twin')][string] $Kind)
+        # tests/folder: the real program is the one in the folder that was laid out for an installer. Nothing is built
+        # here and nothing is put beside it: its own PowerShell and its own stamp are in it, and it is read-only.
+        if ($Kind -ceq 'real' -and $env:STAMP_APP_FOLDER) { return $env:STAMP_APP_FOLDER }
         if ($Built.ContainsKey($Kind)) { return $Built[$Kind] }
         $out = Join-Path $TestDrive "app-$Kind"
         $arguments = @('publish', (Join-Path $AppDir 'Stamp.csproj'), '-c', 'Release', '--artifacts-path', (Join-Path $TestDrive "art-$Kind"), '-o', $out, '-warnaserror', '-nodeReuse:false', '-p:UseSharedCompilation=false', '--nologo')
@@ -91,14 +94,16 @@ BeforeAll {
     function Set-AppStamp {
         # Which stamp the program finds beside itself: this checkout, or a folder with a stand-in server.
         param([string] $Kind, [string] $Target = $RepoRoot)
+        if ($Kind -ceq 'real' -and $env:STAMP_APP_FOLDER) { return }
         $link = Join-Path (Publish-App -Kind $Kind) 'stamp'
         if (Test-Path -LiteralPath $link) { (Get-Item -LiteralPath $link).Delete() }
         $null = New-Item -ItemType Junction -Path $link -Target $Target
     }
     function Start-App {
-        param([ValidateSet('real', 'twin')][string] $Kind = 'real', [string] $DataDir, [int] $DelayMs = 40, [string] $Stamp = $RepoRoot, [switch] $Again, [string] $Only)   # -Only: the twin without ONE named fix (app/Twin.cs Without)
+        param([ValidateSet('real', 'twin')][string] $Kind = 'real', [string] $DataDir, [int] $DelayMs = 40, [string] $Stamp = $RepoRoot, [switch] $Again, [string] $Only, [hashtable] $Environment = @{}, [switch] $AsUser)   # -Only: the twin without ONE named fix (app/Twin.cs Without). -AsUser: as the Windows user tests/folder made (STAMP_APP_USER), who is no administrator
         if (-not $Again) { Set-AppStamp -Kind $Kind -Target $Stamp }
-        if (-not $DataDir) { $DataDir = Join-Path $TestDrive ('data-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+        # STAMP_APP_WORK: a folder the other Windows user may write, for the app's own data.
+        if (-not $DataDir) { $DataDir = Join-Path $(if ($env:STAMP_APP_WORK) { $env:STAMP_APP_WORK } else { $TestDrive }) ('data-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
         $temp = Join-Path $DataDir 'temp'; $azure = Join-Path $DataDir 'no-azure'
         foreach ($d in $DataDir, $temp, $azure) { $null = New-Item -ItemType Directory -Path $d -Force }
         $si = [System.Diagnostics.ProcessStartInfo]::new((Join-Path (Publish-App -Kind $Kind) 'Stamp.exe'))
@@ -109,6 +114,15 @@ BeforeAll {
         $si.Environment['STAMP_FAKE_EVENT_DELAY_MS'] = [string] $DelayMs
         foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR', 'STAMP_TWIN_ONLY') { $null = $si.Environment.Remove($k) }
         if ($Only) { $si.Environment['STAMP_TWIN_ONLY'] = $Only }
+        foreach ($k in 'STAMP_APP_PASSWORD', 'STAMP_FOLDER_KEY') { $null = $si.Environment.Remove($k) }   # tests/folder: never handed on
+        foreach ($k in @($Environment.Keys)) { $si.Environment[[string] $k] = [string] $Environment[$k] }
+        if ($AsUser) {
+            # Another Windows user: Windows starts the program with that user's rights. Its own folders are under DataDir.
+            $si.UserName = [string] $env:STAMP_APP_USER; $si.PasswordInClearText = [string] $env:STAMP_APP_PASSWORD; $si.LoadUserProfile = $true
+            $si.WorkingDirectory = $DataDir
+            foreach ($k in 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'HOME') { $d = Join-Path $DataDir $k.ToLowerInvariant(); $null = New-Item -ItemType Directory -Path $d -Force; $si.Environment[$k] = $d }
+            $si.Environment['USERNAME'] = [string] $env:STAMP_APP_USER
+        }
         $p = [System.Diagnostics.Process]::Start($si)
         $app = [pscustomobject]@{ Process = $p; Id = $p.Id; DataDir = $DataDir; Temp = $temp; Log = (Join-Path $DataDir 'app.log'); Kind = $Kind }
         if (-not $Again) { $Apps.Add($app) }
@@ -522,9 +536,30 @@ Describe 'The app''s code and words (static)' {
     It 'R1: the app starts ui.ps1 and nothing else: no verb, no Graph, no ARM, no Terraform, no HTTP client of its own' {
         $code = (@(Get-AppCode) | ForEach-Object Text) -join "`n"
         $code | Should -Not -Match '(?i)stamp\.ps1|terraform|graph\.microsoft|management\.azure|HttpClient|WebRequest|Sockets'
-        [regex]::Matches($code, 'Process\.Start\(').Count | Should -Be 2 -Because 'the server, and Microsoft''s download page when WebView2 is missing'
+        [regex]::Matches($code, 'Process\.Start\(').Count | Should -Be 3 -Because 'the server, Microsoft''s download page when WebView2 is missing, and the one question to the shipped PowerShell about its script policy'
+        $code | Should -Match '"-Command", "Get-ExecutionPolicy"' -Because 'that question is one fixed command, never a script and never a verb'
         $code | Should -Match '"ui\.ps1"'
         $code | Should -Match 'UriSchemeHttps'
+    }
+    It 'C4: the version in the menu is read where the stamp reads it: the build file''s name is data''s, .git comes first, and the words are data''s' {
+        $files = Get-Content -LiteralPath (Join-Path $AppDir 'Files.cs') -Raw
+        $files | Should -Match ('public const string BuildFile = "' + [regex]::Escape([string] (Get-StampData 'folder').build.file) + '";')
+        $files | Should -Match 'Directory\.Exists\(git\) \|\| File\.Exists\(git\) \? "" : Read\('
+        (Get-Content -LiteralPath (Join-Path $AppDir 'MainForm.cs') -Raw) | Should -Match 'words\.Text\("shell", "menu", "version"\)\.Replace\("\{version\}", number\)'
+        [string] $Data.shell.menu.version | Should -Match '\{version\}'
+    }
+    It 'C5: what the shipped PowerShell and WebView2 would send by themselves and have a switch for is off: the names are data''s, the code sets them (twin: a copy without the line is found)' {
+        $values = $Data.shell.server_environment.values
+        [string] $values.POWERSHELL_TELEMETRY_OPTOUT | Should -BeExactly '1'
+        [string] $values.POWERSHELL_UPDATECHECK | Should -BeExactly 'Off'
+        $line = 'foreach (var (name, value) in words.Pairs("shell", "server_environment", "values")) { info.Environment[name] = value; }'
+        $server = Get-Content -LiteralPath (Join-Path $AppDir 'Server.cs') -Raw
+        $server.Contains($line) | Should -BeTrue
+        $server.Replace($line, '').Contains('info.Environment[name]') | Should -BeFalse -Because 'twin: without that line the server''s environment is not set'
+        $rules = Get-Content -LiteralPath (Join-Path $AppDir 'WebRules.cs') -Raw
+        $rules | Should -Match 'IsCustomCrashReportingEnabled = true'
+        $rules | Should -Match 's\.IsReputationCheckingRequired = false;'
+        (Get-Content -LiteralPath (Join-Path $AppDir 'MainForm.cs') -Raw) | Should -Match 'CreateAsync\(null, folder, Twin\.On \? null : WebRules\.Options\(\)\)'
     }
     It 'B6: the app puts its children in no job object, and B5: it adds no script, no host object and no web message' {
         $code = (@(Get-AppCode) | ForEach-Object Text) -join "`n"
@@ -647,7 +682,7 @@ Describe 'O4: under -App a state folder without its whole path is refused before
     }
 }
 
-Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
+Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:STAMP_APP_FOLDER) {
     BeforeAll {
         $script:LockBefore = (Get-FileHash -LiteralPath (Join-Path $AppDir 'packages.lock.json') -Algorithm SHA256).Hash
         $null = Publish-App -Kind real
@@ -696,7 +731,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
 
     It 'B3, B5: practice mode starts the hidden server and shows the page; WebView2 says of itself: <name> is <value>' -ForEach @(
         @{ name = 'private'; value = 'True' }, @{ name = 'devtools'; value = 'False' }, @{ name = 'contextmenu'; value = 'False' }, @{ name = 'statusbar'; value = 'False' },
-        @{ name = 'passwords'; value = 'False'; default = $true }, @{ name = 'autofill'; value = 'False' }, @{ name = 'hostobjects'; value = 'False' }, @{ name = 'webmessage'; value = 'False' }
+        @{ name = 'passwords'; value = 'False'; default = $true }, @{ name = 'autofill'; value = 'False' }, @{ name = 'hostobjects'; value = 'False' }, @{ name = 'webmessage'; value = 'False' }, @{ name = 'smartscreen'; value = 'False' }
     ) {
         if (-not $PracticeLine) {
             $app = Start-App
@@ -1346,10 +1381,98 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         else { Write-Host 'B8 twin: without the call the stand-in''s window is not in front.' }
     }
 
+    It 'C4: the menu names the version of the stamp beside the program (here a clone: its data/version.json)' {
+        $app = Start-App
+        Wait-AppLog -App $app -Pattern '^menu version: ' | Should -Be ('menu version: ' + (Get-StampVersion))
+    }
+
+    It 'a PC that runs signed scripts only: the window says so in data''s words, not only that the server has ended (twin: only that); the policy is put back' {
+        # Windows' policy for this account (the registry key a group policy writes for PowerShell 7), set for this one test
+        # and put back in it. Where the runner does not take it, the same refusal comes from the process's own policy
+        # (PSExecutionPolicyPreference), and the output says which of the two was tried.
+        $key = 'HKCU:\Software\Policies\Microsoft\PowerShellCore'
+        $names = 'EnableScripts', 'ExecutionPolicy'
+        $had = Test-Path -LiteralPath $key
+        $before = @{}
+        if ($had) { foreach ($n in $names) { $v = (Get-ItemProperty -LiteralPath $key -Name $n -ErrorAction SilentlyContinue); if ($null -ne $v) { $before[$n] = $v.$n } } }
+        $pwsh = (Get-Process -Id $PID).Path
+        $how = 'the policy of this Windows account'
+        $more = @{}
+        try {
+            try {
+                if (-not $had) { $null = New-Item -Path $key -Force }
+                Set-ItemProperty -LiteralPath $key -Name 'EnableScripts' -Value 1 -Type DWord
+                Set-ItemProperty -LiteralPath $key -Name 'ExecutionPolicy' -Value 'AllSigned' -Type String
+                $says = [string] (& $pwsh -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy')
+            } catch { $says = "not set: $($_.Exception.GetType().Name)" }
+            if ($says.Trim() -cne 'AllSigned') {
+                $how = "the process's own policy (the runner did not take the account's policy: $($says.Trim()))"
+                $more = @{ PSExecutionPolicyPreference = 'AllSigned' }
+            }
+            Write-Host "signed scripts only: tried with $how"
+            $app = Start-App -Environment $more
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^screen: ended'
+            $null = Wait-AppLog -App $app -Pattern '^scripts: signed only$'
+            $null = Find-AppElement -App $app -Name ([string] $Data.shell.signed_only.sentence)
+            $null = Find-AppElement -App $app -Name ([string] $Data.shell.ended.sentence)
+            Get-AppLogCount -App $app -Pattern '^page loaded' | Should -Be 0
+            Stop-Apps
+            $twin = Start-App -Kind twin -Environment $more
+            Push-AppElement -App $twin -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $twin -Pattern '^screen: ended'
+            $null = Find-AppElement -App $twin -Name ([string] $Data.shell.ended.sentence)
+            Find-AppElement -App $twin -Name ([string] $Data.shell.signed_only.sentence) -Optional | Should -BeNullOrEmpty -Because 'the twin does not ask; if it says the sentence too, this test proves nothing'
+        } finally {
+            if ($had) {
+                foreach ($n in $names) { if ($before.ContainsKey($n)) { Set-ItemProperty -LiteralPath $key -Name $n -Value $before[$n] } else { Remove-ItemProperty -LiteralPath $key -Name $n -ErrorAction SilentlyContinue } }
+            } elseif (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
+        }
+        [string] (& $pwsh -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy') | Should -Not -Be 'AllSigned' -Because 'the policy is put back'
+    }
+
     It 'pictures of the window were taken, outside the repo: these seven PNG files and nothing else (the whole folder is uploaded)' {
         $names = @('1-first-start', '2-practice-page', '3-building', '4-built', '5-close-during-a-run', '6-server-ended-details', '7-stand-in-page')
         foreach ($name in $names) { (Get-Item -LiteralPath (Join-Path $Pictures "$name.png")).Length | Should -BeGreaterThan 1000 }
         @(Get-ChildItem -LiteralPath $Pictures -Force -Recurse | ForEach-Object Name | Sort-Object) | Should -Be @($names | ForEach-Object { "$_.png" } | Sort-Object)
         $Pictures.StartsWith($RepoRoot, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse
+    }
+}
+
+Describe 'The program in the folder that was laid out for an installer (tests/folder runs this file with STAMP_APP_FOLDER)' -Skip:(-not ($IsWindows -and $env:STAMP_APP_FOLDER)) {
+    AfterEach { Stop-Apps }
+
+    It 'started from the read-only folder, practice mode builds a whole desktop and the menu names the build file''s version; as the ordinary user where its window comes up, else under this account (the output says which)' {
+        $app = $null
+        $who = 'this account'
+        if ($env:STAMP_APP_USER) {
+            try {
+                $app = Start-App -DelayMs 200 -AsUser
+                Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+                $null = Wait-PageOpen -App $app
+                $who = 'the ordinary user, who is no administrator'
+            } catch {
+                $why = ([string] $_.Exception.Message -replace '\s+', ' ')
+                Write-Host "folder: the app's window did not come up for the ordinary user ($($why.Substring(0, [math]::Min(300, $why.Length)))); the app runs under this account instead"
+                Stop-Apps
+                $app = $null
+            }
+        }
+        if ($null -eq $app) {
+            $app = Start-App -DelayMs 200
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-PageOpen -App $app
+        }
+        Write-Host "folder: the app ran as $who"
+        Wait-AppLog -App $app -Pattern '^menu version: ' | Should -Be ('menu version: ' + [string] $env:STAMP_APP_VERSION)
+        Step-PageToBuild -App $app
+        $s = $Data.states
+        $null = Wait-PageSentence -App $app -Seconds 300 -Text ([string] $s.built.sentence), ([string] $s.ready.sentence), ([string] $s.off.sentence), ([string] $s.off_billed.sentence), ([string] $s.moving.sentence)
+        $server = Get-ServerId -App $app
+        (Get-Process -Id $server).Path | Should -Be (Join-Path $env:STAMP_APP_FOLDER 'pwsh' 'pwsh.exe') -Because 'the server is the PowerShell in the folder, not one of this PC'
+        Close-AppWindow -App $app
+        Wait-Gone -Id $app.Id | Should -BeTrue
+        $app.Process.ExitCode | Should -Be 0
+        Wait-Gone -Id $server -Seconds 30 | Should -BeTrue
     }
 }

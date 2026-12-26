@@ -18,12 +18,33 @@ function Get-RepoRoot {
     return (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 }
 
-function Get-StampCommit {
-    # The commit this copy of Stamp stands on, 12 characters, read from .git without starting git; '' when that is not known
-    # (a copy without .git, a worktree). It says nothing about files somebody changed since.
+function Get-StampBuildFile {
+    # What the build wrote into a copy of Stamp that was laid out for an installer (build/New-StampFolder.ps1): its version
+    # and the whole commit, in the one file data/folder.json build names. $null: no such file, or one that does not hold both.
     param([string] $Root = (Get-RepoRoot))
     try {
-        $git = Join-Path $Root '.git'
+        $rules = (Get-StampData 'folder').build
+        $path = Join-Path $Root ([string] $rules.file)
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        $build = [System.IO.File]::ReadAllText($path) | ConvertFrom-Json -AsHashtable
+        if ($build -is [System.Collections.IDictionary] -and [string] $build['version'] -cmatch [string] $rules.version_pattern -and [string] $build['commit'] -cmatch [string] $rules.commit_pattern) { return $build }
+    } catch { Write-Verbose 'no build file to read' }
+    return $null
+}
+
+function Get-StampCommit {
+    # The commit this copy of Stamp stands on, 12 characters; '' when that is not known. With a .git there, .git says it,
+    # read without starting git ('' for a worktree, or a branch without a commit): a build file somebody forgot in a clone
+    # never speaks. Without a .git, the build file says it (Get-StampBuildFile). It says nothing about files somebody
+    # changed since.
+    param([string] $Root = (Get-RepoRoot))
+    $git = Join-Path $Root '.git'
+    if (-not (Test-Path -LiteralPath $git)) {
+        $build = Get-StampBuildFile -Root $Root
+        if ($null -ne $build) { return ([string] $build['commit']).Substring(0, 12) }
+        return ''
+    }
+    try {
         $head = ([System.IO.File]::ReadAllText((Join-Path $git 'HEAD'))).Trim()
         if ($head -match '^ref: (refs/[A-Za-z0-9._/-]+)$') {
             $ref = $Matches[1]
@@ -34,6 +55,62 @@ function Get-StampCommit {
         if ($head -cmatch '^[0-9a-f]{40}$') { return $head.Substring(0, 12) }
     } catch { Write-Verbose 'no commit to read' }
     return ''
+}
+
+function Get-StampVersion {
+    # The version of this copy of Stamp, three numbers: the one function every place asks (the page, the look for a newer
+    # one, every read-back). From the same place as the commit: with a .git there, the clone's own data/version.json;
+    # without one, the build file, which the build filled from that same data/version.json.
+    param([string] $Root = (Get-RepoRoot))
+    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) {
+        $build = Get-StampBuildFile -Root $Root
+        if ($null -ne $build) { return [string] $build['version'] }
+    }
+    return [string] (Read-JsonFile (Join-Path $Root 'data' 'version.json')).version
+}
+
+function Enter-StampRunning {
+    <#
+      .SYNOPSIS
+      Says to the whole PC that a Stamp runs, for as long as this process lives: a named mutex (data/folder.json running).
+      An installer looks for it and changes no file of the program while it is there. stamp.ps1 and ui.ps1 both call this
+      one function at their start and keep what it returns; nothing ever waits on the mutex or owns it: only that it
+      exists counts, and it exists for as long as any process holds a handle on it. So several hold it at once: the
+      server, each verb (also one whose server was killed), a verb in a terminal, and another Windows user's Stamp.
+      First the one that exists is opened, asking for SYNCHRONIZE and nothing else; only when there is none, it is made,
+      with full rights for this account and SYNCHRONIZE for everybody else, and no more. When another process was faster
+      between the two, that one is opened. Only when it can neither be opened nor made, Stamp refuses by name and does
+      not start. On macOS and Linux there is no installer and this does nothing ($null).
+      Learn: https://learn.microsoft.com/dotnet/api/system.threading.mutexacl (Create, TryOpenExisting),
+      https://learn.microsoft.com/windows/win32/sync/synchronization-object-security-and-access-rights (SYNCHRONIZE),
+      https://learn.microsoft.com/windows/win32/termserv/kernel-object-namespaces (Global\).
+    #>
+    param([string] $Name)
+    if (-not $IsWindows) { return $null }
+    $rules = (Get-StampData 'folder')
+    if (-not $Name) { $Name = [string] $rules.running.prefix + [string] $rules.upgrade_code }
+    $why = ''
+    # The classes live in an assembly of .NET that PowerShell loads only when it is asked for.
+    try { Add-Type -AssemblyName 'System.Threading.AccessControl' } catch { Write-Verbose 'the type names find it by themselves' }
+    foreach ($try in 1..([int] $rules.running.tries)) {
+        try {
+            $found = $null
+            if ([System.Threading.MutexAcl]::TryOpenExisting($Name, [System.Security.AccessControl.MutexRights]::Synchronize, [ref] $found)) { return $found }
+        } catch { $why = $_.Exception.GetBaseException().GetType().Name }
+        try {
+            $security = [System.Security.AccessControl.MutexSecurity]::new()
+            $security.SetAccessRuleProtection($true, $false)
+            $security.AddAccessRule([System.Security.AccessControl.MutexAccessRule]::new([System.Security.Principal.WindowsIdentity]::GetCurrent().User, [System.Security.AccessControl.MutexRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow))
+            $security.AddAccessRule([System.Security.AccessControl.MutexAccessRule]::new([System.Security.Principal.SecurityIdentifier]::new([System.Security.Principal.WellKnownSidType]::WorldSid, $null), [System.Security.AccessControl.MutexRights]::Synchronize, [System.Security.AccessControl.AccessControlType]::Allow))
+            $new = $false
+            $made = [System.Threading.MutexAcl]::Create($false, $Name, [ref] $new, $security)
+            if ($new) { return $made }
+            # Another process made it between the two calls. This handle asks for more than SYNCHRONIZE; the next round
+            # opens that one as everybody does.
+            $made.Dispose()
+        } catch { $why = $_.Exception.GetBaseException().GetType().Name }
+    }
+    throw (New-Refusal 'stamp-running-mark' ([string] $rules.running.refused).Replace('{error}', $why))
 }
 
 function Read-JsonFile {
