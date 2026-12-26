@@ -62,7 +62,8 @@ function New-TestWorld {
 function New-StampedTestWorld {
     # A world with the desktop planned and built. The build is made once for each test file; every later call puts the whole
     # folder back as that build left it, at the same path (the fake tenant, the state folder and the values file name it), so
-    # each test starts from an untouched desktop. The folder is replaced, never written over: nothing of an earlier test stays.
+    # each test starts from an untouched desktop. The folder is replaced, never written over, and what is returned is a new
+    # object with the values read again from the file: nothing of an earlier test stays.
     if (-not (Get-Variable -Name StampedWorld -Scope Script -ErrorAction SilentlyContinue)) { $script:StampedWorld = $null }
     if ($null -eq $script:StampedWorld) {
         $w = New-TestWorld
@@ -73,12 +74,14 @@ function New-StampedTestWorld {
         Copy-Item -LiteralPath $w.root -Destination "$($w.root)-kept" -Recurse -Force
         $script:StampedWorld = $w
     } else {
-        $w = $script:StampedWorld
+        $w = $script:StampedWorld   # never handed out itself
         Remove-Item -LiteralPath $w.root -Recurse -Force
         Copy-Item -LiteralPath "$($w.root)-kept" -Destination $w.root -Recurse -Force
         $env:STAMP_FAKE_STATE_DIR = Join-Path $w.root 'fake'; $env:STAMP_FAKE_CLIENTS = $script:FakeClients
     }
-    return $w
+    $mine = [ordered]@{}
+    foreach ($k in $w.Keys) { $mine[$k] = $(if ($k -ceq 'valuesObject') { Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json -AsHashtable } else { $w[$k] }) }
+    return $mine
 }
 
 function Set-TestValues {
