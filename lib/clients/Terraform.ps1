@@ -38,18 +38,13 @@ function Get-TerraformRequiredValue {
 }
 
 function Get-TerraformBinary {
-    # The CLI: the values key data cli.binary_values_key (a full path), else the data binary name on PATH. Never a guess.
+    # The CLI, by the one function for every tool and every verb (lib/clients/Tools.ps1 Get-StampToolPath): the values key
+    # data cli.binary_values_key (a full path), then the stamp's own folder, then the data binary name on PATH. Never a guess.
     param([Parameter(Mandatory)][hashtable] $Values)
     $cli = (Get-TerraformRules).cli
-    $key = [string] $cli.binary_values_key
-    if ($Values.ContainsKey($key) -and -not [string]::IsNullOrWhiteSpace([string] $Values[$key])) {
-        $path = [string] $Values[$key]
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw (New-Refusal 'terraform-missing' "refused: the values file's '$key' names no file: $path") }
-        return (Resolve-Path -LiteralPath $path).Path
-    }
-    $cmd = @(Get-Command -Name ([string] $cli.binary_name) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
-    if ($cmd.Count -eq 0) { throw (New-Refusal 'terraform-missing' "refused: no '$($cli.binary_name)' on PATH and the values file has no '$key'; install Terraform $($cli.version) (versions.tf)") }
-    return [string] $cmd[0].Source
+    $at = Get-StampToolPath -Name 'terraform' -Values $Values
+    if ($null -eq $at.path) { throw (New-Refusal 'terraform-missing' "refused: no '$($cli.binary_name)' in the stamp's own folder or on PATH, and the values file has no '$($cli.binary_values_key)'. Get Terraform $($cli.version) with stamp tools -Get (the page's Get them), or install it (versions.tf)") }
+    return [string] $at.path
 }
 
 function ConvertTo-TerraformVariableValue {
@@ -243,7 +238,10 @@ function Remove-TerraformSecret {
 function New-TerraformStartInfo {
     # The child process: -chdir=<root> first, then the arguments; the environment entries on ProcessStartInfo.Environment
     # (the child's copy), never on argv and never on this session's $env:.
-    param([Parameter(Mandatory)][string] $Binary, [Parameter(Mandatory)][string] $RootDir, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Arguments, [Parameter(Mandatory)] $Environment)
+    # -DataDir: Terraform's own working folder (providers, modules, the backend's settings). Without TF_DATA_DIR it is
+    # `.terraform` beside stamp.ps1, and the program's folder may be one a person can't write to (Program Files) and must stay
+    # as it was installed; so every run gets a folder under the state folder (data cli.data_dir).
+    param([Parameter(Mandatory)][string] $Binary, [Parameter(Mandatory)][string] $RootDir, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Arguments, [Parameter(Mandatory)] $Environment, [Parameter(Mandatory)][string] $DataDir)
     $si = [System.Diagnostics.ProcessStartInfo]::new($Binary)
     $si.UseShellExecute = $false
     $si.RedirectStandardOutput = $true
@@ -254,6 +252,7 @@ function New-TerraformStartInfo {
     $si.ArgumentList.Add("-chdir=$RootDir")
     foreach ($a in $Arguments) { $si.ArgumentList.Add([string] $a) }
     foreach ($k in @($Environment.Keys)) { $si.Environment[[string] $k] = [string] $Environment[$k] }
+    $si.Environment[[string] (Get-TerraformRules).cli.data_dir_variable] = $DataDir
     return $si
 }
 
@@ -331,7 +330,7 @@ function Invoke-TerraformRun {
     # One CLI run through the client's runner. The exit code is surfaced: non-zero is the named refusal terraform-failed
     # carrying the code and the first (scrubbed) error line; up to data output_lines_logged scrubbed stderr lines are logged.
     param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Arguments, [Parameter(Mandatory)] $Environment, [Parameter(Mandatory)][string] $What, [AllowEmptyCollection()][string[]] $Secrets = @())
-    $si = New-TerraformStartInfo -Binary $Client.Binary -RootDir $Client.RootDir -Arguments $Arguments -Environment $Environment
+    $si = New-TerraformStartInfo -Binary $Client.Binary -RootDir $Client.RootDir -Arguments $Arguments -Environment $Environment -DataDir (Get-TerraformClientDataDir -Client $Client)
     # C1: each CLI run is a stage event: started here, then done or failed with the seconds it took.
     $stageKind = [string] (Get-TerraformRules).progress.stage_kind
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -358,6 +357,22 @@ function Invoke-TerraformRun {
         throw (New-Refusal 'terraform-failed' "refused: terraform $What exited $exit`: $first")
     }
     return [ordered]@{ exit = $exit; stdout = $stdout; stderr = $stderr }
+}
+
+function Get-TerraformDataDir {
+    # Terraform's own working folder for this stamp: data cli.data_dir under the values file's state folder.
+    param([Parameter(Mandatory)][hashtable] $Values)
+    $stateDir = Resolve-PriorRecordsDir -Dir ([string] (Get-TerraformRequiredValue -Values $Values -Key 'state_dir'))
+    return (Join-Path $stateDir ([string] (Get-TerraformRules).cli.data_dir))
+}
+
+function Get-TerraformClientDataDir {
+    # The live client carries the values file (New-LiveTerraformClient), and its folder lies under the state folder.
+    # A client made by hand around a root of its own, with no values (ci/staged_moves.ps1: a throwaway root in a
+    # temporary folder), gets the place Terraform would take itself, said aloud: the root's own .terraform.
+    param([Parameter(Mandatory)] $Client)
+    if ($Client.PSObject.Properties['Values']) { return (Get-TerraformDataDir -Values $Client.Values) }
+    return (Join-Path ([string] $Client.RootDir) '.terraform')
 }
 
 function Get-TerraformBaseEnvironment {

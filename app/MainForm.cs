@@ -45,6 +45,7 @@ internal sealed class MainForm : Form
     private long askedAt;
     private bool asking;
     private ServerEvent? held;
+    private ServerEvent? endedUnsaid;
     private Screen screen;
     private bool practice;
     private bool windowClosed;
@@ -133,7 +134,7 @@ internal sealed class MainForm : Form
 
     private void StartServer(bool silent)
     {
-        asked = Asked.Nothing; refusedName = ""; stoppedForShutdown = false;
+        asked = Asked.Nothing; refusedName = ""; stoppedForShutdown = false; endedUnsaid = null;
         generation++;
         details.Clear();
         if (!silent) { Show(Screen.Starting); }
@@ -153,14 +154,17 @@ internal sealed class MainForm : Form
         leavePractice.Visible = practice;
     }
 
-    public void FromAnyThread(Action action)
+    public void FromAnyThread(Action action) => Post(action);
+
+    private bool Post(Action action)
     {
-        try { if (IsHandleCreated && !IsDisposed) { BeginInvoke(action); } }
+        try { if (IsHandleCreated && !IsDisposed) { BeginInvoke(action); return true; } }
         catch (InvalidOperationException) { }
+        return false;
     }
 
-    /// <summary>A click returns at once and its work runs after it, so that a window that waits for an answer holds nobody up.</summary>
-    private void Later(Action action) => FromAnyThread(action);
+    /// <summary>A click returns at once and its work runs after it, so that a window that waits for an answer holds nobody up. False: it will not run.</summary>
+    private bool Later(Action action) => Post(action);
 
     // ---- the server's lines ------------------------------------------------------------------------------------------
 
@@ -187,7 +191,14 @@ internal sealed class MainForm : Form
                 break;
             case LineKind.Running:
                 var why = asked; asked = Asked.Nothing;
-                if (why == Asked.Close) { Later(() => AskClose(e.Json)); }
+                if (why == Asked.Close)
+                {
+                    // L1: the question opens a moment later (Later), and the server may write "ended" right behind
+                    // "running". From here on such a line is kept for the answer; before, it met no question and no closed
+                    // window and was lost. If the question never opens, nothing is being asked.
+                    if (!Twin.Without("asks-early")) { asking = true; held = null; }
+                    if (!Later(() => AskClose(e.Json)) && !Twin.Without("asks-early")) { asking = false; }
+                }
                 else if (why is Asked.Values or Asked.LeavePractice)
                 {
                     // B2: refused while something runs. Nothing has changed: the server went on.
@@ -205,7 +216,13 @@ internal sealed class MainForm : Form
                 else if (windowClosed) { NoticeQuestion(e.Json); }
                 break;
             case LineKind.Ended:
-                if (asked != Asked.Nothing) { break; }   // it belongs to our own close: a question got its "no", or a sign-in was ended
+                if (asked != Asked.Nothing)
+                {
+                    // It belongs to our own close: a question got its "no", or a sign-in was ended. L2: behind a closed
+                    // window, at Windows' question, it can also be the run's own end; it is kept for SessionEnd.
+                    if (asked == Asked.Shutdown && windowClosed && !Twin.Without("ended-at-sign-out")) { endedUnsaid = e; }
+                    break;
+                }
                 Unblock();
                 if (asking) { if (!Twin.On) { held = e; } }
                 else if (windowClosed) { NoticeEnded(e.Json); }
@@ -446,7 +463,10 @@ internal sealed class MainForm : Form
     {
         Log.Write("something runs: the window asks");
         // F1: the server writes "ended" and "question" once. One that comes while this question stands is kept (Take).
-        asking = true; held = null;
+        // L1: the line is kept from the moment "running" was taken (Take); emptying it here would throw away exactly the
+        // "ended" that came in between.
+        if (Twin.Without("asks-early")) { held = null; }
+        asking = true;
         int answer;
         try { answer = Choice.Ask(this, Text, ServerLines.Field(running, "sentence"), [ServerLines.Field(running, "keep"), ServerLines.Field(running, "leave")], icon, look); }
         finally { asking = false; }
@@ -549,6 +569,24 @@ internal sealed class MainForm : Form
     {
         if (ending) { Log.Write("shutdown: the session ends"); return; }
         if (!stoppedForShutdown) { return; }
+        if (windowClosed && !Twin.Without("ended-at-sign-out"))
+        {
+            // L2: the window is closed, so a run was going, and the server stopped at Windows' question: the run has ended.
+            // The app does what it does without a sign-out: the run's sentence once, if it was not said yet, then the
+            // app ends (a click while the sentence stands still brings the window back, ShowAgain). No server is
+            // started behind a closed window, under an icon that says Stamp is working.
+            stoppedForShutdown = false;
+            var unsaid = endedUnsaid; endedUnsaid = null;
+            Log.Write("shutdown cancelled: the run has ended behind a closed window, the app ends after the sentence");
+            if (unsaid is { } u)
+            {
+                Notice(ServerLines.Field(u.Json, "sentence"));
+                Log.Write("notice: ended " + Log.Plain(ServerLines.Field(u.Json, "result")));
+            }
+            goodbye.Interval = Math.Max(1, words.Number(8, "shell", "notice_seconds")) * 1000;
+            goodbye.Start();
+            return;
+        }
         // Nothing ran, so the server stopped for the shutdown, and the shutdown was cancelled: start it again, without
         // the window that says the server has ended.
         Log.Write("shutdown cancelled: the server starts again");

@@ -17,6 +17,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'clients' 'Apps.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Msi.ps1')
 . (Join-Path $PSScriptRoot 'clients' 'Releases.ps1')
+. (Join-Path $PSScriptRoot 'clients' 'Tools.ps1')
 . (Join-Path $PSScriptRoot 'identity' 'BootstrapClient.ps1')
 
 function New-WallClock {
@@ -31,7 +32,7 @@ function New-WallClock {
 function New-StampClients {
     <#
       .SYNOPSIS
-      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; launcher; apps; msi; kind }. apps and msi are stamp app's (Intune
+      Returns @{ graph; operator; storage; network; terraform; arm; bootstrap; signer; clock; launcher; apps; msi; releases; tools; kind }. apps and msi are stamp app's (Intune
       programs as the stamp identity; the MSI on this machine). launcher opens the
       desktop's address on this machine (stamp connect, lib/clients/Launcher.ps1). graph is the stamp identity;
       operator is the signed-in operator's delegated Graph client (break-glass only, design section 3.1 / NB5); arm is the
@@ -44,6 +45,7 @@ function New-StampClients {
       defaults are HttpClient, the profile's signer, the az process, Start-Sleep, the terraform process and the profile's signer.
     #>
     param([hashtable] $Values, [scriptblock] $Transport, $AssertionSource, [scriptblock] $AzInvoker, [scriptblock] $Sleeper, [scriptblock] $TerraformRunner, [scriptblock] $SignerSource)
+    Set-StampToolValues -Values $Values   # which copy of a tool a verb uses: the values file's path comes first (lib/clients/Tools.ps1)
     if ($env:STAMP_FAKE_CLIENTS) {
         # The fake file is dot-sourced by the entry script (a dot-source inside a function dies with the function).
         if (-not (Get-Command New-FakeClients -ErrorAction SilentlyContinue)) { throw (New-Refusal 'fake-clients-missing' "STAMP_FAKE_CLIENTS is set but New-FakeClients is not loaded: $($env:STAMP_FAKE_CLIENTS)") }
@@ -71,5 +73,6 @@ function New-StampClients {
         apps      = New-LiveAppsClient -Transport $stamp
         msi       = New-LiveMsiReader
         releases  = New-LiveReleasesClient -Transport $Transport   # stamp new-version: GitHub's latest release, no token
+        tools     = New-LiveToolsClient -Values $Values -Transport $Transport   # stamp tools: what is there of Terraform and the Azure CLI, and the fetch
     }
 }

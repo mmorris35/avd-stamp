@@ -96,7 +96,7 @@ BeforeAll {
         $null = New-Item -ItemType Junction -Path $link -Target $Target
     }
     function Start-App {
-        param([ValidateSet('real', 'twin')][string] $Kind = 'real', [string] $DataDir, [int] $DelayMs = 40, [string] $Stamp = $RepoRoot, [switch] $Again)
+        param([ValidateSet('real', 'twin')][string] $Kind = 'real', [string] $DataDir, [int] $DelayMs = 40, [string] $Stamp = $RepoRoot, [switch] $Again, [string] $Only)   # -Only: the twin without ONE named fix (app/Twin.cs Without)
         if (-not $Again) { Set-AppStamp -Kind $Kind -Target $Stamp }
         if (-not $DataDir) { $DataDir = Join-Path $TestDrive ('data-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
         $temp = Join-Path $DataDir 'temp'; $azure = Join-Path $DataDir 'no-azure'
@@ -107,7 +107,8 @@ BeforeAll {
         $si.Environment['TEMP'] = $temp; $si.Environment['TMP'] = $temp
         $si.Environment['AZURE_CONFIG_DIR'] = $azure   # an empty folder: nothing here can find a sign-in
         $si.Environment['STAMP_FAKE_EVENT_DELAY_MS'] = [string] $DelayMs
-        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR') { $null = $si.Environment.Remove($k) }
+        foreach ($k in 'STAMP_FAKE_CLIENTS', 'STAMP_FAKE_STATE_DIR', 'STAMP_TWIN_ONLY') { $null = $si.Environment.Remove($k) }
+        if ($Only) { $si.Environment['STAMP_TWIN_ONLY'] = $Only }
         $p = [System.Diagnostics.Process]::Start($si)
         $app = [pscustomobject]@{ Process = $p; Id = $p.Id; DataDir = $DataDir; Temp = $temp; Log = (Join-Path $DataDir 'app.log'); Kind = $Kind }
         if (-not $Again) { $Apps.Add($app) }
@@ -323,6 +324,9 @@ BeforeAll {
     # 'hang': close is never answered. A file in 'out' makes it act once: go-ended (the run ends: the line 'ended'),
     # go-question (the line 'question'), go-exit (it ends by itself). child_seconds: it starts a program below itself, with
     # nothing redirected, that lives that long: such a program inherits the server's output pipe.
+    # on_close 'running-ended': the first close is answered with 'running' and 'ended' in ONE write (the run ended as the
+    # question arrived). go-end-at-close: from then on the next close gets 'ended', and the server stops, as the real one
+    # does when a run has just ended and nothing runs any more.
     $script:StandInServer = @'
 param([switch] $App, [string] $Values, [switch] $Offline)
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'standin.json') -Raw | ConvertFrom-Json
@@ -333,7 +337,8 @@ Note ("start:" + $(if ($Offline) { 'practice' } elseif ($Values) { 'values' } el
 $starts = @(Get-Content -LiteralPath (Join-Path $out 'did.txt') | Where-Object { $_ -like 'start:*' }).Count
 if ($starts -le [int] $cfg.refuse_first) { Say ('refused ' + (@{ name = [string] $cfg.refuse_name } | ConvertTo-Json -Compress)); exit 2 }
 $ui = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'data' 'ui.json') -Raw | ConvertFrom-Json
-$busy = ([string] $cfg.on_close -ceq 'running')
+$busy = ([string] $cfg.on_close -cin 'running', 'running-ended')
+$endAtClose = $false
 if ([int] $cfg.child_seconds -gt 0) {
     $ci = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path); $ci.UseShellExecute = $false; $ci.CreateNoWindow = $true
     foreach ($a in '-NoProfile', '-NonInteractive', '-Command', "Start-Sleep -Seconds $([int] $cfg.child_seconds)") { $ci.ArgumentList.Add($a) }
@@ -380,7 +385,13 @@ while ($true) {
         if ($null -eq $text) { Note 'input-ended'; break }
         if ($text -ceq 'close') {
             Note 'close'
+            if ($endAtClose) { Say ('ended ' + ([ordered]@{ result = 'ok'; sentence = [string] $ui.app.ended.ok } | ConvertTo-Json -Compress)); Note 'said-ended-at-close'; break }
             if ([string] $cfg.on_close -ceq 'hang') { Note 'close-not-answered' }
+            elseif ($busy -and [string] $cfg.on_close -ceq 'running-ended') {
+                $busy = $false
+                $both = 'running ' + ([ordered]@{ action = 'apply'; sentence = [string] $ui.app.close.sentence; keep = [string] $ui.app.close.keep; leave = [string] $ui.app.close.leave } | ConvertTo-Json -Compress) + "`n" + 'ended ' + ([ordered]@{ result = 'ok'; sentence = [string] $ui.app.ended.ok } | ConvertTo-Json -Compress) + "`n"
+                [Console]::Out.Write($both); [Console]::Out.Flush(); Note 'said-running-ended'
+            }
             elseif ($busy) { Say ('running ' + ([ordered]@{ action = 'apply'; sentence = [string] $ui.app.close.sentence; keep = [string] $ui.app.close.keep; leave = [string] $ui.app.close.leave } | ConvertTo-Json -Compress)); Note 'said-running' }
             else { break }
         }
@@ -407,11 +418,12 @@ while ($true) {
         foreach ($a in '-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'window.ps1'), '-Out', (Join-Path $out 'window.txt')) { $si.ArgumentList.Add($a) }
         $null = [System.Diagnostics.Process]::Start($si)
     }
-    foreach ($go in 'go-ended', 'go-question', 'go-exit') {
+    foreach ($go in 'go-ended', 'go-question', 'go-exit', 'go-end-at-close') {
         $file = Join-Path $out $go
         if (-not (Test-Path -LiteralPath $file)) { continue }
         Remove-Item -LiteralPath $file
         if ($go -ceq 'go-ended') { $busy = $false; Say ('ended ' + ([ordered]@{ result = 'ok'; sentence = [string] $ui.app.ended.ok } | ConvertTo-Json -Compress)); Note 'said-ended' }
+        elseif ($go -ceq 'go-end-at-close') { $endAtClose = $true; Note 'armed' }
         elseif ($go -ceq 'go-question') { Say ('question ' + (@{ sentence = [string] $ui.app.question } | ConvertTo-Json -Compress)); Note 'said-question' }
         else { Note 'ends-by-itself'; exit 1 }
     }
@@ -1129,6 +1141,68 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
         }
         # What this machine can't show: that Windows then really waits for the run. Nobody signs out here. For the owner's eyes.
         Write-Host 'O1 NOT PROVEN HERE: that Windows really waits after this answer; the test sends the question Windows would send.'
+    }
+
+    It 'L1: the server writes "running" and "ended" in one go: after "leave" the app says how the run ended, and ends (twin, today''s code: the line is lost, and the app stays for ever with nothing running)' {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "one-go-$kind" -Config @{ on_close = 'running-ended' }
+            $app = $(if ($kind -ceq 'real') { Start-App -Kind real -Stamp $standin.Dir } else { Start-App -Kind twin -Stamp $standin.Dir -Only 'asks-early' })
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            Close-AppWindow -App $app
+            $null = Wait-StandInDid -StandIn $standin -Pattern '^said-running-ended$'
+            $null = Find-AppElement -App $app -Name ([string] $Data.app.close.sentence)
+            Push-AppElement -App $app -Name ([string] $Data.app.close.leave)
+            $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+            if ($kind -ceq 'real') {
+                $null = Wait-AppLog -App $app -Pattern '^notice: ended ok' -Seconds 30
+                Wait-Gone -Id $app.Id -Seconds 60 | Should -BeTrue
+                $app.Process.ExitCode | Should -Be 0
+                @(Get-StandInDid -StandIn $standin | Where-Object { $_ -ceq 'close' }).Count | Should -Be 2 -Because 'the first close asked, the second followed the run''s end'
+            } else {
+                Start-Sleep -Seconds 12
+                Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 0
+                Test-Alive -Id $app.Id | Should -BeTrue -Because 'today''s code never hears that the run ended'
+                Get-AppWindow -App $app -Optional | Should -BeNullOrEmpty
+            }
+            Stop-Apps
+        }
+    }
+
+    It 'L2: the run ends as Windows asks whether it may sign out, behind a closed window, and the sign-out is cancelled: the app says how the run ended and ends, and starts no server (twin, today''s code: a server starts behind the closed window and the app stays)' {
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "sign-out-$kind" -Config @{ on_close = 'running' }
+            $app = $(if ($kind -ceq 'real') { Start-App -Kind real -Stamp $standin.Dir } else { Start-App -Kind twin -Stamp $standin.Dir -Only 'ended-at-sign-out' })
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            $handle = Get-AppHandle -App $app
+            Close-AppWindow -App $app
+            Push-AppElement -App $app -Name ([string] $Data.app.close.leave)
+            $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+            Send-StandIn -StandIn $standin -What 'go-end-at-close'
+            $null = Wait-StandInDid -StandIn $standin -Pattern '^armed$'
+            Send-AppMessage -App $app -Handle $handle -Message 0x0011 | Should -Be 1 -Because 'the run has ended, so nothing holds the sign-out back'
+            $null = Wait-StandInDid -StandIn $standin -Pattern '^said-ended-at-close$'
+            $null = Wait-AppLog -App $app -Pattern '^shutdown: nothing runs, allowed'
+            Test-WindowVisible -Handle $handle | Should -BeFalse
+            $null = Send-AppMessage -App $app -Handle $handle -Message 0x0016 -W 0   # the sign-out was cancelled
+            if ($kind -ceq 'real') {
+                $null = Wait-AppLog -App $app -Pattern '^shutdown cancelled: the run has ended behind a closed window'
+                $null = Wait-AppLog -App $app -Pattern '^notice: ended ok' -Seconds 30
+                Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 1 -Because 'the sentence is shown once'
+                Wait-Gone -Id $app.Id -Seconds 60 | Should -BeTrue
+                $app.Process.ExitCode | Should -Be 0
+                Get-AppLogCount -App $app -Pattern '^server started pid=' | Should -Be 1 -Because 'no server starts behind a closed window'
+            } else {
+                $null = Wait-AppLog -App $app -Pattern '^shutdown cancelled: the server starts again'
+                $null = Wait-AppLog -App $app -Pattern '^server started pid=' -Count 2
+                Start-Sleep -Seconds ([int] $Data.shell.notice_seconds + 4)
+                Test-Alive -Id $app.Id | Should -BeTrue -Because 'today''s code stays, with the icon that says Stamp is working'
+                Test-WindowVisible -Handle $handle | Should -BeFalse
+                Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 0
+            }
+            Stop-Apps
+        }
     }
 
     It 'O3: a program below the server that outlives it holds the output pipe open: the end of the process decides, and the app ends' {

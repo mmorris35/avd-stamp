@@ -3,8 +3,8 @@
 .SYNOPSIS
   avd-stamp wrapper (PowerShell 7). Design of record: DESIGN-v1m.md sections 3, 9, 15, 16 and 18.
 .DESCRIPTION
-  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-To <user name>] [-Progress <file>] [-ExpectPlan <run id>] [-Timed]
-  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key | new-version | move-user
+  stamp.ps1 <verb> [-Values <path>] [-Create] [-Web] [-Msi <path> -Sha256 <hash>] [-Remove [<name or thumbprint>]] [-List] [-Name <text>] [-Renew] [-To <user name>] [-Progress <file>] [-ExpectPlan <run id>] [-Timed] [-Get]
+  verbs: plan | apply | readback | undo | verify-clean | enforce | bootstrap | breakglass | signin | signout | status | connect | start | stop | workstation | app | key | new-version | move-user | tools
   key gives THIS computer a new key in its TPM for the stamp's own sign-in: it moves a software key into the TPM, renews a
   key, or brings in another computer, by the same steps, under the operator's sign-in (lib/identity/Key.ps1). -Name <text>
   names this computer (default: its own name). When this computer's key is in the TPM already and far from its end, key
@@ -37,6 +37,10 @@
   has shown). status -Timed is a timed read: no run bundle, and only the newest status read-back is kept.
   new-version asks GitHub for the tag of the latest release, at most once a day and with no sign-in, and writes it into the
   state folder for the page (lib/clients/Releases.ps1).
+  tools says for Terraform and the Azure CLI whether each is there and right, there in another version, or missing; it reads
+  nothing of the stamp's record and needs no sign-in. tools -Get fetches what is missing from its maker into this account's
+  own folder (%LocalAppData%\avd-stamp\tools), checked by size and sha256, with no administrator and no change to PATH
+  (lib/clients/Tools.ps1, data/tools.json). On a system that is not 64-bit Windows it only says what is there.
   Exit codes: 0 ok, 1 error, 2 named refusal, 64 unknown verb.
 #>
 [CmdletBinding()]
@@ -58,7 +62,9 @@ param(
     [string] $To,
     [string] $Progress,
     [string] $ExpectPlan,
-    [switch] $Timed
+    [switch] $Timed,
+    # stamp tools -Get: fetch what is missing.
+    [switch] $Get
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -89,7 +95,7 @@ if ($env:STAMP_FAKE_CLIENTS) {
 }
 
 # Every verb here is dispatched below (J10: the placeholder table and its exit code are gone; ci/live-seam.ps1 asserts no placeholder remains).
-$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key', 'new-version', 'move-user')
+$Verbs = @('plan', 'apply', 'readback', 'undo', 'verify-clean', 'enforce', 'bootstrap', 'breakglass', 'signin', 'signout', 'status', 'connect', 'start', 'stop', 'workstation', 'app', 'key', 'new-version', 'move-user', 'tools')
 
 if ([string]::IsNullOrWhiteSpace($Verb)) {
     Write-Error -Message "no verb given; one of: $(($Verbs | Sort-Object) -join ', ')" -ErrorAction Continue
@@ -112,6 +118,9 @@ elseif ($Verb -cne 'key' -and ($List -or $Renew -or $PSBoundParameters.ContainsK
 }
 elseif ($Verb -cne 'move-user' -and $PSBoundParameters.ContainsKey('To')) {
     $argumentRefusal = "refused: switch-of-another-verb: -To belongs to stamp move-user, not to stamp $Verb. Nothing was read, made or sent"
+}
+elseif ($Verb -cne 'tools' -and $Get) {
+    $argumentRefusal = "refused: switch-of-another-verb: -Get belongs to stamp tools, not to stamp $Verb. Nothing was read, made or sent"
 }
 elseif (@($List, $Remove, $Renew | Where-Object { $_ }).Count -gt 1 -or (($List -or $Remove) -and $PSBoundParameters.ContainsKey('Name'))) {
     $argumentRefusal = 'refused: key-switches: stamp key takes ONE of -List, -Remove <name or thumbprint>, -Renew; -Name goes with stamp key alone or with -Renew. Nothing was read, made or sent'
@@ -159,7 +168,7 @@ function Get-CurrentStampRecord {
 }
 
 function Invoke-StampVerb {
-    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $KeyArgs = @{}, [string] $NewUser)
+    param([string] $Verb, [hashtable] $V, $Clients, $Readback, [string] $RunId, [switch] $CreateBreakGlass, [switch] $WebClient, [string] $ExpectedPlan, [hashtable] $App = @{}, [hashtable] $KeyArgs = @{}, [string] $NewUser, [switch] $GetTools)
     # [J2-2] both operator directories must resolve outside the repo tree. The singleton prior records themselves live in
     # the state storage account (lib/Singletons.ps1), not in prior_records_dir.
     Resolve-PriorRecordsDir -Dir $V.prior_records_dir | Out-Null
@@ -405,6 +414,11 @@ function Invoke-StampVerb {
             # The page's daily look (data/ui.json update): one GET with no token and no sign-in, once a day at most.
             Invoke-NewVersionLook -Releases $Clients.releases -StateDir $stateDir | Out-Null
         }
+        'tools' {
+            # D2: what is there of Terraform and the Azure CLI; with -Get, what is missing is fetched from its maker, checked
+            # and put into this account's own folder. No sign-in, no record, no tenant.
+            Invoke-StampTools -Tools $Clients.tools -Readback $Readback -Get:$GetTools | Out-Null
+        }
         'move-user' {
             $person = $NewUser
             Invoke-WithRunLock -Account $account -StateDir $stateDir -Body { Invoke-StampMoveUser -Clients $Clients -V $V -Readback $Readback -Current $current -To $person } | Out-Null
@@ -435,7 +449,7 @@ function Invoke-StampVerb {
 }
 
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
-$timedRead = (($Timed -and $Verb -eq 'status') -or $Verb -eq 'new-version')   # new-version: the page's daily look, which nobody asked for
+$timedRead = (($Timed -and $Verb -eq 'status') -or $Verb -eq 'new-version' -or ($Verb -eq 'tools' -and -not $Get))   # new-version and tools: the page's own looks, which nobody asked for
 $clients = $null
 $readback = $null
 $readbackDir = $null
@@ -450,7 +464,7 @@ try {
     $readback.mode = $v.mode
     $readbackDir = Join-Path (Resolve-PriorRecordsDir -Dir $v.state_dir) 'readback'
     Write-StampLog "run $runId`: $Verb (profile $($v.profile), mode $($v.mode), clients $($clients.kind))"
-    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name; renew = [bool] $Renew } -NewUser $To
+    Invoke-StampVerb -Verb $Verb -V $v -Clients $clients -Readback $readback -RunId $runId -CreateBreakGlass:$Create -WebClient:$Web -ExpectedPlan $ExpectPlan -App @{ msi = $Msi; sha256 = $Sha256; remove = [bool] $Remove } -KeyArgs @{ list = [bool] $List; remove = [bool] $Remove; target = $Target; name = $Name; renew = [bool] $Renew } -NewUser $To -GetTools:$Get
     $path = Write-Readback -Readback $readback -Dir $readbackDir -Result 'ok'
     Write-StampLog "ok; read-back $path"
     if ($timedRead) {

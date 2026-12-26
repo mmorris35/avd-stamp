@@ -3,7 +3,8 @@
   "other_minutes": 0.3,
   "first_part_minutes": 5.5,
   "minutes": {
-    "AppShell": 8.8,
+    "AppShell": 10.3,
+    "Tools": 4.0,
     "Enforce": 5.5,
     "Key": 5.0,
     "Workstation": 4.8,
