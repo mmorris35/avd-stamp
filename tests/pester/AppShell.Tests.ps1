@@ -586,6 +586,15 @@ Describe 'The app''s code and words (static)' {
         $code | Should -Not -Match '(?i)JobObject'
         $code | Should -Not -Match 'AddScriptToExecuteOnDocumentCreated|ExecuteScript|AddHostObjectToScript|PostWebMessage|WebMessageReceived'
     }
+    It 'O3: the end waits for the error lines only when the server never gave its address (twin: the same code without that condition is found)' {
+        $server = Get-Content -LiteralPath (Join-Path $AppDir 'Server.cs') -Raw
+        $waits = { param([string] $Code) @([regex]::Matches($Code, '(?m)^.*\berrors\.Join\(.*$') | ForEach-Object { $_.Value.Trim() }) }
+        $found = @(& $waits $server)
+        $found.Count | Should -Be 1
+        $found[0] | Should -Match '^if \(!addressGiven\) \{ errors\.Join\(' -Because 'a program below the server can hold the error pipe too, and then every normal close would wait for nothing'
+        @(& $waits $server.Replace('if (!addressGiven) { errors.Join(', 'errors.Join('))[0] | Should -Not -Match 'addressGiven'
+        [regex]::Matches($server, 'addressGiven = true;').Count | Should -Be 1
+    }
     It 'B0: the address is read with the server''s own pattern, and the five words of the lines come from data app.lines' {
         (Get-Content -LiteralPath (Join-Path $AppDir 'Server.cs') -Raw).Contains('@"^http://127\.0\.0\.1:\d+/\?t=\S+$"') | Should -BeTrue
         foreach ($k in 'front', 'running', 'question', 'ended', 'refused', 'close') { [string] $Data.app.lines[$k] | Should -Not -BeNullOrEmpty }
@@ -1288,11 +1297,12 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
                 $null = Wait-StandInDid -StandIn $standin -Pattern '^close$'
                 Wait-Gone -Id $server -Seconds 30 | Should -BeTrue
                 $serverEnd = [datetime]::UtcNow
+                $firstLine = ([datetimeoffset]::Parse((@(Get-Content -LiteralPath $app.Log)[0] -split ' ', 2)[0]).UtcDateTime - $app.Process.StartTime.ToUniversalTime()).TotalSeconds
                 if ($kind -ceq 'real') {
                     $end = Get-AppEnd -App $app -ServerEnd $serverEnd -Seconds 15
-                    Write-Host "O3 real: $($end.Said)"
                     $results[$kind] = $end.InTime
                 } else { $results[$kind] = Wait-Gone -Id $app.Id -Seconds 15 }
+                Write-Host ('O3 {0}: its first log line {1:0.0} s after its start; {2}' -f $kind, $firstLine, $(if ($kind -ceq 'real') { $end.Said } else { "watched for {0:0.0} s after the server's end" -f ([datetime]::UtcNow - $serverEnd).TotalSeconds }))
                 Test-Alive -Id $child | Should -BeTrue -Because 'the program below is still there, with the pipe'
             } finally { Stop-Process -Id $child -Force -ErrorAction SilentlyContinue }
             Stop-Apps

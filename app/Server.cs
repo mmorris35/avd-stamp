@@ -59,6 +59,7 @@ internal sealed class Server
     private readonly Words words;
     private readonly int generation;
     private volatile bool ended;
+    private volatile bool addressGiven;
 
     public int Id { get; }
 
@@ -102,6 +103,7 @@ internal sealed class Server
                 if (ended) { return; }   // a line that comes after the server's end is nobody's
                 var e = ServerLines.Parse(line, words, generation);
                 if (e.Kind == LineKind.People) { details.Add(line); }
+                else if (e.Kind == LineKind.Address) { addressGiven = true; }
                 events.Enqueue(e);
                 wake();
             }
@@ -118,8 +120,10 @@ internal sealed class Server
     {
         try { while (!process.WaitForExit(1000)) { } } catch (InvalidOperationException) { }
         if (!Twin.On) { reader.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); } else { reader.Join(); }
-        // What PowerShell itself said at its end (it refuses unsigned scripts) is read before the end is told.
-        errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000);
+        // A server that never gave its address: what PowerShell itself said (it refuses unsigned scripts) is read before the
+        // end is told. After an address the error lines only go to the details, which their own reader fills, and the error
+        // pipe can be held open like the other one: the end does not wait for them.
+        if (!addressGiven) { errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); }
         ended = true;
         events.Enqueue(new ServerEvent(LineKind.Exit, "", null, generation));
         wake();
