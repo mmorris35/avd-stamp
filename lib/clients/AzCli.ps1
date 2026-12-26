@@ -10,21 +10,27 @@ Set-StrictMode -Version Latest
 function Resolve-AzCliStart {
     # What to start for one az call, without a shell. On Linux and macOS `az` is a script started directly. On Windows `az`
     # is az.cmd, and starting a .cmd runs cmd.exe, which re-parses & | and quotes inside an argument; so on Windows the CLI's
-    # own Python entry point is started instead, with the same arguments az.cmd passes it (az.cmd is one line:
+    # own Python entry point is started instead, with the same arguments az.cmd passes it (az.cmd's one working line:
     # "%~dp0\..\python.exe" -IBm azure.cli %*). The python path comes from az.cmd's own location and its content is checked,
-    # so a CLI laid out differently refuses by name instead of guessing.
+    # so a CLI laid out differently refuses by name instead of guessing. Which az.cmd: the one function for every verb
+    # (lib/clients/Tools.ps1 Get-StampToolPath: the values file, the stamp's own folder, PATH).
+    # az.cmd also says how the CLI was installed (SET AZ_INSTALLER=MSI in the installer's copy, =ZIP in the archive's, read
+    # in both on 2026-12-25); the same word is set here, taken from the file that was found, never assumed.
     param([string] $AzCmdPath, [bool] $OnWindows = [bool] $IsWindows)
     if (-not $OnWindows) { return [pscustomobject]@{ file = 'az'; prefix = @(); env = @{} } }
     if (-not $AzCmdPath) {
-        $cmd = @(Get-Command -Name 'az.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
-        if ($cmd.Count -lt 1) { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI (az.cmd) was not found on PATH. Install it, then run stamp signin") }
-        $AzCmdPath = [string] $cmd[0].Source
+        $AzCmdPath = [string] (Get-StampToolPath -Name 'az').path
+        if (-not $AzCmdPath) { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI (az.cmd) was found neither in the stamp's own folder nor on PATH. Get it with stamp tools -Get (the page's Get them), then run stamp signin") }
     }
     $text = Get-Content -LiteralPath $AzCmdPath -Raw -ErrorAction Stop
     if ($text -notmatch '\\\.\.\\python\.exe"?\s+-IBm\s+azure\.cli') { throw (New-Refusal 'az-cli-layout' "refused: $AzCmdPath does not start ..\python.exe -IBm azure.cli as expected, so the CLI's entry point can't be resolved safely") }
     $python = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($AzCmdPath), '..', 'python.exe'))
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw (New-Refusal 'az-cli-layout' "refused: the Azure CLI's python ($python) next to $AzCmdPath is missing") }
-    return [pscustomobject]@{ file = $python; prefix = @('-IBm', 'azure.cli'); env = @{ AZ_INSTALLER = 'MSI' } }
+    $rule = (Get-LiveClientRules).operator.az_installer
+    $env0 = @{}
+    $installer = [regex]::Match($text, [string] $rule.pattern)
+    if ($installer.Success) { $env0[[string] $rule.variable] = [string] $installer.Groups[1].Value }
+    return [pscustomobject]@{ file = $python; prefix = @('-IBm', 'azure.cli'); env = $env0 }
 }
 
 function Get-StampAzureFolder {
@@ -66,7 +72,7 @@ function Invoke-AzCliProcess {
     param([Parameter(Mandatory)][string[]] $Arguments)
     $psi = New-AzProcessStartInfo -Start (Resolve-AzCliStart) -Arguments $Arguments
     try { $proc = [System.Diagnostics.Process]::Start($psi) }
-    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). Install it, then run stamp signin") }
+    catch [System.ComponentModel.Win32Exception] { throw (New-Refusal 'az-cli-missing' "refused: the Azure CLI ('az') was not found on PATH ($($_.Exception.Message)). Get it with stamp tools -Get where that works (the page's Get them), or install it; then run stamp signin") }
     $errTask = $proc.StandardError.ReadToEndAsync()
     $out = $proc.StandardOutput.ReadToEnd()
     $proc.WaitForExit()

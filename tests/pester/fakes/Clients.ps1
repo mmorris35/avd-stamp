@@ -749,7 +749,25 @@ function New-FakeClients {
     # stamp new-version: the tag the fake state holds (none: nothing is known); every question is recorded.
     $releases = [pscustomobject]@{ kind = 'fake'; name = 'Releases' }
     $releases | Add-Member ScriptMethod LatestTag { $s = Read-FakeState; $s.calls += @('GET latest release'); Save-FakeState $s; return [string] $(if ($s.ContainsKey('latest_release_tag')) { $s.latest_release_tag } else { '' }) }
-    return @{ releases = $releases; apps = $apps; msi = $msi; graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
+    # stamp tools on the fakes: the practice world needs no Terraform and no Azure CLI, so both are there and right unless the
+    # fake state says otherwise (tools_missing: names). Get() fetches nothing: it only takes the name off that list.
+    $tools = [pscustomobject]@{ kind = 'fake'; name = 'Tools' }
+    $tools | Add-Member ScriptMethod Where { return '' }
+    $tools | Add-Member ScriptMethod Status {
+        $s = Read-FakeState
+        $gone = @($(if ($s.ContainsKey('tools_missing')) { $s.tools_missing } else { @() }))
+        return @(foreach ($n in @(Get-StampToolNames)) { $row = Get-StampToolRow -Name $n; $there = ($n -notin $gone); [ordered]@{ name = $n; label = [string] $row.label; version = [string] $row.version; state = $(if ($there) { 'right' } else { 'missing' }); found = $(if ($there) { [string] $row.version } else { '' }); source = $(if ($there) { 'own' } else { '' }); path = $(if ($there) { "fake-$n" } else { $null }); needed = (-not $there) } })
+    }
+    $tools | Add-Member ScriptMethod Get {
+        param([string] $Name, [scriptblock] $OnStep)
+        $s = Read-FakeState
+        $s.calls += @("GET tool $Name")
+        $s['tools_missing'] = @(@($(if ($s.ContainsKey('tools_missing')) { $s.tools_missing } else { @() })) | Where-Object { $_ -ne $Name })
+        Save-FakeState $s
+        if ($OnStep) { & $OnStep 'fetch' 100 $Name }
+        return 'fetched'
+    }
+    return @{ tools = $tools; releases = $releases; apps = $apps; msi = $msi; graph = $graph; operator = $operator; storage = $storage; network = $network; terraform = $terraform; arm = $arm; bootstrap = $bootstrap; signer = $signer; clock = $clock; launcher = $launcher }
 }
 
 function Get-FakeStampClientId { return '0c0c0c0c-0000-4000-8000-00000000000c' }

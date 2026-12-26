@@ -52,6 +52,11 @@
         "given": "AZURE_CONFIG_DIR is set, so this sign-in and its subscription went into that folder, not into the stamp's own"
       }
     },
+    "az_installer": {
+      "comment": "az.cmd says how the CLI was installed in one line, SET AZ_INSTALLER=<word> (MSI in the installer's copy, ZIP in the archive's that stamp tools -Get fetches; both read on 2026-12-25), and the CLI puts that word into its user agent. lib/clients/AzCli.ps1 starts python itself, so it reads the word from the az.cmd it found and sets the same; a file without the line sets none.",
+      "variable": "AZ_INSTALLER",
+      "pattern": "(?im)^\\s*SET\\s+AZ_INSTALLER=([A-Za-z0-9_]{1,16})\\s*$"
+    },
     "signin": {
       "comment": "stamp signin: the ONE place the stamp starts a sign-in. az login for the values file's tenant, in the browser; then the values file's subscription is selected; then the account guard. {tenant_id} and {subscription_id} are the values file's GUIDs (checked as GUIDs before use). az's own output names the account and its subscriptions, so it is dropped: only the exit code is read. environment: set for the two az processes only. core.login_experience_v2=off switches off the CLI's interactive subscription selector, which would wait for a key press; the environment form of a config key is AZURE_{SECTION}_{NAME}.",
       "learn": "https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively ('If you want to disable the subscription selector feature, set the core.login_experience_v2 configuration property to off'; az login --tenant) and https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration#cli-configuration-values-and-environment-variables (AZURE_{section}_{name})",
@@ -69,12 +74,13 @@
     "token_fields": { "access_token": "accessToken", "expires_on_epoch": "expires_on" }
   },
   "http": {
-    "comment": "One transport for every REST call (lib/clients/Http.ps1). retry: Graph throttling Learn says wait the Retry-After seconds and retry; ARM and blob return the same header. Only the listed status codes are retried, at most max_attempts times, and a Retry-After above max_wait_seconds is a named refusal (throttled), never a silent long sleep. A response without Retry-After waits default_wait_seconds. paging: every @odata.nextLink / nextLink is followed to the end; more pages than max_pages or more rows than max_items is the named refusal paging-cap, never a partial list read as complete. A next link is followed only when its parsed scheme, host and port equal the first page's (paging-link otherwise). redirects: never followed (AllowAutoRedirect off); any 3xx answer, on the token path or the egress path, is the named refusal redirected. timeout_seconds is the shared client's timeout for Graph, ARM and blob calls; the egress GETs use egress.timeout_seconds.",
+    "comment": "One transport for every REST call (lib/clients/Http.ps1). retry: Graph throttling Learn says wait the Retry-After seconds and retry; ARM and blob return the same header. Only the listed status codes are retried, at most max_attempts times, and a Retry-After above max_wait_seconds is a named refusal (throttled), never a silent long sleep. A response without Retry-After waits default_wait_seconds. paging: every @odata.nextLink / nextLink is followed to the end; more pages than max_pages or more rows than max_items is the named refusal paging-cap, never a partial list read as complete. A next link is followed only when its parsed scheme, host and port equal the first page's (paging-link otherwise). redirects: never followed (AllowAutoRedirect off); any 3xx answer, on the token path or the egress path, is the named refusal redirected. timeout_seconds is the shared client's timeout for Graph, ARM and blob calls; the egress GETs use egress.timeout_seconds. A download to a file (Save-LiveFile, stamp tools -Get) is not read as text and has no limit on the whole: timeout_seconds counts until the answer's headers are there, then the caller's time without a byte; file_buffer_bytes is the piece it reads at a time.",
     "retry_learn": "https://learn.microsoft.com/en-us/graph/throttling#best-practices-to-handle-throttling",
     "retry": { "status_codes": [429, 503], "max_attempts": 5, "max_wait_seconds": 60, "default_wait_seconds": 5 },
     "paging_learn": "https://learn.microsoft.com/en-us/graph/paging",
     "paging": { "max_pages": 50, "max_items": 5000 },
     "timeout_seconds": 100,
+    "file_buffer_bytes": 81920,
     "user_agent": "avd-stamp"
   },
   "graph": {

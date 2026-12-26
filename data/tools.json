@@ -1,0 +1,95 @@
+{
+  "comment": "The programs the stamp needs and does not ship (stamp tools, lib/clients/Tools.ps1): the only list. For each: where its version is written down, the address of its archive from its maker, the archive's size in bytes and sha256 for each version this list knows, its licence, and the program inside. Terraform's version is the one data/terraform.json pins (version_from; one owner for the number): a version without a row under archives is refused by name (tools-not-listed), never fetched unchecked. system: the archives are Windows programs for 64-bit Intel or AMD; on any other system stamp tools still says what is there, stamp tools -Get refuses (tools-system) and the page offers no button. folder: under this account's local application data; a tool lies in <folder>/<name>-<version>. Nothing is put on PATH and no administrator is asked. Which one a verb uses (lib/clients/Tools.ps1 Get-StampToolPath, the one function): the full path the values file names under values_key, then the stamp's own folder, then path_name on PATH (path_name_elsewhere on a system that is not Windows: there the CLI is a script named az; on Windows a script of that name lies beside az.cmd and is not the program). other_version: what a copy in another version is worth: 'missing' (Terraform: the stamp runs the pinned version only) or 'enough' (the Azure CLI: one an administrator installed is enough). stall_seconds: a download is given up after this long WITHOUT a byte, however long it takes in all; it is stopped above the size written here. The archive's size and sha256 are checked before anything is unpacked; an entry whose path leads out of the folder refuses the whole archive. The folder gets its name with the waits of data/files.json (waits), the same list the records use: a virus scanner is often still in a fresh folder. Not checked: the files of a tool are checked as one archive when they arrive, not at each start. Read on 2026-12-25: Terraform 1.15.1 from releases.hashicorp.com (terraform_1.15.1_SHA256SUMS); the Azure CLI 2.94.1 ZIP from azcliprod.blob.core.windows.net, 13,498 entries, 290,144,713 bytes unpacked; its bin\\az.cmd sets AZ_INSTALLER=ZIP and starts ..\\python.exe -IBm azure.cli. Learn calls the ZIP a preview.",
+  "schema_version": 1,
+  "system": { "os": "windows", "architecture": "X64" },
+  "folder": ["avd-stamp", "tools"],
+  "stall_seconds": 60,
+  "progress_step_percent": 2,
+  "work_prefix": ".get-",
+  "lock_ending": ".lock",
+  "archive_name": "archive.zip",
+  "unpacked_name": "unpacked",
+  "tools": {
+    "terraform": {
+      "label": "Terraform",
+      "from": "HashiCorp",
+      "licence": "Business Source License 1.1",
+      "learn": "https://developer.hashicorp.com/terraform/install",
+      "version_from": { "data": "terraform", "path": ["cli", "version"] },
+      "address": "https://releases.hashicorp.com/terraform/{version}/terraform_{version}_windows_amd64.zip",
+      "archives": {
+        "1.15.1": { "size": 35595273, "sha256": "3890c08de67ebef2a3f8948b8b0afe53e28ed2f4eb84d1d2246f5b61d8ebd393" }
+      },
+      "program": ["terraform.exe"],
+      "values_key_from": { "data": "terraform", "path": ["cli", "binary_values_key"] },
+      "path_name_from": { "data": "terraform", "path": ["cli", "binary_name"] },
+      "other_version": "missing",
+      "missing_refusal": "terraform-missing"
+    },
+    "az": {
+      "label": "Azure CLI",
+      "from": "Microsoft",
+      "licence": "MIT License",
+      "learn": "https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows (ZIP package, preview)",
+      "version": "2.94.1",
+      "address": "https://azcliprod.blob.core.windows.net/zip/azure-cli-{version}-x64.zip",
+      "archives": {
+        "2.94.1": { "size": 92962713, "sha256": "105baec398c3d4026aefca78642d9023d2cd9973c1735986f729131742bddf62" }
+      },
+      "program": ["bin", "az.cmd"],
+      "values_key": "az_path",
+      "path_name": "az.cmd",
+      "path_name_elsewhere": "az",
+      "other_version": "enough",
+      "missing_refusal": "az-cli-missing",
+      "version_arguments": ["version", "--output", "json"],
+      "version_field": "azure-cli"
+    }
+  },
+  "states": { "right": "right", "other": "other-version", "missing": "missing" },
+  "sources": { "values": "values", "own": "own", "path": "path" },
+  "progress": {
+    "comment": "The progress events of stamp tools -Get (kind stage, data/terraform.json progress): id is one of these, with tool = the tool's name and, while it is fetched, percent.",
+    "fetch": "tools fetch",
+    "check": "tools check",
+    "unpack": "tools unpack"
+  },
+  "download_refusals": {
+    "comment": "What the one transport's refusals mean for a download. no_connection: no answer at all (tools-no-connection). blocked: an answer that is not the maker's, from a proxy that refuses, asks for a sign-in or sends the request elsewhere (tools-download-blocked). Every other refusal keeps its own name.",
+    "no_connection": ["request-failed"],
+    "blocked": ["forbidden", "unauthorized", "http-407", "redirected"]
+  },
+  "lines": {
+    "right": "tools: {label} {version} is there ({where}): {path}",
+    "other": "tools: {label} is there in another version ({found}, not {version}; {where}): {path}",
+    "other_enough": "tools: {label} is there in another version ({found}; this list names {version}; {where}), and that is enough: {path}",
+    "unread": "tools: {label} is there ({where}), and it did not say which version it is: {path}",
+    "missing": "tools: {label} {version} is missing",
+    "missing_named": "tools: {label} is missing: the values file names a file that is not there ({key}). Correct that line or take it out",
+    "where": { "values": "the values file names it", "own": "the stamp's own folder", "path": "on PATH" },
+    "values_wins": "tools: the values file names a {label} ({key}), and that one is used whatever is fetched. Take the line out of the values file to use the stamp's own",
+    "fetching": "tools: fetching {label} {version} from {host} ({size} bytes, {licence})",
+    "fetched": "tools: {label} {version} is in {path}",
+    "there": "tools: {label} {version} is there already; nothing was fetched",
+    "nothing": "tools: nothing is missing; nothing was fetched",
+    "says_other": "it says it is {found}",
+    "ended_with": "it ended with code {exit}",
+    "says_nothing": "it did not say its version",
+    "delete_by_hand": "WARNING: {path} could not be deleted ({error}). Delete it yourself: Stamp uses what lies there before anything on PATH",
+    "get_hint": "tools: stamp tools -Get fetches what is missing, from its maker, into the stamp's own folder",
+    "elsewhere": "tools: this list holds Windows programs for 64-bit Intel or AMD only. On this system, install what is missing yourself and put it on PATH"
+  },
+  "refusals": {
+    "tools-system": "refused: stamp tools -Get fetches Windows programs for 64-bit Intel or AMD, and this is another system. Nothing was fetched. Install Terraform and the Azure CLI yourself and put them on PATH",
+    "tools-not-listed": "refused: data/tools.json has no size and sha256 for {label} {version}, so it is not fetched. Nothing was fetched",
+    "tools-get-running": "refused: another stamp tools -Get is fetching {label} right now ({path}). Wait for it to finish",
+    "tools-size": "refused: the archive of {label} {version} has {got} bytes, not the {size} this list names. It was deleted and nothing was unpacked. Try again; if it stays, the file at {host} is not the one this version of Stamp knows",
+    "tools-sha256": "refused: the archive of {label} {version} is not the file this list names (its sha256 is another). It was deleted and nothing was unpacked. Try again; if it stays, do not use the file at {host}: report it",
+    "tools-archive-path": "refused: the archive of {label} {version} holds a path that leads out of its folder. It was deleted and nothing of it was kept",
+    "tools-archive-layout": "refused: the archive of {label} {version} does not hold {program}. It was deleted and nothing of it was kept",
+    "tools-folder-held": "refused: {label} {version} was fetched and checked, and its folder could not get its name ({error}). Another program holds a file in it open, often a virus scanner. Nothing was kept. Try again in a moment",
+    "tools-no-connection": "refused: {host} could not be reached, so {label} was not fetched. Look at the network. On a work PC a proxy may stand in between: ask your administrator to allow {host}, or to install {label} {version} for you; one on PATH is enough",
+    "tools-download-blocked": "refused: something between this PC and {host} answered instead of it ({reason}), so {label} was not fetched. Ask your administrator to allow {host}, or to install {label} {version} for you; one on PATH is enough",
+    "tools-program-blocked": "refused: {label} {version} was fetched and checked, but it does not run from {path} ({error}). It was taken away again, so that one on PATH is used. A rule against programs in a person's own folder does that. Ask your administrator to allow that folder, or to install {label} {version} for you"
+  }
+}

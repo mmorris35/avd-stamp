@@ -105,6 +105,19 @@
     u.appendChild(b);
   }
 
+  function drawTools() {
+    // The line about missing programs, what would be fetched, and its one button: all from the server (data/ui.json tools).
+    var t = $('tools');
+    if (!changed('tools', S.tools)) { return; }
+    t.replaceChildren();
+    t.hidden = !S.tools;
+    if (!S.tools) { return; }
+    t.appendChild(el('span', '', S.tools.line + ' '));
+    if (S.tools.button) { var b = button(S.tools.button.label, '', function () { act(S.tools.button); }); b.id = 'gettools'; t.appendChild(forAction(b, S.tools.button.action)); }
+    S.tools.items.forEach(function (line) { t.appendChild(el('p', '', line)); });
+    if (S.tools.note) { t.appendChild(el('p', '', S.tools.note)); }
+  }
+
   function drawProblem() {
     var p = $('problem');
     if (!changed('problem', S.problem)) { return; }
@@ -366,7 +379,7 @@
     // stays on the screen they chose, and the main button says where to go next.
     if (S.state !== lastState) { if (S.screen && (lastState === null || S.running)) { screen = S.screen; } lastState = S.state; }
     if (!screen) { screen = S.screen || S.screens[0].id; }
-    drawTop(); drawUpdate(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); placeConfirm(); drawLog();
+    drawTop(); drawUpdate(); drawTools(); drawProblem(); drawConfirm(); drawNav(); drawScreen(); placeConfirm(); drawLog();
   }
 
   function timedRead() {

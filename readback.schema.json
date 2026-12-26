@@ -48,7 +48,8 @@
         "app",
         "key",
         "new-version",
-        "move-user"
+        "move-user",
+        "tools"
       ]
     },
     "clients": {
@@ -438,6 +439,36 @@
           "properties": {
             "ready": { "type": "boolean" },
             "reasons": { "type": "array", "items": { "type": "string", "maxLength": 200 } }
+          }
+        }
+      }
+    },
+    "tools": {
+      "description": "stamp tools only: what is there of each program the stamp needs and does not ship (data/tools.json). Names of this list, state and source words only: never a path. get_offered: whether this system is one stamp tools -Get has programs for.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["get_offered", "rows"],
+      "properties": {
+        "get_offered": { "type": "boolean" },
+        "rows": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "state", "source", "needed"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z0-9-]{1,32}$" },
+              "state": { "enum": ["right", "other-version", "missing"] },
+              "source": { "enum": ["values", "own", "path", ""] },
+              "needed": { "type": "boolean" },
+              "values_key": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
+              "label": { "type": "string", "maxLength": 40 },
+              "version": { "type": "string", "pattern": "^[0-9]{1,5}(\\.[0-9]{1,5}){1,3}$" },
+              "from": { "type": "string", "maxLength": 40 },
+              "licence": { "type": "string", "maxLength": 60 },
+              "size": { "type": "integer", "minimum": 0 }
+            }
           }
         }
       }

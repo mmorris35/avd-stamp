@@ -98,15 +98,90 @@ function Invoke-LiveHttpTransport {
         } elseif ($null -ne $Request.body -and $Request.method -ne 'GET') {
             $msg.Content = [System.Net.Http.StringContent]::new([string] $Request.body, [System.Text.Encoding]::UTF8, [string] $Request.content_type)
         }
-        $response = $client.SendAsync($msg, $cts.Token).GetAwaiter().GetResult()
+        $toFile = Get-LiveField $Request 'to_file'
+        if ($null -ne $toFile) {
+            # Save-LiveFile: the answer's headers first, then the body straight to the disk. The client's timeout counts only
+            # until the headers are there (HttpCompletionOption.ResponseHeadersRead: https://learn.microsoft.com/dotnet/api/system.net.http.httpclient.timeout);
+            # from then on the limit is the time without a byte, started again before every read.
+            $cts.CancelAfter([timespan]::FromSeconds([int] $toFile.stall_seconds))
+            $response = $client.SendAsync($msg, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+        } else { $response = $client.SendAsync($msg, $cts.Token).GetAwaiter().GetResult() }
         try {
             $headers = @{}
             foreach ($h in $response.Headers) { $headers[[string] $h.Key] = [string] (@($h.Value) | Select-Object -First 1) }
             foreach ($h in $response.Content.Headers) { $headers[[string] $h.Key] = [string] (@($h.Value) | Select-Object -First 1) }
+            if ($null -ne $toFile) {
+                # Only a good answer is written; any other status goes back without its body (it is somebody else's text).
+                $file = $null
+                if ([int] $response.StatusCode -ge 200 -and [int] $response.StatusCode -lt 300) { $file = Copy-LiveResponseToFile -Response $response -ToFile $toFile -Cancel $cts }
+                return [ordered]@{ status = [int] $response.StatusCode; headers = $headers; body = ''; file = $file }
+            }
             $body = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
             return [ordered]@{ status = [int] $response.StatusCode; headers = $headers; body = $body }
         } finally { $response.Dispose() }
     } finally { $msg.Dispose(); $cts.Dispose() }
+}
+
+function Copy-LiveResponseToFile {
+    # The body of one answer into a new file, as it comes. It counts the bytes and stops above max_bytes (nothing past the
+    # limit is written); it gives up after stall_seconds without a byte, however long the whole takes; a connection that
+    # breaks is said, not thrown. Returns @{ bytes; stopped }: stopped is '' (the body ended), 'too-large', 'stalled' or
+    # 'broken'. on_bytes, when given, is called with the count after each piece; an error in it never reaches the download.
+    param([Parameter(Mandatory)] $Response, [Parameter(Mandatory)] $ToFile, [Parameter(Mandatory)][System.Threading.CancellationTokenSource] $Cancel)
+    $max = [long] $ToFile.max_bytes
+    $stall = [timespan]::FromSeconds([int] $ToFile.stall_seconds)
+    $onBytes = Get-LiveField $ToFile 'on_bytes'
+    $total = [long] 0
+    $stopped = ''
+    $out = [System.IO.File]::Open([string] $ToFile.path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+        try {
+            $Cancel.CancelAfter($stall)
+            $stream = $Response.Content.ReadAsStreamAsync($Cancel.Token).GetAwaiter().GetResult()
+            $buffer = [byte[]]::new([int] (Get-LiveClientRules).http.file_buffer_bytes)
+            while ($true) {
+                $Cancel.CancelAfter($stall)   # the limit is a time without progress, not a total
+                $n = $stream.ReadAsync($buffer, 0, $buffer.Length, $Cancel.Token).GetAwaiter().GetResult()
+                if ($n -le 0) { break }
+                $total += $n
+                if ($total -gt $max) { $stopped = 'too-large'; break }
+                $out.Write($buffer, 0, $n)
+                if ($null -ne $onBytes) { try { & $onBytes $total } catch { Write-Debug "progress handler: $($_.Exception.Message)" } }
+            }
+        } catch {
+            $ex = $_.Exception
+            while ($null -ne $ex.InnerException -and $ex -isnot [System.OperationCanceledException]) { $ex = $ex.InnerException }
+            if ($ex -is [System.OperationCanceledException]) { $stopped = 'stalled' }
+            elseif ($ex -is [System.IO.IOException] -or $ex -is [System.Net.Http.HttpRequestException] -or $ex -is [System.Net.Sockets.SocketException]) { $stopped = 'broken' }
+            else { throw }
+        }
+        $out.Flush($true)
+    } finally { $out.Dispose() }
+    return [ordered]@{ bytes = $total; stopped = $stopped }
+}
+
+function Save-LiveFile {
+    <#
+      .SYNOPSIS
+      One GET straight to a NEW file, through the one transport (Send-LiveRequest: the same redirect refusal, the same retry
+      rule, the same named refusals for a status that is not 2xx). The body is never held in memory or read as text.
+      -MaxBytes: above it the download is stopped (download-too-large). -StallSeconds: given up after that long without a
+      byte (download-stalled); there is no limit on the whole. A connection that breaks is download-broken. Returns the
+      number of bytes written. The file is the caller's: on a refusal the caller deletes what is there.
+    #>
+    param([Parameter(Mandatory)] $Client, [Parameter(Mandatory)] $Request, [Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][long] $MaxBytes, [Parameter(Mandatory)][int] $StallSeconds, [scriptblock] $OnBytes)
+    if ([string] $Request.method -cne 'GET') { throw (New-Refusal 'request-method' "refused: $($Request.what): only a GET is saved to a file") }
+    $Request['to_file'] = [ordered]@{ path = $Path; max_bytes = $MaxBytes; stall_seconds = $StallSeconds; on_bytes = $OnBytes }
+    $response = Send-LiveRequest -Client $Client -Request $Request
+    $file = Get-LiveField $response 'file'
+    if ($null -eq $file) { throw (New-Refusal 'response-shape' "refused: $($Request.what) was not written to a file") }
+    $where = ([string] $Request.url -split '\?')[0]
+    switch ([string] $file.stopped) {
+        'too-large' { throw (New-Refusal 'download-too-large' "refused: $($Request.what) ($where) sent more than the $MaxBytes bytes it may have; the download was stopped") }
+        'stalled' { throw (New-Refusal 'download-stalled' "refused: $($Request.what) ($where) stood still for $StallSeconds seconds after $($file.bytes) bytes; the download was given up") }
+        'broken' { throw (New-Refusal 'download-broken' "refused: $($Request.what) ($where) broke off after $($file.bytes) bytes") }
+    }
+    return [long] $file.bytes
 }
 
 function Assert-LiveNotRedirected {
@@ -186,6 +261,7 @@ function Send-LiveRequest {
         if ($null -ne $token) { $headers['Authorization'] = "Bearer $token" }
         $wire = [ordered]@{ method = $Request.method; url = $Request.url; headers = $headers; body = $Request.body; content_type = $Request.content_type; what = $Request.what }
         if ($Request.Contains('bytes')) { $wire['bytes'] = $Request.bytes }
+        if ($Request.Contains('to_file')) { $wire['to_file'] = $Request.to_file }   # Save-LiveFile: the body goes to this file
         $token = $null
         try { $response = & $Client.Transport $wire }
         catch { throw (New-Refusal 'request-failed' "refused: $($Request.what) ($($Request.method) $(($Request.url -split '\?')[0])) could not be sent: $($_.Exception.GetType().Name)") }

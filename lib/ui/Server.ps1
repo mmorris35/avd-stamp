@@ -50,7 +50,7 @@ function New-UiSession {
         values_path = (Resolve-Path -LiteralPath $ValuesPath).Path; repo = $RepoRoot; state_dir = $stateDir; state_dir_given = [string] $values['state_dir']; run_dir = (Join-Path $stateDir 'ui')
         practice = [bool] $Practice; port = $port; host = "127.0.0.1:$port"; origin = "http://127.0.0.1:$port"
         token = $null; cookie = $null; run = $null; run_count = 0; log = [System.Collections.Generic.List[string]]::new()
-        signin = 'unknown'; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
+        signin = 'unknown'; tools = $null; tools_clock = $null; tools_refused = $false; plan = $null; build = $null; check = $null; card = $null; verify = $null; last = $null; notice = $null; notice_for = ''; removed = $false; account = $null; signed_out = $false; read_once = $false; soon = $null
         record_read = $null   # the last record that could be read: another program may hold the file for a moment
         window = $null; window_clock = $null; window_state = ''; profile_dir = (Join-Path $stateDir 'ui' "window-$PID")
         app = $false; owner_gone = $false; closing = $false; lock = $null
@@ -221,6 +221,40 @@ function Start-UiVersionLook {
     if ($null -ne $seen -and $seen.looked_utc -le $Now.AddMinutes(5) -and ($Now - $seen.looked_utc).TotalHours -lt [double] (Get-StampData 'live-clients').releases.every_hours) { return $false }
     $Session.look_clock = [System.Diagnostics.Stopwatch]::StartNew()
     return ([int] (Start-UiRun -Session $Session -Action ([string] $u.action)).status -eq 202)
+}
+
+function Start-UiToolsLook {
+    # D4: whether Terraform and the Azure CLI are there is a verb's answer like everything else the page shows (R1, R2): the
+    # quiet action data tools.action names (stamp.ps1 tools), started here when nothing else runs, until one has answered.
+    # Not in practice mode, which needs neither. It waits for the page's first read of the desktop, or first_after_seconds.
+    # A look that was refused is an answer too: the next one comes after something the person did, not by itself.
+    # Returns whether it was started.
+    param([Parameter(Mandatory)] $Session)
+    if ($Session.practice -or $null -ne $Session.tools -or $Session.tools_refused -or $Session.owner_gone -or $Session.closing) { return $false }
+    if ($null -ne $Session.run -and -not $Session.run.finished) { return $false }
+    $t = (Get-UiData).tools
+    if (-not $Session.read_once -and $Session.up_clock.Elapsed.TotalSeconds -lt [double] $t.first_after_seconds) { return $false }
+    if ($null -ne $Session.tools_clock -and $Session.tools_clock.Elapsed.TotalSeconds -lt [double] $t.retry_seconds) { return $false }
+    $Session.tools_clock = [System.Diagnostics.Stopwatch]::StartNew()
+    return ([int] (Start-UiRun -Session $Session -Action ([string] $t.action)).status -eq 202)
+}
+
+function Get-UiToolsView {
+    # The line at the top when a program the stamp needs is missing: how many, one button that fetches them, and for each
+    # what is fetched, from whom, how large and under which licence. All of it is what stamp tools wrote into its read-back,
+    # in data's words. A program the values file names is no matter of fetching: it has its own words and no part in the
+    # button. $null when nothing is missing, when no look has answered yet, and in practice mode. No button on a
+    # system the list has no programs for (the read-back's get_offered), and none while something runs.
+    param([Parameter(Mandatory)] $Session, [bool] $Active)
+    if ($Session.practice -or $null -eq $Session.tools) { return $null }
+    $t = (Get-UiData).tools
+    $need = @($Session.tools.rows | Where-Object { [bool] $_['needed'] })
+    if ($need.Count -eq 0) { return $null }
+    $line = [string] $(if ($t.counts.ContainsKey([string] $need.Count)) { $t.counts[[string] $need.Count] } else { ([string] $t.count_other).Replace('{count}', [string] $need.Count) })
+    $offered = [bool] $Session.tools.get_offered
+    $fetch = @($need | Where-Object { [string] $_['source'] -cne 'values' })
+    $items = @(foreach ($r in $need) { ([string] $(if ([string] $r['source'] -ceq 'values') { $t.item_named } elseif ($offered) { $t.item } else { $t.item_plain })).Replace('{label}', [string] $r['label']).Replace('{version}', [string] $r['version']).Replace('{from}', [string] $r['from']).Replace('{licence}', [string] $r['licence']).Replace('{key}', [string] $r['values_key']).Replace('{size}', [string] [math]::Round([double] $r['size'] / 1MB)) })
+    return [ordered]@{ line = $line; items = $items; note = [string] $(if ($offered -or $fetch.Count -eq 0) { '' } else { $t.no_button }); button = $(if ($offered -and $fetch.Count -gt 0 -and -not $Active) { [ordered]@{ label = [string] $t.button; action = [string] $t.get_action } } else { $null }) }
 }
 
 function Open-UiBrowser {
@@ -506,8 +540,16 @@ function Get-UiCardView {
 
 function Get-UiRunTitle {
     # What a run is doing now: its newest step that data desktop.steps has words for, else the action's title.
-    param([Parameter(Mandatory)] $Run)
+    # While tools are fetched: the newest step in data tools.steps, with the tool's name and how far the download is.
+    param([Parameter(Mandatory)] $Run, [AllowNull()] $Tools)
     $steps = (Get-UiData).desktop.steps
+    $toolSteps = (Get-UiData).tools.steps
+    $fetch = @(Read-UiEvents -Path $Run.progress | Where-Object { [string] $_.kind -eq 'stage' -and $toolSteps.ContainsKey([string] $_.id) })
+    if ($fetch.Count -gt 0) {
+        $e = $fetch[-1]
+        $label = [string] (@($(if ($null -ne $Tools) { $Tools.rows }) | Where-Object { [string] $_['name'] -ceq [string] $e['tool'] } | ForEach-Object { $_['label'] }) | Select-Object -First 1)
+        return ([string] $toolSteps[[string] $e.id]).Replace('{label}', $(if ($label) { $label } else { [string] $e['tool'] })).Replace('{percent}', [string] [int] $e['percent'])
+    }
     $seen = @(Read-UiEvents -Path $Run.progress | Where-Object { [string] $_.kind -eq 'stage' -and $steps.ContainsKey([string] $_.id) })
     if ($seen.Count -gt 0) { return [string] $steps[[string] $seen[-1].id] }
     return [string] (Get-UiActions)[[string] $Run.action].title
@@ -544,7 +586,10 @@ function Set-UiFill {
 function Get-UiProblemView {
     # D5: a refusal by its NAME, through data refusals; a name data does not know gets the fixed sentence, the name and
     # "see the log". The stamp's own sentence is never used. An error (not a refusal) gets the error sentence.
-    param([Parameter(Mandatory)] $Last)
+    # A row with get (the three about a missing or wrong Terraform or Azure CLI) leads to the button that fetches them, where
+    # stamp tools has said that this system can (get_offered); everywhere else it stays as it is. When the values file names
+    # that program, the line in the values file is what has to change, and it says so.
+    param([Parameter(Mandatory)] $Last, [AllowNull()] $Tools)
     $d = Get-UiData
     if ([string] $Last.result -eq 'refused' -and $Last.refusal) {
         $name = [string] $Last.refusal
@@ -553,7 +598,11 @@ function Get-UiProblemView {
             $button = $null
             if ($row.ContainsKey('action')) { $button = [ordered]@{ label = [string] $row.label; action = [string] $row.action } }
             elseif ($row.ContainsKey('screen')) { $button = [ordered]@{ label = [string] $row.label; screen = [string] $row.screen } }
-            return [ordered]@{ known = $true; name = $name; message = [string] $row.message; next = [string] $row.next; button = $button }
+            $next = [string] $row.next
+            $named = @($(if ($row.ContainsKey('get') -and $null -ne $Tools) { $Tools.rows }) | Where-Object { [string] $_['name'] -ceq [string] $row.get.tool -and [bool] $_['needed'] -and [string] $_['source'] -ceq 'values' })
+            if ($named.Count -gt 0) { $next = ([string] $d.tools.item_named).Replace('{label}', [string] $named[0]['label']).Replace('{version}', [string] $named[0]['version']).Replace('{key}', [string] $named[0]['values_key']) }
+            elseif ($row.ContainsKey('get') -and $null -ne $Tools -and [bool] $Tools.get_offered) { $next = [string] $row.get.next; $button = [ordered]@{ label = [string] $row.get.label; action = [string] $row.get.action } }
+            return [ordered]@{ known = $true; name = $name; message = [string] $row.message; next = $next; button = $button }
         }
         return [ordered]@{ known = $false; name = $name; message = [string] $d.refusals.unknown.sentence; next = [string] $d.refusals.unknown.next; button = $null }
     }
@@ -593,7 +642,7 @@ function Get-UiState {
     $note = $(if ($calm -and -not $active) { [string] $d.refusals.known[[string] $Session.last.refusal].message } elseif ($state.ContainsKey('note')) { [string] $(if ($enforced) { $d.notes.enforced } else { $d.notes.test_mode }) } else { '' })
     $problem = $null
     $button = $state.button
-    if ($key -eq 'problem') { $problem = Get-UiProblemView -Last $Session.last; $button = $problem.button }
+    if ($key -eq 'problem') { $problem = Get-UiProblemView -Last $Session.last -Tools $Session.tools; $button = $problem.button }
 
     $confirm = $null
     if ($pending) {
@@ -642,10 +691,11 @@ function Get-UiState {
         screen    = $state.screen
         button    = $button
         problem   = $problem
-        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = $(if ($pending) { [string] $(if ($d.confirm.waiting_for.ContainsKey($pending)) { $d.confirm.waiting_for[$pending] } else { $d.confirm.waiting }) } else { Get-UiRunTitle -Run $run }); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
+        running   = $(if ($active) { [ordered]@{ action = [string] $run.action; title = $(if ($pending) { [string] $(if ($d.confirm.waiting_for.ContainsKey($pending)) { $d.confirm.waiting_for[$pending] } else { $d.confirm.waiting }) } else { Get-UiRunTitle -Run $run -Tools $Session.tools }); time = (Format-UiTime $run.clock.Elapsed.TotalSeconds) } } else { $null })
         confirm   = $confirm
         notice    = $Session.notice
         update    = (Get-UiNewVersion -Session $Session)
+        tools     = (Get-UiToolsView -Session $Session -Active $active)
         signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $(if ($Session.signed_out) { $d.signin.signed_out } else { $signin.text }); tone = [string] $(if ($Session.signed_out) { 'info' } else { $signin.tone }); shared = [string] $(if ($null -ne $Session.account -and $Session.account.shared_folder) { $d.signin.shared } else { '' }) }
         plan      = (Get-UiPlanView -Session $Session)
         build     = $build
@@ -792,6 +842,7 @@ function Complete-UiRun {
     if ($result -eq 'ok' -and [string] $Run.verb -ceq 'signout') { $Session.signed_out = $true }
     if ([string] $Run.view -ceq 'card') { $Session.read_once = $true }   # asked once, whatever came back: without the Azure CLI it would be asked for ever
     if ([string] $Run.view -in 'card', 'build' -and -not $Run.quiet -or $a.ContainsKey('soon')) { $Session.soon = [System.Diagnostics.Stopwatch]::StartNew() }
+    if (-not $Run.quiet) { $Session.tools_refused = $false }
     switch ([string] $Run.view) {
         'plan' {
             $Session.plan = $null
@@ -810,6 +861,7 @@ function Complete-UiRun {
             if ($result -eq 'ok') { $Session.plan = $null; $Session.check = $null; if ($Run.build_kind -eq 'remove') { $Session.verify = $null } }
         }
         'check' { if ($null -ne $readback) { $Session.check = Get-UiCheckView -Readback $readback } }
+        'tools' { if ($null -ne $readback -and $readback.ContainsKey('tools') -and $null -ne $readback.tools) { $Session.tools = $readback.tools } elseif ($result -eq 'refused') { $Session.tools_refused = $true } }   # what stamp tools said is there
         'card' {
             if ($null -ne $readback) { $card = Get-UiCardView -Readback $readback; if ($null -ne $card) { $Session.card = $card } }
             if ($result -eq 'ok' -and $d.desktop.opened.ContainsKey([string] $Run.action)) { $Session.notice = [string] $(if ($Session.practice -and $d.desktop.opened_practice.ContainsKey([string] $Run.action)) { $d.desktop.opened_practice[[string] $Run.action] } else { $d.desktop.opened[[string] $Run.action] }); $Session.notice_for = Get-UiCardWord -Card $Session.card }
@@ -1091,6 +1143,7 @@ function Start-UiServer {
             if ($asks -and $asks -cne $asked) { Write-UiAppLine -Session $Session -Name 'question' -Value ([ordered]@{ sentence = [string] $d.app.question }) }
             $asked = $asks
             if (($Session.owner_gone -or $Session.closing) -and ($null -eq $Session.run -or $Session.run.finished)) { break }
+            $null = Start-UiToolsLook -Session $Session
             $null = Start-UiVersionLook -Session $Session
             switch (Get-UiWindowNews -Session $Session) {
                 'arrived' { & $say ([string] $d.messages.window_opened) }

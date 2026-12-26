@@ -28,6 +28,7 @@
     "live-seam": "what the check of the live clients expects",
     "module-literals": "the fixed values that stay in the modules, compared value by value by a test of their own",
     "settings-review": "the review itself",
+    "tools": "which Terraform and Azure CLI are fetched, from where and with which sha256, and the words of stamp tools; nothing of it is a setting of the tenant or the desktop",
     "terraform": "the versions, folders and arguments Terraform is started with, and that its state is read with the Entra sign-in (use_azuread_auth); the storage account refuses shared keys, so another value would only fail",
     "ui": "the page's words, order and buttons",
     "version": "the version of this stamp",
