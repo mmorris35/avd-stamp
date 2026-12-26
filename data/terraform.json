@@ -132,7 +132,7 @@
     "learn": "https://developer.hashicorp.com/terraform/cli/commands/apply",
     "kinds": ["stage", "resource", "confirm", "account", "end"],
     "states": ["started", "working", "done", "failed", "in", "wrong", "out"],
-    "optional_fields": ["action", "run", "reason", "user", "tenant", "desktop_user", "shared_folder"],
+    "optional_fields": ["action", "run", "reason", "user", "tenant", "desktop_user", "shared_folder", "fill", "note"],
     "stage_kind": "stage",
     "workstation_stage": "workstation",
     "resource_kind": "resource",

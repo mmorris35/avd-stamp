@@ -520,3 +520,42 @@ Describe 'J9: plan and apply with an empty vm_device_ids pass (the list is optio
         (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
     }
 }
+
+Describe 'enforce: a rule that is on but still leaves platforms out is no enforced rule' {
+    BeforeAll { $script:w = Initialize-StampedWorld }
+    It 'twin: the state is changed and the platforms are not: ca-enable-readback, and Security Defaults stays on' {
+        Edit-FakeState { param($s) $s.ca_platforms_stay = $true }
+        $r = Invoke-Stamp -Verb enforce -Values $w.values -Typed $EnforceTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'ca-enable-readback'
+        $r.output | Should -Match '1 of \d+ stamped policies are on but do not read back with the platforms in data'
+        (Read-FakeState).singletons[$SdUrl].isEnabled | Should -BeTrue
+    }
+}
+
+Describe 'a sign-in rule that somebody switched off by hand' {
+    BeforeAll { $script:w = Initialize-StampedWorld }
+    It 'the plan and the build say so, the build goes through, and the rule is in test mode again without phones and Macs' {
+        $name = "stamp: $((Get-StampData 'ca-templates').templates.'compliant-device'.display_name)"
+        Edit-FakeState { param($s) foreach ($p in $s.ca_policies) { if ($p.displayName -ceq $name) { $p.state = 'disabled'; $p.conditions.platforms = $null } } }
+        $line = [regex]::Escape("switched off by hand: '$name'. A build puts it back into test mode")
+        $p = Invoke-Stamp -Verb plan -Values $w.values
+        $p.exit | Should -Be 0 -Because $p.output
+        $p.output | Should -Match $line
+        $record = Get-ChildItem -LiteralPath (Join-Path $w.state 'plans') -Filter 'plan-*.json' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+        @((Get-Content -LiteralPath $record.FullName -Raw | ConvertFrom-Json).notes)[0] | Should -Match $line -Because 'the page shows the notes with the plan'
+        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
+        $a.exit | Should -Be 0 -Because $a.output
+        $a.output | Should -Match $line
+        $rule = @((Read-FakeState).ca_policies | Where-Object { $_.displayName -ceq $name })[0]
+        $rule.state | Should -Be 'enabledForReportingButNotEnforced'
+        @($rule.conditions.platforms.excludePlatforms | Sort-Object) | Should -Be @('android', 'iOS', 'macOS')
+    }
+    It 'twin: beside it one rule is on: refused as before, and only that one is named as the reason' {
+        Edit-FakeState { param($s) $mine = @($s.ca_policies | Where-Object { ([string] $_.displayName).StartsWith('stamp: ') }); $mine[0].state = 'disabled'; $mine[1].state = 'enabled' }
+        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'apply-would-revert-ca'
+        $r.output | Should -Match '1 stamped Conditional Access policy is not report-only'
+    }
+}

@@ -73,15 +73,23 @@ function Edit-FakeState {
     Save-FakeState $s
 }
 
+function Remove-FakeDevicesNamed {
+    # Takes the devices with a name, and their group memberships, out of a fake state. Returns their object ids.
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][string] $Name)
+    $ids = @($State.devices | Where-Object { $_.displayName -eq $Name } | ForEach-Object { [string] $_.id })
+    $State.devices = @($State.devices | Where-Object { [string] $_.id -notin $ids })
+    foreach ($g in $State.groups) { $g.members = @($g.members | Where-Object { [string] $_ -notin $ids }) }
+    return $ids
+}
+
 function Remove-FakeLeftoverDevice {
     # The operator's step between an undo and the next stamp (C2): the deleted VM's Entra device, which the fake Destroy leaves
-    # as the service does, is deleted by hand. Returns how many were removed.
+    # as the service does, is deleted by hand. Its group memberships go with it, as in Entra. Returns how many were removed.
     $name = [string] (Get-StampData 'avd').session_host.vm_name
     $s = Read-FakeState
-    $gone = @($s.devices | Where-Object { $_.displayName -eq $name }).Count
-    $s.devices = @($s.devices | Where-Object { $_.displayName -ne $name })
+    $gone = @(Remove-FakeDevicesNamed -State $s -Name $name)
     Save-FakeState $s
-    return $gone
+    return $gone.Count
 }
 
 function Invoke-Stamp {

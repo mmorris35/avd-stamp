@@ -27,9 +27,9 @@ function Invoke-Undo {
     $protection = Get-ProtectionRemaining -Graph $graph -Storage $Clients.storage -Account $Account -Readback $Readback
     if (-not $protection.mfa_remains) {
         Write-StampLog 'undo would leave this tenant with neither Conditional Access MFA nor Security Defaults: the extra phrase is required'
-        Confirm-TypedPhrase -Name ([string] $gates.undo.protection.no_mfa_phrase) -Reader $Reader | Out-Null
+        Confirm-TypedPhrase -Name ([string] $gates.undo.protection.no_mfa_phrase) -Reader $Reader -Note ([string] $protection.changes_line) | Out-Null
     }
-    Confirm-TypedPhrase -Name 'undo' -Reader $Reader | Out-Null
+    Confirm-TypedPhrase -Name 'undo' -Reader $Reader -Note ([string] $protection.changes_line) | Out-Null
     # J10b N2 / 1b: what undo never touches, said before anything changes: break-glass, the stamp-admin and device groups, the
     # state resource group and account (none is in Terraform state; the destroy stages name module targets only).
     Write-StampLog "undo: never touched: break-glass group and accounts; stamp-admin and device groups; the stamp's resource group itself (emptied, not deleted); state resource group '$(Get-RequiredValue -V $V -Key ([string] (Get-StampData 'bootstrap').state.values_keys.resource_group))' and account '$Account'"

@@ -284,13 +284,15 @@ Describe 'A: the VM in its group, and its policies on it' {
         @(Get-CallsSince $n | Where-Object { $_ -like 'POST *' }).Count | Should -Be 0
         @(Get-DeviceGroupMembers).Count | Should -Be 0
     }
-    It 'A3: the group already has another member: it is counted and logged, and never removed' {
-        $w = New-TestWorld
+    It 'A3: another member came into the group after the build: refused by name before the first write, and never removed' {
+        $w = New-StampedWorld
         Edit-FakeState { param($s) foreach ($g in $s.groups) { if ($g.id -eq '33333333-3333-3333-3333-333333333333') { $g.members = @('0e0e0e0e-0000-4000-8000-00000000000e') } } }
-        $r = Invoke-PlanApply $w
-        $r.apply.exit | Should -Be 0 -Because $r.apply.output
-        $r.apply.output | Should -Match 'the device group holds 1 other member\(s\); none is removed'
-        @(Get-DeviceGroupMembers | Sort-Object) | Should -Be @('0e0e0e0e-0000-4000-8000-00000000000e', $DeviceObjectId)
+        $n = @(Get-Calls).Count
+        $r = Invoke-Stamp -Verb workstation -Values $w.values
+        $r.exit | Should -Be 2
+        (Get-LatestReadback $w).refusal | Should -Be 'workstation-group-others'
+        @(Get-CallsSince $n | Where-Object { $_ -like 'POST *' }).Count | Should -Be 0
+        @(Get-DeviceGroupMembers) | Should -Be @('0e0e0e0e-0000-4000-8000-00000000000e')
     }
     It 'A1: nothing stamped, or an apply that did not finish, refuses by name' {
         $w = New-TestWorld

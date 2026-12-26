@@ -513,22 +513,30 @@ function Get-UiRunTitle {
     return [string] (Get-UiActions)[[string] $Run.action].title
 }
 
-function Get-UiPendingConfirm {
-    # The phrase a running verb is waiting for: the confirm events of this run past the lines already sent.
+function Get-UiAsked {
+    # The confirm event a running verb is waiting on: the ones of this run past the lines already sent; $null when none waits.
     param([Parameter(Mandatory)] $Session)
     $run = $Session.run
     if ($null -eq $run -or $run.finished) { return $null }
     $asked = @(Read-UiEvents -Path $run.progress | Where-Object { [string] $_.kind -eq 'confirm' })
     if ($asked.Count -le [int] $run.answered) { return $null }
-    return [string] $asked[[int] $run.answered].id
+    return $asked[[int] $run.answered]
+}
+
+function Get-UiPendingConfirm {
+    # The name of the phrase a running verb is waiting for.
+    param([Parameter(Mandatory)] $Session)
+    $asked = Get-UiAsked -Session $Session
+    if ($null -eq $asked) { return $null }
+    return [string] $asked.id
 }
 
 function Set-UiFill {
     # {name} in a question's words, from the running verb's own confirm event (stamp's Confirm-TypedPhrase -Fill): the day of
     # the settings review, for one.
     param([Parameter(Mandatory)] $Session, [AllowEmptyString()][string] $Text)
-    $asked = @(Read-UiEvents -Path $Session.run.progress | Where-Object { [string] $_.kind -eq 'confirm' })
-    $fill = $(if ($asked.Count -gt [int] $Session.run.answered) { $asked[[int] $Session.run.answered]['fill'] } else { $null })
+    $asked = Get-UiAsked -Session $Session
+    $fill = $(if ($null -ne $asked) { $asked['fill'] } else { $null })
     if ($fill -is [System.Collections.IDictionary]) { foreach ($k in @($fill.Keys)) { $Text = $Text.Replace("{$k}", [string] $fill[$k]) } }
     return $Text
 }
@@ -595,6 +603,8 @@ function Get-UiState {
         if ($hasButton -and $d.confirm.button_about.ContainsKey($pending)) { $about = @([string] $d.confirm.button_about[$pending]) }
         elseif ($c.prompts.ContainsKey($pending)) { $about = @($c.prompts[$pending] | ForEach-Object { Set-UiFill -Session $Session -Text ([string] $_) }) }
         if ($pending -ceq 'apply' -and $null -ne $Session.plan) { $about += @($Session.plan['notes'] | Where-Object { $_ }) }   # what the plan's record says a person should know
+        $asked = Get-UiAsked -Session $Session
+        if ($null -ne $asked -and $asked['note']) { $about += @([string] $asked['note']) }   # what the verb itself adds to its question
         $confirm = [ordered]@{ name = $pending; about = @($about); words = $(if ($hasButton) { '' } else { Set-UiFill -Session $Session -Text ([string] $c.phrases[$pending]) }); button = $(if ($hasButton) { [string] $d.confirm.buttons[$pending] } else { $null }); no = [string] $(if ($d.confirm.no_buttons.ContainsKey($pending)) { $d.confirm.no_buttons[$pending] } else { $d.confirm.not_now }) }
     }
 

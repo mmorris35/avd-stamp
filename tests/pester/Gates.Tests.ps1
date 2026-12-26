@@ -6,10 +6,10 @@ BeforeAll {
 
 Describe 'stamp plan gates (end-to-end, named refusals)' {
     BeforeEach { $script:w = New-TestWorld }
-    It 'a tenant that passes every gate plans (exit 0) and the read-back counts 7 gates passed (J10b added the state-group gate; C2 the leftover-device gate)' {
+    It 'a tenant that passes every gate plans (exit 0) and the read-back counts 8 gates passed (J10b added the state-group gate; C2 the leftover-device gate; then the device group)' {
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 0 -Because $r.output
-        (Get-LatestReadback $w).counts.gates_passed | Should -Be 7
+        (Get-LatestReadback $w).counts.gates_passed | Should -Be 8
         $r.output | Should -Match 'tenant id and subscription id both equal'
     }
     It 'twin (J-carry, design 18.1 D1): a signed-in tenant that differs from the values file refuses naming both ids, before any plan' {
@@ -20,6 +20,33 @@ Describe 'stamp plan gates (end-to-end, named refusals)' {
         $r.output | Should -Match 'tenant DIFFERS'
         $r.output | Should -Match 'subscription equal'
         @((Read-FakeState).calls | Where-Object { $_ -like 'plan:*' }).Count | Should -Be 0
+    }
+    It 'twin: another member in the device group refuses, at the plan and again when it came after the plan; nothing is made and nobody is removed' {
+        $add = { foreach ($g in $args[0].groups) { if ($g.id -eq '33333333-3333-3333-3333-333333333333') { $g.members = @($g.members) + '0e0e0e0e-0000-4000-8000-00000000000e' } } }
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        Edit-FakeState $add
+        foreach ($verb in 'plan', 'apply') {
+            $r = Invoke-Stamp -Verb $verb -Values $w.values -Typed 'yes'
+            $r.exit | Should -Be 2 -Because $r.output
+            (Get-LatestReadback $w).refusal | Should -Be 'workstation-group-others'
+            $r.output | Should -Match 'holds 1 member\(s\) besides the stamped desktop'
+            $r.output | Should -Not -Match '0e0e0e0e'
+        }
+        @((Read-FakeState).calls | Where-Object { $_ -like 'apply:*' }).Count | Should -Be 0
+        @((Read-FakeState).groups | Where-Object { $_.id -eq '33333333-3333-3333-3333-333333333333' })[0].members | Should -Contain '0e0e0e0e-0000-4000-8000-00000000000e'
+    }
+    It 'an earlier desktop''s device with the same name is no stranger in the device group: that gate lets the plan go on' {
+        $graph = (New-FakeClients).graph; $v = Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json -AsHashtable
+        { Assert-DeviceGroupIsTheDesktops -Graph $graph -V $v } | Should -Not -Throw -Because 'the group is empty before the first build'
+        Edit-FakeState { param($s)
+            $s.devices = @(foreach ($n in 1, 2) { [ordered]@{ id = "de0${n}de0${n}-0000-4000-8000-00000000000$n"; deviceId = "5656565$n-5656-5656-5656-565656565656"; displayName = (Get-FakeVmName); trustType = 'AzureAd'; operatingSystem = 'Windows' } })
+            foreach ($g in $s.groups) { if ($g.id -eq '33333333-3333-3333-3333-333333333333') { $g.members = @($s.devices | ForEach-Object { $_.id }) } } }
+        { Assert-DeviceGroupIsTheDesktops -Graph $graph -V $v } | Should -Not -Throw
+    }
+    It 'twin: a device group whose members can''t be read refuses by name; not knowing is not "nobody"' {
+        $graph = (New-FakeClients).graph; $v = Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json -AsHashtable
+        $graph | Add-Member ScriptMethod ListGroupMembers { param($id) throw "fake: GET groups/$id/members failed (503)" } -Force
+        { Assert-DeviceGroupIsTheDesktops -Graph $graph -V $v } | Should -Throw -ExpectedMessage '*can''t be read*failed (503)*'
     }
     It 'twin: a subscription in the right tenant but not the values file one refuses too' {
         Edit-FakeState { param($s) $s.account.id = '99999999-9999-9999-9999-999999999999' }
