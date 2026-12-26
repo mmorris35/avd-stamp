@@ -254,7 +254,7 @@ BeforeAll {
     function Show-MsiLog {
         # The lines of an installer's log that say why: for a test that failed, or (-Print) for the run's own output.
         param($Run, [switch] $Print)
-        $why = 'refused:|Error \d{4}|Return value 3|Note: 1: (1708|1709|1925|2318|1720|2738|2739)|PROPERTY CHANGE: (Adding|Deleting|Modifying) (ALLUSERS|MSIINSTALLPERUSER|STAMP[A-Z]+|REINSTALLMODE|Installed|UPGRADINGPRODUCTCODE)|Disallowing|Won''t Overwrite|Doing action: (RemoveExistingProducts|StampRunningCheck|LaunchConditions)|Rollback|Original package|forbidden|Product: .* -- |MainEngineThread is returning|Executing op: (ProductPublish|ProductUnpublish|ProductRegister|ProductUnregister|CustomActionSchedule|CustomActionRollback)|is not installed|This action is only valid'
+        $why = 'refused:|Error \d{4}|Return value 3|Note: 1: (1708|1709|1925|2318|1720|2738|2739)|PROPERTY CHANGE: (Adding|Deleting|Modifying) (ALLUSERS|MSIINSTALLPERUSER|STAMP[A-Z]+|REINSTALLMODE|Installed|UPGRADINGPRODUCTCODE)|Disallowing|Won''t Overwrite|Doing action: (RemoveExistingProducts|StampRunningCheck|LaunchConditions)|Rollback|Original package|forbidden|Product: .* -- |MainEngineThread is returning|Executing op: (Header|ProductPublish|ProductUnpublish|ProductRegister|ProductUnregister|CustomActionSchedule|CustomActionRollback)|is not installed|This action is only valid'
         $lines = @($Run.log -split "`r?`n" | Where-Object { $_ -cmatch $why } | Select-Object -First 70)
         $text = "msiexec ended with $($Run.exit). Its log ($($Run.file)) says:`n$($lines -join "`n")"
         if ($Print) { $text -split "`n" | ForEach-Object { Write-Host "installer|   $_" } } else { return $text }
@@ -266,7 +266,6 @@ BeforeAll {
             foreach ($one in @(Invoke-Com $installer 'ProductsEx' 'GetProperty' @('', 's-1-1-0', 7))) {
                 $code = [string] (Invoke-Com $one 'ProductCode' 'GetProperty')
                 $about = foreach ($name in 'ProductName', 'VersionString', 'InstallLocation', 'LocalPackage') { try { "$name=$(Invoke-Com $one 'InstallProperty' 'GetProperty' @($name))" } catch { "$name=?" } }
-                if (($about -join ' ') -notmatch "ProductName=$([regex]::Escape([string] $Rules.installer.product))( |$)") { continue }
                 Write-Host "installer|   product $code state $(Invoke-Com $one 'State' 'GetProperty') context $(Invoke-Com $one 'Context' 'GetProperty') user $(Invoke-Com $one 'UserSid' 'GetProperty') $($about -join ' ')"
             }
         } catch { Write-Host "installer|   the products could not be listed: $($_.Exception.Message)" }
@@ -359,15 +358,14 @@ BeforeAll {
     $script:V2 = New-SmallMsi -Of (New-SmallInput -Name 'n-plus-1' -Version '1.0.1' -Library $Low.path)
     $script:V1Again = New-SmallMsi -Of (New-SmallInput -Name 'n-again' -Version '1.0.0' -Library $High.path)
     $script:V1Stuck = New-SmallMsi -Of (New-SmallInput -Name 'n-stuck' -Version '1.0.0' -Library $High.path) -MarkName $TestMark
-    # n+2 with a step that fails after its files are written: a script action just before InstallFinalize, in the part
-    # Windows Installer rolls back. A build of its own (its own product and package code), changed after it was made;
-    # only this test's file has the action.
+    # n+2 with a step that fails after its files are written: a program that ends with 1 (cmd.exe /c exit 1), deferred,
+    # just before InstallFinalize, in the part Windows Installer rolls back. A build of its own (its own product and
+    # package code), changed after it was made; only this test's file has the action. Type 1074: a program named by a
+    # property, deferred. (A script action, type 1061 or 3109, runs inside Windows Installer's own service; after its
+    # failure the rollback of a non-administrator's install was refused every row of the records, error 5.)
     $script:V3Fails = New-SmallMsi -Of (New-SmallInput -Name 'n-plus-2-fails' -Version '1.0.2' -Library $Low.path)
     $finalize = [int] (@(Get-MsiRows -Msi $V3Fails.msi -Sql 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`' | Where-Object { $_[0] -ceq 'InstallFinalize' })[0][1])
-    # The step that fails runs as Windows Installer itself (type 3109 = a script, deferred, without impersonation). As the
-    # person (1061) its failure left the rollback impersonating a non-administrator: every row of Windows Installer's own
-    # records was then refused (error 5) and the records stayed wrong. That was this test's step, not the MSI.
-    Edit-Msi -Msi $V3Fails.msi -Sql @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('StampTestFails', 3109, 'throw new Error(""a step of this test fails"");')", "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StampTestFails', $($finalize - 1))")
+    Edit-Msi -Msi $V3Fails.msi -Sql @("INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('StampTestProgram', '$([string] $env:ComSpec)')", "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('StampTestFails', 1074, 'StampTestProgram', '/c exit 1')", "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StampTestFails', $($finalize - 1))")
 }
 
 AfterAll {
@@ -751,6 +749,20 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
             $verb.ExitCode | Should -Be 2 -Because 'no word was typed, so nothing was built'
         } finally { if (-not $verb.HasExited) { $verb.Kill($true) }; $null = $verb.WaitForExit(30000) }
         Wait-Mark -There $false
+        $gone = Invoke-Msi -Arguments "/x $($V2.product_code)"
+        $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
+        Test-Path -LiteralPath $Mine | Should -BeFalse
+    }
+    It 'an update that fails half way, for one person under this account, leaves n+1 whole and removable, and Windows Installer knows nothing of n+2' {
+        $first = Invoke-Msi -Arguments "/i `"$($V2.msi)`""
+        $first.exit | Should -Be 0 -Because (Show-MsiLog $first)
+        $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`""
+        $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
+        $run.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails'
+        Compare-Installed -Folder $Mine -Of $V2 | Should -BeNullOrEmpty
+        $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)"
+        if ($after.exit -ne 1605) { Show-MsiLog $run -Print; Show-MsiLogEnd $run; Show-MsiProducts }
+        $after.exit | Should -Be 1605 -Because "n+2 was rolled back whole. $(Show-MsiLog $after)"
         $gone = Invoke-Msi -Arguments "/x $($V2.product_code)"
         $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
         Test-Path -LiteralPath $Mine | Should -BeFalse
