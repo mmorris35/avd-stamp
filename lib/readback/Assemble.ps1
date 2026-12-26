@@ -96,8 +96,10 @@ function Get-ProtectionRemaining {
     # Check 6 / W4: what protection remains, from reads, never a guess. Before undo, Security Defaults is the value the record
     # will restore (a missing record refuses here, before anything changes); after undo it is the current value.
     param([Parameter(Mandatory)] $Graph, [Parameter(Mandatory)] $Storage, [Parameter(Mandatory)][string] $Account, [Parameter(Mandatory)] $Readback, [switch] $AfterUndo)
+    # changes_line: the sentence for the question when undo changes Security Defaults for everybody; empty when it doesn't.
     $singletons = Get-StampData 'singletons'
     $def = $singletons.singletons.securityDefaults
+    $changesLine = ''
     if ($AfterUndo) {
         $sd = Get-SingletonCurrentValue -Graph $Graph -Def $def
         $sdSource = 'read back'
@@ -112,7 +114,8 @@ function Get-ProtectionRemaining {
         catch { throw (New-Refusal 'security-defaults-unread' ([string] $words.security_defaults_unread_line).Replace('{cause}', $_.Exception.Message)) }
         if ($current -ne $sd) {
             $then = $(if ($sd) { 'on' } else { 'off' }); $now = $(if ($sd) { 'off' } else { 'on' })
-            Write-StampLog ([string] $words.security_defaults_changes_line).Replace('{now}', $now).Replace('{then}', $then).Replace('{effect}', [string] $words.security_defaults_changes_effect[$then])
+            $changesLine = ([string] $words.security_defaults_changes_line).Replace('{now}', $now).Replace('{then}', $then).Replace('{effect}', [string] $words.security_defaults_changes_effect[$then])
+            Write-StampLog $changesLine
         }
     }
     $outside = @(Get-MfaPoliciesOutsideStamp -Graph $Graph)
@@ -124,7 +127,7 @@ function Get-ProtectionRemaining {
     $Readback.protection = $summary
     $when = if ($AfterUndo) { 'after undo' } else { 'after this undo' }
     Write-StampLog "what protection remains $when`: Security Defaults $(if ($sdOn) { 'ON' } else { 'OFF' }) ($sdSource); Conditional Access MFA policies outside the stamp, enabled: $($outside.Count); break-glass accounts (never touched): $members; $(if ($summary.mfa_remains) { 'MFA remains' } else { 'NO MFA WOULD REMAIN' })"
-    return $summary
+    return [ordered]@{ security_defaults_enabled = $sdOn; breakglass_members = $members; mfa_remains = $summary.mfa_remains; changes_line = $changesLine }
 }
 
 function Test-RunBundle {

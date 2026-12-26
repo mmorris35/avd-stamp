@@ -973,6 +973,18 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         "$($s.problem.name): $($s.problem.message)" | Should -Be 'connect-not-ready: The desktop is not ready to connect yet.'
         Edit-UiFakeState -Ui $ui -Edit { param($s) $s.session_host.status = 'Available' }
     }
+    It 'remove, when Security Defaults was changed since the first build: the question itself says what happens to everybody' {
+        $url = '/policies/identitySecurityDefaultsEnforcementPolicy'
+        Edit-UiFakeState -Ui $ui -Edit { param($s) $s.singletons[$url].isEnabled = $false }
+        try {
+            (Start-UiAction -Ui $ui -Action 'undo').Status | Should -Be 202
+            $s = @(Wait-UiState -Ui $ui -State 'confirm', 'problem')[-1]
+            $s.confirm.name | Should -Be 'undo'
+            @($s.confirm.about | Where-Object { $_ -match 'sets it back to on, for EVERYBODY in this tenant\. Everybody then has to set up MFA' }).Count | Should -Be 1
+            (Send-Ui -Ui $ui -Method POST -Path '/api/typed' -Body '{"line":"no"}' -Origin $ui.Origin).Status | Should -Be 200
+            $null = Wait-UiState -Ui $ui -State 'ready', 'built', 'off', 'problem'
+        } finally { Edit-UiFakeState -Ui $ui -Edit { param($s) $s.singletons[$url].isEnabled = $true } }
+    }
     It 'remove: what goes and what stays, then the typed words; twin: a button cannot send the undo phrase; then verify-clean by itself' {
         $before = Get-UiNow -Ui $ui
         $before.remove.about | Should -Be ([string] (Get-StampData 'confirmations').prompts.undo)
@@ -981,6 +993,7 @@ Describe 'D4 and D8 (end-to-end over HTTP, a real ui.ps1 -Offline): the whole of
         $s.confirm.name | Should -Be 'undo'
         $s.confirm.button | Should -BeNullOrEmpty
         $s.confirm.words | Should -Be 'undo this stamp'
+        ($s.confirm.about -join ' ') | Should -Not -Match 'EVERYBODY' -Because 'nothing changes for the other people'
         $button = Send-Ui -Ui $ui -Method POST -Path '/api/confirm' -Body '{}' -Origin $ui.Origin
         $button.Status | Should -Be 403
         $button.Json.name | Should -Be 'must-be-typed'
