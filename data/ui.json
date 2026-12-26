@@ -402,9 +402,8 @@
       "values": { "POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off" }
     },
     "signed_only": {
-      "comment": "A PC whose policy lets PowerShell run signed scripts only. The stamp's scripts are not signed yet, so the server never starts there. After a server that ended without its address, the app asks the shipped PowerShell once for its policy (a command, which every policy runs), waits wait_seconds at most, and shows sentence when the answer is policy.",
-      "policy": "AllSigned",
-      "wait_seconds": 20,
+      "comment": "A PC whose policy lets PowerShell run signed scripts only (AllSigned). The stamp's scripts are not signed yet, so PowerShell refuses ui.ps1 before its first line and the server never starts. PowerShell says why itself, in the words of said (its own message, about_Signing on Microsoft Learn: 'The file ... is not digitally signed'); when a server ended without its address and those words are among its last lines, the app shows sentence. The app asks nothing and starts nothing for this: under that policy PowerShell can't even load the module that would name the policy (seen on CI's Windows machine).",
+      "said": "is not digitally signed",
       "sentence": "This PC runs signed scripts only, and the scripts of Stamp are not signed yet, so Stamp can't start here. Your administrator sets that rule."
     },
     "starting": "Stamp is starting.",

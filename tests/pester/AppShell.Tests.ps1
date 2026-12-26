@@ -536,8 +536,7 @@ Describe 'The app''s code and words (static)' {
     It 'R1: the app starts ui.ps1 and nothing else: no verb, no Graph, no ARM, no Terraform, no HTTP client of its own' {
         $code = (@(Get-AppCode) | ForEach-Object Text) -join "`n"
         $code | Should -Not -Match '(?i)stamp\.ps1|terraform|graph\.microsoft|management\.azure|HttpClient|WebRequest|Sockets'
-        [regex]::Matches($code, 'Process\.Start\(').Count | Should -Be 3 -Because 'the server, Microsoft''s download page when WebView2 is missing, and the one question to the shipped PowerShell about its script policy'
-        $code | Should -Match '"-Command", "Get-ExecutionPolicy"' -Because 'that question is one fixed command, never a script and never a verb'
+        [regex]::Matches($code, 'Process\.Start\(').Count | Should -Be 2 -Because 'the server, and Microsoft''s download page when WebView2 is missing'
         $code | Should -Match '"ui\.ps1"'
         $code | Should -Match 'UriSchemeHttps'
     }
@@ -1398,18 +1397,29 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
         $pwsh = (Get-Process -Id $PID).Path
         $how = 'the policy of this Windows account'
         $more = @{}
+        $said = [string] $Data.shell.signed_only.said
+        $said.Length | Should -BeGreaterThan 10
+        # A script of one line, not signed, as ours are: what PowerShell does with it says which policy holds.
+        $one = Join-Path $TestDrive 'one-line.ps1'
+        Set-Content -LiteralPath $one -Value "'ran'"
+        $ask = { param([hashtable] $With = @{}) $old = @{}; foreach ($k in $With.Keys) { $old[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $With[$k]) }; try { return (@(& $pwsh -NoProfile -NonInteractive -File $one 2>&1 | ForEach-Object { [string] $_ }) -join ' ') } finally { foreach ($k in $With.Keys) { [Environment]::SetEnvironmentVariable($k, $old[$k]) } } }
+        (& $ask) | Should -BeExactly 'ran' -Because 'before the policy is set, an unsigned script runs here'
         try {
             try {
                 if (-not $had) { $null = New-Item -Path $key -Force }
                 Set-ItemProperty -LiteralPath $key -Name 'EnableScripts' -Value 1 -Type DWord
                 Set-ItemProperty -LiteralPath $key -Name 'ExecutionPolicy' -Value 'AllSigned' -Type String
-                $says = [string] (& $pwsh -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy')
+                $says = & $ask
             } catch { $says = "not set: $($_.Exception.GetType().Name)" }
-            if ($says.Trim() -cne 'AllSigned') {
-                $how = "the process's own policy (the runner did not take the account's policy: $($says.Trim()))"
+            if ($says -notmatch [regex]::Escape($said)) {
+                $how = "the process's own policy (the runner did not take the account's policy; an unsigned script said: $says)"
                 $more = @{ PSExecutionPolicyPreference = 'AllSigned' }
+                $says = & $ask -With $more
             }
             Write-Host "signed scripts only: tried with $how"
+            Write-Host "signed scripts only: PowerShell said: $says"
+            $says | Should -Match ([regex]::Escape($said)) -Because 'data holds the words PowerShell itself uses for an unsigned script'
+            $says | Should -Not -Match '^ran$'
             $app = Start-App -Environment $more
             Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
             $null = Wait-AppLog -App $app -Pattern '^screen: ended'
@@ -1428,7 +1438,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
                 foreach ($n in $names) { if ($before.ContainsKey($n)) { Set-ItemProperty -LiteralPath $key -Name $n -Value $before[$n] } else { Remove-ItemProperty -LiteralPath $key -Name $n -ErrorAction SilentlyContinue } }
             } elseif (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
         }
-        [string] (& $pwsh -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy') | Should -Not -Be 'AllSigned' -Because 'the policy is put back'
+        (& $ask) | Should -BeExactly 'ran' -Because 'the policy is put back: an unsigned script runs again'
     }
 
     It 'pictures of the window were taken, outside the repo: these seven PNG files and nothing else (the whole folder is uploaded)' {

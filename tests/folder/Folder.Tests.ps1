@@ -146,7 +146,7 @@ Describe 'the folder is exactly its list, both ways' {
     It 'the stamp''s part holds the listed files and the build file, and of tests/ exactly what practice mode loads' {
         $there = @(Get-ChildItem -LiteralPath $Stamp -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($Stamp.Length + 1).Replace('\', '/') } | Sort-Object)
         @(Compare-Object -ReferenceObject @(@($Rules.stamp_files.files) + @([string] $Rules.build.file) | Sort-Object) -DifferenceObject $there -CaseSensitive) | Should -BeNullOrEmpty
-        @($there | Where-Object { $_ -like 'tests/*' }) | Should -Be @('tests/pester/fakes/Clients.ps1', 'tests/pester/fakes/New-PracticeWorld.ps1', 'tests/pester/fakes/OfflineWorld.ps1', 'tests/pester/fakes/live-service.json')
+        @($there | Where-Object { $_ -like 'tests/*' }) | Should -Be @('tests/pester/fakes/Clients.ps1', 'tests/pester/fakes/New-PracticeWorld.ps1', 'tests/pester/fakes/OfflineWorld.ps1', 'tests/pester/fakes/live-service.json' | Sort-Object)
         foreach ($no in '.git', 'ops', 'rehearsal', 's2-spike', 'ci', 'cycle.ps1', 'README.md', 'docs', 'app', 'build') { Test-Path -LiteralPath (Join-Path $Stamp $no) | Should -BeFalse -Because $no }
     }
     It 'twin: <what> is found, by name, and the folder is put back' -ForEach @(
@@ -173,7 +173,9 @@ Describe 'the folder is exactly its list, both ways' {
     It 'the program in the folder is not the twin build: the name STAMP_TWIN_ONLY is not in it (the same search finds a text that is)' {
         $find = {
             param([byte[]] $Bytes, [string] $Text)
-            foreach ($enc in [System.Text.Encoding]::ASCII, [System.Text.Encoding]::Unicode) { if ([System.MemoryExtensions]::IndexOf([System.ReadOnlySpan[byte]] $Bytes, [System.ReadOnlySpan[byte]] $enc.GetBytes($Text)) -ge 0) { return $true } }
+            # Latin1 gives one character for each byte, so a search in the text is a search in the bytes.
+            $all = [System.Text.Encoding]::Latin1.GetString($Bytes)
+            foreach ($enc in [System.Text.Encoding]::ASCII, [System.Text.Encoding]::Unicode) { if ($all.IndexOf([System.Text.Encoding]::Latin1.GetString($enc.GetBytes($Text)), [System.StringComparison]::Ordinal) -ge 0) { return $true } }
             return $false
         }
         $word = [string] $Rules.app.not_in_program

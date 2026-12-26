@@ -309,8 +309,9 @@ internal sealed class MainForm : Form
             default:
                 // B3: the server ended by itself. The window says so and does not close.
                 // A PC that runs signed scripts only never starts the server: PowerShell refuses ui.ps1 before its first
-                // line. The window then says that in words (data), not only that the server has ended.
-                if (!Twin.On && !addressSeen && refusedName.Length == 0 && ScriptPolicy.SignedOnly(words)) { signedOnly = true; Log.Write("scripts: signed only"); }
+                // line, and says why itself. When its words (data) are among the server's last lines, the window says
+                // that in words too (data), not only that the server has ended.
+                if (!Twin.On && !addressSeen && refusedName.Length == 0 && details.Holds(words.Text("shell", "signed_only", "said"))) { signedOnly = true; Log.Write("scripts: signed only"); }
                 if (windowClosed) { Reveal(); }
                 Show(Screen.Ended);
                 break;

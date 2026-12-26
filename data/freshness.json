@@ -20,6 +20,7 @@
     "confirmations": "the questions and the words to type",
     "connect": "the card's rows, words and waits, and the remote sign-in setting it only reads",
     "files": "how long the stamp tries to put a record in its place, and the words when it can't",
+    "folder": "the folder an installer will hold: which files, PowerShell's pinned ZIP, the licences and the name of the running mark; nothing of it is a setting of the tenant or the desktop",
     "fleet-identity": "a check used by the project's own rehearsals",
     "freshness": "the rules of this review",
     "gates": "checks before and after a run, waits, and which lines a bundle keeps",

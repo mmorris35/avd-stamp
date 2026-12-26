@@ -87,8 +87,9 @@ internal sealed class Server
         var server = new Server(process, events, wake, details, words, generation);
         var reader = new Thread(server.ReadOutput) { IsBackground = true };
         reader.Start();
-        new Thread(server.ReadErrors) { IsBackground = true }.Start();
-        new Thread(() => server.WatchEnd(reader)) { IsBackground = true }.Start();
+        var errors = new Thread(server.ReadErrors) { IsBackground = true };
+        errors.Start();
+        new Thread(() => server.WatchEnd(reader, errors)) { IsBackground = true }.Start();
         return server;
     }
 
@@ -113,10 +114,12 @@ internal sealed class Server
     /// server can inherit the pipe and outlive it, and then the pipe's end would not come. After the end the reader gets a
     /// short time (data) to hand over the last lines; then the one Exit follows.
     /// </summary>
-    private void WatchEnd(Thread reader)
+    private void WatchEnd(Thread reader, Thread errors)
     {
         try { while (!process.WaitForExit(1000)) { } } catch (InvalidOperationException) { }
         if (!Twin.On) { reader.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); } else { reader.Join(); }
+        // What PowerShell itself said at its end (a PC that runs signed scripts only) is read before the end is told.
+        errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000);
         ended = true;
         events.Enqueue(new ServerEvent(LineKind.Exit, "", null, generation));
         wake();
@@ -143,42 +146,6 @@ internal sealed class Server
     }
 }
 
-/// <summary>
-/// A PC that runs signed scripts only (group policy AllSigned): the stamp's scripts are not signed yet, so PowerShell
-/// refuses ui.ps1 and the server never starts. Asked of the shipped PowerShell itself, once, after a server has ended
-/// without an address: a command is no script, so it runs under every policy. The policy's name is data's.
-/// https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies
-/// </summary>
-internal static class ScriptPolicy
-{
-    public static bool SignedOnly(Words words)
-    {
-        var name = words.Text("shell", "signed_only", "policy");
-        if (name.Length == 0) { return false; }
-        try
-        {
-            var info = new ProcessStartInfo(AppPaths.Pwsh)
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                WorkingDirectory = AppPaths.DataDir,   // never the program's own folder (R5b)
-            };
-            foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-Command", "Get-ExecutionPolicy" }) { info.ArgumentList.Add(a); }
-            foreach (var (key, value) in words.Pairs("shell", "server_environment", "values")) { info.Environment[key] = value; }
-            using var asked = Process.Start(info);
-            if (asked == null) { return false; }
-            var answer = asked.StandardOutput.ReadToEndAsync();
-            _ = asked.StandardError.ReadToEndAsync();
-            if (!asked.WaitForExit(Math.Max(1, words.Number(20, "shell", "signed_only", "wait_seconds")) * 1000))
-            {
-                asked.Kill();
-                return false;
-            }
-            return answer.Wait(2000) && string.Equals(answer.Result.Trim(), name, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or AggregateException) { return false; }
-    }
-}
-
 /// <summary>The server's lines for people, kept for "Show details" (R4: shown only on a click, never logged).</summary>
 internal sealed class Details(int keep)
 {
@@ -192,4 +159,15 @@ internal sealed class Details(int keep)
     public void Clear() { lock (lines) { lines.Clear(); } }
 
     public string All() { lock (lines) { return string.Join(Environment.NewLine, lines); } }
+
+    /// <summary>Whether the kept lines hold these words, whatever the line breaks between them.</summary>
+    public bool Holds(string text)
+    {
+        if (text.Length == 0) { return false; }
+        string all;
+        lock (lines) { all = string.Join(" ", lines); }
+        return string.Join(" ", all.Split(Breaks, StringSplitOptions.RemoveEmptyEntries)).Contains(text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly char[] Breaks = [' ', '\t', '\r', '\n'];
 }
