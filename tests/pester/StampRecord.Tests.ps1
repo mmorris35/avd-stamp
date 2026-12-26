@@ -4,11 +4,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:Phrases = (Get-StampData 'confirmations').phrases
     function New-BuiltWorld {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
-        $r.exit | Should -Be 0 -Because $r.output
-        return $w
+        return New-StampedTestWorld   # built once for this file, put back for each test
     }
     function Get-RecordPath { param($World) return (Join-Path $World.state 'current.json') }
     function New-StateDir { $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8)); $null = New-Item -ItemType Directory -Path $dir; return $dir }
@@ -21,6 +17,26 @@ BeforeAll {
         return $path
     }
     $script:Damaged = [ordered]@{ empty = [byte[]]::new(0); zeros = [byte[]]::new(300); half = [System.Text.Encoding]::UTF8.GetBytes('{ "state": "appl') }
+}
+
+Describe 'the desktop that is built once for a file (Helpers.ps1 New-StampedTestWorld)' {
+    It 'nothing of an earlier test stays: not in the folder, not in what is returned, not in the environment (twin: the changes were there before the next call)' {
+        $files = { param($World) @(Get-ChildItem -LiteralPath $World.root -Recurse -File -Force | Sort-Object FullName | ForEach-Object { "$($_.FullName) $(Get-FileSha256 -Path $_.FullName)" }) }
+        $one = New-StampedTestWorld
+        $before = & $files $one
+        $location = [string] $one.valuesObject.location
+        $one.valuesObject.location = 'elsewhere'; $one['mine'] = 'left behind'
+        Set-Content -LiteralPath (Join-Path $one.state 'extra.txt') -Value 'x'
+        Remove-Item -LiteralPath (Get-RecordPath $one)
+        $env:STAMP_FAKE_STATE_DIR = 'elsewhere'
+        @(Compare-Object -ReferenceObject $before -DifferenceObject @(& $files $one)).Count | Should -Be 2 -Because 'twin: one file more and one less'
+        $two = New-StampedTestWorld
+        $two.root | Should -BeExactly $one.root -Because 'the fake tenant and the values file name the folder'
+        @(Compare-Object -ReferenceObject $before -DifferenceObject @(& $files $two)) | Should -BeNullOrEmpty
+        [string] $two.valuesObject.location | Should -BeExactly $location
+        $two.Contains('mine') | Should -BeFalse
+        $env:STAMP_FAKE_STATE_DIR | Should -BeExactly $two.fake
+    }
 }
 
 Describe 'Read-JsonFile and an empty file' {

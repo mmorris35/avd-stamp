@@ -7,9 +7,7 @@ BeforeAll {
     $script:UndoTyped = @([string] $script:Phrases.undo)
     $script:EnforceTyped = @([string] $script:Phrases.enforce)
     function Initialize-EnforcedWorld {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed $script:ApplyTyped).exit | Should -Be 0
+        $w = New-StampedTestWorld
         $e = Invoke-Stamp -Verb enforce -Values $w.values -Typed $script:EnforceTyped
         $e.exit | Should -Be 0 -Because $e.output
         return $w
@@ -225,9 +223,7 @@ Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
         @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count | Should -Be 1
     }
     It 'twin: the phrase is NOT asked when Security Defaults would be restored on (the record says true)' {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        $w = New-StampedTestWorld
         $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
         $r.exit | Should -Be 0 -Because $r.output
         $r.output | Should -Match 'what protection remains after this undo: Security Defaults ON \(restored from the record\)'
@@ -236,9 +232,7 @@ Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
         $r.output | Should -Not -Match 'for EVERYBODY' -Because 'nothing changes for the other people in the tenant'
     }
     It 'Security Defaults was changed since the first build: undo says before its question that it sets it back for everybody' {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        $w = New-StampedTestWorld
         Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
         $r = Invoke-Stamp -Verb undo -Values $w.values -Typed @('no')
         $r.exit | Should -Be 2
@@ -246,9 +240,7 @@ Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
         (Read-FakeState).singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled | Should -BeFalse -Because 'the question was not answered with the phrase'
     }
     It 'Security Defaults can''t be read: undo refuses by name before its question, and nothing is changed' {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        $w = New-StampedTestWorld
         Edit-FakeState { param($s) $s.singleton_read_throws = $true }
         $n = @((Read-FakeState).calls).Count
         $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped

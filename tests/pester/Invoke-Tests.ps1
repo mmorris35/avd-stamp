@@ -9,6 +9,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 if (-not $ToolsDir) { $ToolsDir = Join-Path $repo 'tools' 'psmodules' }
 $pins = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'requirements.psd1')
 
+. (Join-Path $PSScriptRoot 'TestRun.ps1')
 foreach ($name in $pins.Keys) {
     # B5: the .nupkg is fetched by exact version and checked against the pinned SHA-512 before anything in it loads.
     # The check runs on every run, cached or not, so a swapped package in tools/ is caught too.
@@ -19,7 +20,7 @@ foreach ($name in $pins.Keys) {
     New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
     if (-not (Test-Path -LiteralPath $nupkg)) {
         Write-Host "downloading $name $version"
-        Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$name/$version" -OutFile $nupkg -UseBasicParsing
+        Save-TestModule -Url "https://www.powershellgallery.com/api/v2/package/$name/$version" -Path $nupkg
     }
     $got = (Get-FileHash -LiteralPath $nupkg -Algorithm SHA512).Hash.ToLowerInvariant()
     if ($got -ne $want) {
@@ -36,7 +37,6 @@ foreach ($name in $pins.Keys) {
     Write-Host "$name $($loaded.Version) (sha512 ok)"
 }
 
-. (Join-Path $PSScriptRoot 'TestRun.ps1')
 $files = @(if ($Path) { $Path } else { Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Filter '*.Tests.ps1' | ForEach-Object FullName })
 if ($Part) {
     $all = $files.Count

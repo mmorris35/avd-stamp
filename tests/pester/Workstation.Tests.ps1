@@ -30,10 +30,7 @@ BeforeAll {
     }
     function Get-DeviceGroupMembers { @(@((Read-FakeState).groups | Where-Object { $_.id -eq $script:GroupId })[0].members) }
     function New-StampedWorld {
-        $w = New-TestWorld
-        $r = Invoke-PlanApply $w
-        $r.apply.exit | Should -Be 0 -Because $r.apply.output
-        return $w
+        return New-StampedTestWorld   # built once for this file, put back for each test
     }
 }
 
@@ -589,7 +586,13 @@ Describe 'Live-only lines: every live client function this change adds or calls 
         }
         # a member that never reads back is a refusal, not a pass
         $never = New-Wire -Routes @($TokenRoute, @{ match = "GET $G/groups/$GroupId/members"; reply = (New-Reply -Body @{ value = @() }) }, @{ match = "POST $G/groups/$GroupId/members/`$ref"; reply = (New-Reply -Status 204) })
-        Get-ReasonOf { Add-WorkstationDeviceToGroup -Clients (New-LiveClientsOver $never) -GroupId $GroupId -DeviceObjectId $DeviceObjectId } | Should -Match '^workstation-group-readback'
+        $clients = New-LiveClientsOver $never
+        $waits = [System.Collections.Generic.List[int]]::new()   # the wall clock would really wait
+        $clients.clock = [pscustomobject]@{ Waits = $waits }
+        $clients.clock | Add-Member ScriptMethod Now { return [datetime]::UtcNow }
+        $clients.clock | Add-Member ScriptMethod Sleep { param([int] $Seconds) $this.Waits.Add($Seconds) }
+        Get-ReasonOf { Add-WorkstationDeviceToGroup -Clients $clients -GroupId $GroupId -DeviceObjectId $DeviceObjectId } | Should -Match '^workstation-group-readback'
+        $waits.Count | Should -Be ([int] $Rules.group_member.readback.attempts - 1); @($waits | Sort-Object -Unique) | Should -Be @([int] $Rules.group_member.readback.wait_seconds)
     }
     It 'the whole step over the live clients: device read, group write, the assignments, read back, recorded' {
         # The tenant's answers are the rows a fake apply made (so they equal data), served through the scripted wire.

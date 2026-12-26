@@ -59,6 +59,31 @@ function New-TestWorld {
     return [ordered]@{ root = $root; fake = $fakeDir; values = $valuesPath; valuesObject = $values; prior = $values.prior_records_dir; state = $values.state_dir }
 }
 
+function New-StampedTestWorld {
+    # A world with the desktop planned and built. The build is made once for each test file; every later call puts the whole
+    # folder back as that build left it, at the same path (the fake tenant, the state folder and the values file name it), so
+    # each test starts from an untouched desktop. The folder is replaced, never written over, and what is returned is a new
+    # object with the values read again from the file: nothing of an earlier test stays.
+    if (-not (Get-Variable -Name StampedWorld -Scope Script -ErrorAction SilentlyContinue)) { $script:StampedWorld = $null }
+    if ($null -eq $script:StampedWorld) {
+        $w = New-TestWorld
+        foreach ($step in @(@{ verb = 'plan'; typed = @() }, @{ verb = 'apply'; typed = @((Get-StampData 'confirmations').phrases.apply) })) {
+            $r = Invoke-Stamp -Verb $step.verb -Values $w.values -Typed $step.typed
+            if ($r.exit -ne 0) { throw "the test's desktop could not be built: stamp $($step.verb) exited $($r.exit): $($r.output)" }
+        }
+        Copy-Item -LiteralPath $w.root -Destination "$($w.root)-kept" -Recurse -Force
+        $script:StampedWorld = $w
+    } else {
+        $w = $script:StampedWorld   # never handed out itself
+        Remove-Item -LiteralPath $w.root -Recurse -Force
+        Copy-Item -LiteralPath "$($w.root)-kept" -Destination $w.root -Recurse -Force
+        $env:STAMP_FAKE_STATE_DIR = Join-Path $w.root 'fake'; $env:STAMP_FAKE_CLIENTS = $script:FakeClients
+    }
+    $mine = [ordered]@{}
+    foreach ($k in $w.Keys) { $mine[$k] = $(if ($k -ceq 'valuesObject') { Get-Content -LiteralPath $w.values -Raw | ConvertFrom-Json -AsHashtable } else { $w[$k] }) }
+    return $mine
+}
+
 function Set-TestValues {
     param([Parameter(Mandatory)] $World, [Parameter(Mandatory)][hashtable] $Changes)
     $v = Get-Content -LiteralPath $World.values -Raw | ConvertFrom-Json -AsHashtable

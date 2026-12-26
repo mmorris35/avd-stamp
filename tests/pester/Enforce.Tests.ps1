@@ -6,13 +6,10 @@ BeforeAll {
     $script:ApplyTyped = @($Typed.apply)
     $script:EnforceTyped = @([string] $script:Phrases.enforce)
     function Initialize-StampedWorld {
-        # plan + apply on a fresh gate-passing world: policies report-only, operator sign-ins seeded by the fake apply. Since the
+        # A desktop planned and built on a gate-passing world (made once, put back for each test): policies report-only, operator sign-ins seeded by the fake apply. Since the
         # workstation step, apply ends with the Intune policies assigned to the device group; CallsAfterApply marks where
         # enforce's own writes begin in the fake's call log.
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        $a = Invoke-Stamp -Verb apply -Values $w.values -Typed $script:ApplyTyped
-        $a.exit | Should -Be 0 -Because $a.output
+        $w = New-StampedTestWorld
         $script:CallsAfterApply = @((Read-FakeState).calls).Count
         return $w
     }
