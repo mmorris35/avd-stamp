@@ -1,4 +1,4 @@
-# Check 5: write-once prior records (the local-directory helpers), the outside-the-repo rule for their directory [J2-2], and the wrapper's singleton record end to end (J6: in the state storage account).
+# Check 5: the outside-the-repo rule for the directory of prior records [J2-2]. The records themselves, end to end: Singletons.Tests.ps1.
 BeforeAll { . (Join-Path $PSScriptRoot 'Helpers.ps1') }
 
 Describe 'Resolve-PriorRecordsDir [J2-2]' {
