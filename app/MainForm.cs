@@ -698,6 +698,7 @@ internal sealed class MainForm : Form
         if (made != null) { made.BrowserProcessExited += (_, _) => gone.TrySetResult(); }
         pageHost.Controls.Remove(control);
         control.Dispose();
+        Log.Write("webview2 closed");   // the call above has no time limit, the wait below has one: the log's times tell them apart
         // The folder is free only after WebView2's own process has ended (BrowserProcessExited).
         await Task.WhenAny(gone.Task, Task.Delay(5000));
         if (folder != null && !Twin.On) { DeleteFolder(folder); }

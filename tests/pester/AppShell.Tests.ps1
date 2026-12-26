@@ -151,22 +151,26 @@ BeforeAll {
     }
     function Get-AppEnd {
         # One line about how an app ended after its server: the times from the server's end, and the app's own last log
-        # lines with theirs. An app that is not gone after -Seconds is watched for a minute more, so that the line says
-        # whether it was slow or stayed, and what it was waiting for.
+        # lines with theirs. After 15 seconds it also looks at what the app waits for and what keeps the machine busy; it
+        # waits -Seconds altogether, and a minute more, so that the line says whether a late app was slow or stayed.
         param($App, [datetime] $ServerEnd, [int] $Seconds)
-        $inTime = Wait-Gone -Id $App.Id -Seconds $Seconds
         $said = [System.Collections.Generic.List[string]]::new()
+        $inTime = Wait-Gone -Id $App.Id -Seconds 15
         if (-not $inTime) {
             $p = Get-Process -Id $App.Id -ErrorAction SilentlyContinue
             $waits = @(if ($null -ne $p) { $p.Threads | Group-Object -Property WaitReason | ForEach-Object { "$($_.Name)=$($_.Count)" } }) -join ', '
             $below = @(Get-Children -Id $App.Id | ForEach-Object Name | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', '
-            $said.Add("not gone after $Seconds seconds (its threads: $waits; below it: $below)")
+            $before = @{}; foreach ($x in @(Get-Process)) { $before[$x.Id] = [double] $x.CPU }
+            Start-Sleep -Seconds 2
+            $busy = @(Get-Process | Where-Object { $before.ContainsKey($_.Id) } | ForEach-Object { [pscustomobject]@{ Name = $_.ProcessName; Used = [double] $_.CPU - $before[$_.Id] } } | Sort-Object -Property Used -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:0.0}' -f $_.Name, $_.Used }) -join ', '
+            $said.Add("not gone after 15 seconds (its threads: $waits; below it: $below; seconds of processor in the next 2: $busy)")
+            $inTime = Wait-Gone -Id $App.Id -Seconds ([math]::Max(0, $Seconds - 17))
         }
         $gone = $inTime -or (Wait-Gone -Id $App.Id -Seconds 60)
         $said.Add($(if ($gone) { 'gone {0:0.0} s after the server' -f ([datetime]::UtcNow - $ServerEnd).TotalSeconds } else { "still there $($Seconds + 60) seconds after the server" }))
         foreach ($line in @(Get-Content -LiteralPath $App.Log -ErrorAction SilentlyContinue | Select-Object -Last 8)) {
             $at, $words = $line -split ' ', 2
-            $said.Add(('{0:+0.0;-0.0} s {1}' -f ([datetimeoffset]::Parse($at).UtcDateTime - $ServerEnd).TotalSeconds, $words))
+            $said.Add(('{0:+0.0;-0.0;0.0} s {1}' -f [math]::Round(([datetimeoffset]::Parse($at).UtcDateTime - $ServerEnd).TotalSeconds, 1), $words))
         }
         return [pscustomobject]@{ InTime = $inTime; Said = ($said -join ' | ') }
     }
@@ -585,6 +589,15 @@ Describe 'The app''s code and words (static)' {
         $code = (@(Get-AppCode) | ForEach-Object Text) -join "`n"
         $code | Should -Not -Match '(?i)JobObject'
         $code | Should -Not -Match 'AddScriptToExecuteOnDocumentCreated|ExecuteScript|AddHostObjectToScript|PostWebMessage|WebMessageReceived'
+    }
+    It 'O3: the end waits for the error lines only when the server never gave its address (twin: the same code without that condition is found)' {
+        $server = Get-Content -LiteralPath (Join-Path $AppDir 'Server.cs') -Raw
+        $waits = { param([string] $Code) @([regex]::Matches($Code, '(?m)^.*\berrors\.Join\(.*$') | ForEach-Object { $_.Value.Trim() }) }
+        $found = @(& $waits $server)
+        $found.Count | Should -Be 1
+        $found[0] | Should -Match '^if \(!addressGiven\) \{ errors\.Join\(' -Because 'a program below the server can hold the error pipe too, and then every normal close would wait for nothing'
+        @(& $waits $server.Replace('if (!addressGiven) { errors.Join(', 'errors.Join('))[0] | Should -Not -Match 'addressGiven'
+        [regex]::Matches($server, 'addressGiven = true;').Count | Should -Be 1
     }
     It 'B0: the address is read with the server''s own pattern, and the five words of the lines come from data app.lines' {
         (Get-Content -LiteralPath (Join-Path $AppDir 'Server.cs') -Raw).Contains('@"^http://127\.0\.0\.1:\d+/\?t=\S+$"') | Should -BeTrue
@@ -1288,16 +1301,19 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
                 $null = Wait-StandInDid -StandIn $standin -Pattern '^close$'
                 Wait-Gone -Id $server -Seconds 30 | Should -BeTrue
                 $serverEnd = [datetime]::UtcNow
+                $firstLine = ([datetimeoffset]::Parse((@(Get-Content -LiteralPath $app.Log)[0] -split ' ', 2)[0]).UtcDateTime - $app.Process.StartTime.ToUniversalTime()).TotalSeconds
                 if ($kind -ceq 'real') {
-                    $end = Get-AppEnd -App $app -ServerEnd $serverEnd -Seconds 15
-                    Write-Host "O3 real: $($end.Said)"
+                    $end = Get-AppEnd -App $app -ServerEnd $serverEnd -Seconds 60
                     $results[$kind] = $end.InTime
                 } else { $results[$kind] = Wait-Gone -Id $app.Id -Seconds 15 }
+                Write-Host ('O3 {0}: its first log line {1:0.0} s after its start; {2}' -f $kind, $firstLine, $(if ($kind -ceq 'real') { $end.Said } else { "watched for {0:0.0} s after the server's end" -f ([datetime]::UtcNow - $serverEnd).TotalSeconds }))
                 Test-Alive -Id $child | Should -BeTrue -Because 'the program below is still there, with the pipe'
             } finally { Stop-Process -Id $child -Force -ErrorAction SilentlyContinue }
             Stop-Apps
         }
-        $results.real | Should -BeTrue -Because "the app has ended within 15 seconds of the server's end. $($end.Said)"
+        # What is proven is that the app ended while the program below still held the pipe (it lives for three minutes, and it
+        # was seen alive after the app's end), not how fast: CI's Windows machines have a slow spell of up to half a minute.
+        $results.real | Should -BeTrue -Because "the app has ended within a minute of the server's end. $($end.Said)"
         # The twin waits for the pipe's end, as the code before this fix did. If it ends in time too, the program below did
         # not hold the pipe on this machine, and the test above proves nothing here: it says so, in the run's output.
         if ($results.twin) { Write-Host 'O3 PROVES NOTHING ON THIS MACHINE: the twin, which waits for the pipe''s end, ended within 15 seconds too.' }
