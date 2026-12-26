@@ -514,15 +514,53 @@ $form.Add_Shown({
     }
 }
 
-Describe 'measure: how long the app takes to end after its server' -Skip:(-not $IsWindows) {
+Describe 'measure: L2 and then the app after its server, again and again' -Skip:(-not $IsWindows) {
     AfterEach { Stop-Apps }
-    It 'five rounds of each' {
-        foreach ($round in 1..5) {
-            foreach ($only in 'none', 'errors-join', 'web-options', 'smartscreen', 'environment') {
-                $standin = New-StandIn -Name "m-$round-$only" -Config @{ child_seconds = 180 }
+    It 'seven rounds' {
+        foreach ($round in 1..7) {
+            $tl = [datetime]::UtcNow
+        foreach ($kind in 'real', 'twin') {
+            $standin = New-StandIn -Name "so-$round-$kind" -Config @{ on_close = 'running' }
+            $app = $(if ($kind -ceq 'real') { Start-App -Kind real -Stamp $standin.Dir } else { Start-App -Kind twin -Stamp $standin.Dir -Only 'ended-at-sign-out' })
+            Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+            $null = Wait-AppLog -App $app -Pattern '^page loaded'
+            $handle = Get-AppHandle -App $app
+            Close-AppWindow -App $app
+            Push-AppElement -App $app -Name ([string] $Data.app.close.leave)
+            $null = Wait-AppLog -App $app -Pattern '^window closed, the work goes on'
+            Send-StandIn -StandIn $standin -What 'go-end-at-close'
+            $null = Wait-StandInDid -StandIn $standin -Pattern '^armed$'
+            Send-AppMessage -App $app -Handle $handle -Message 0x0011 | Should -Be 1 -Because 'the run has ended, so nothing holds the sign-out back'
+            $null = Wait-StandInDid -StandIn $standin -Pattern '^said-ended-at-close$'
+            $null = Wait-AppLog -App $app -Pattern '^shutdown: nothing runs, allowed'
+            Test-WindowVisible -Handle $handle | Should -BeFalse
+            $null = Send-AppMessage -App $app -Handle $handle -Message 0x0016 -W 0   # the sign-out was cancelled
+            if ($kind -ceq 'real') {
+                $null = Wait-AppLog -App $app -Pattern '^shutdown cancelled: the run has ended behind a closed window'
+                $null = Wait-AppLog -App $app -Pattern '^notice: ended ok' -Seconds 30
+                Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 1 -Because 'the sentence is shown once'
+                Wait-Gone -Id $app.Id -Seconds 60 | Should -BeTrue
+                $app.Process.ExitCode | Should -Be 0
+                Get-AppLogCount -App $app -Pattern '^server started pid=' | Should -Be 1 -Because 'no server starts behind a closed window'
+            } else {
+                $null = Wait-AppLog -App $app -Pattern '^shutdown cancelled: the server starts again'
+                $null = Wait-AppLog -App $app -Pattern '^server started pid=' -Count 2
+                Start-Sleep -Seconds ([int] $Data.shell.notice_seconds + 4)
+                Test-Alive -Id $app.Id | Should -BeTrue -Because 'today''s code stays, with the icon that says Stamp is working'
+                Test-WindowVisible -Handle $handle | Should -BeFalse
+                Get-AppLogCount -App $app -Pattern '^notice: ' | Should -Be 0
+            }
+            Stop-Apps
+        }
+            Write-Host ('MEASURE {0} L2={1:0.0}' -f $round, ([datetime]::UtcNow - $tl).TotalSeconds)
+            foreach ($leg in $(if ($round % 2) { 'none', 'whole-twin', 'errors-join' } else { 'errors-join', 'whole-twin', 'none' })) {
+                $there = @(Get-Process -Name 'Stamp', 'pwsh', 'msedgewebview2' -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ','
+                $load = (Get-CimInstance -ClassName Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+                $standin = New-StandIn -Name "m-$round-$leg" -Config @{ child_seconds = 180 }
                 $t0 = [datetime]::UtcNow
-                $app = Start-App -Kind twin -Stamp $standin.Dir -Only $only
+                $app = $(if ($leg -ceq 'whole-twin') { Start-App -Kind twin -Stamp $standin.Dir } else { Start-App -Kind twin -Stamp $standin.Dir -Only $leg })
                 Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
+                $tp = [datetime]::UtcNow
                 $null = Wait-AppLog -App $app -Pattern '^page loaded'
                 $child = [int] ((Wait-StandInDid -StandIn $standin -Pattern '^child:\d+$') -replace '^child:', '')
                 $server = Get-ServerId -App $app
@@ -531,12 +569,11 @@ Describe 'measure: how long the app takes to end after its server' -Skip:(-not $
                 $null = Wait-StandInDid -StandIn $standin -Pattern '^close$'
                 $gone = Wait-Gone -Id $server -Seconds 60
                 $t2 = [datetime]::UtcNow
-                $end = Get-AppEnd -App $app -ServerEnd $t2 -Seconds 15
-                Write-Host ('MEASURE {0} without={1} start={2:0.0} servergone={3}:{4:0.0} {5}' -f $round, $only, ($t1 - $t0).TotalSeconds, $gone, ($t2 - $t1).TotalSeconds, $end.Said)
+                $said = $(if ($leg -ceq 'whole-twin') { "still there: $(-not (Wait-Gone -Id $app.Id -Seconds 15))" } else { (Get-AppEnd -App $app -ServerEnd $t2 -Seconds 15).Said })
                 $t3 = [datetime]::UtcNow
                 Stop-Process -Id $child -Force -ErrorAction SilentlyContinue
                 Stop-Apps
-                Write-Host ('MEASURE {0} without={1} cleanup={2:0.0}' -f $round, $only, ([datetime]::UtcNow - $t3).TotalSeconds)
+                Write-Host ('MEASURE {0} {1} [{2} load={3}] pressed={4:0.0} page={5:0.0} servergone={6}:{7:0.0} watched={8:0.0} cleanup={9:0.0} {10}' -f $round, $leg, $there, $load, ($tp - $t0).TotalSeconds, ($t1 - $tp).TotalSeconds, $gone, ($t2 - $t1).TotalSeconds, ($t3 - $t2).TotalSeconds, ([datetime]::UtcNow - $t3).TotalSeconds, $said)
             }
         }
     }
