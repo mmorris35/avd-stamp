@@ -463,6 +463,37 @@ Describe 'check 5 (review B1): the live-seam check and its twin run clean as pro
         ($out -join "`n") | Should -Match "'exit 69' in stamp.ps1 = 0"
         ($out -join "`n") | Should -Match 'smoke stamp bootstrap exit 2'
     }
+    It 'its two runs with the fakes off never see the Azure CLI folder of whoever starts it: that one stays empty (twin: a call of az that is given a folder writes into it)' {
+        $own = Join-Path $TestDrive 'own-azure'; $twin = Join-Path $TestDrive 'twin-azure'; $dir = Join-Path $TestDrive 'az-stand-in'
+        foreach ($d in $own, $twin, $dir) { $null = New-Item -ItemType Directory -Path $d }
+        $seen = Join-Path $dir 'seen.txt'
+        $saved = $env:PATH, $env:AZURE_CONFIG_DIR
+        try {
+            # On Windows the stamp starts the CLI's own python, never az.cmd (lib/clients/AzCli.ps1 Resolve-AzCliStart), so
+            # the real CLI is asked there. Elsewhere a stand-in for az does the same (it writes into the folder it is given),
+            # is signed in to nothing, and writes down which folder that was and what lay in it.
+            if (-not $IsWindows) {
+                Set-Content -LiteralPath (Join-Path $dir 'az') -Value '#!/bin/sh', ('echo "$AZURE_CONFIG_DIR" >> "' + $seen + '"'), ('ls -A "$AZURE_CONFIG_DIR" >> "' + $seen + '"'), 'touch "$AZURE_CONFIG_DIR/written"', 'exit 1'
+                & chmod +x (Join-Path $dir 'az')
+                $env:PATH = $dir + [System.IO.Path]::PathSeparator + $env:PATH
+            }
+            $env:AZURE_CONFIG_DIR = $twin
+            $null = & az account show 2>&1
+            $LASTEXITCODE | Should -Not -Be 0 -Because 'an empty folder holds no sign-in'
+            @(Get-ChildItem -LiteralPath $twin -Force).Count | Should -BeGreaterThan 0 -Because 'twin: az writes into the folder it is given; if it did not, this test would prove nothing'
+            if (Test-Path -LiteralPath $seen) { Remove-Item -LiteralPath $seen }
+
+            $env:AZURE_CONFIG_DIR = $own
+            $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') 2>&1 | ForEach-Object { "$_" }
+            $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
+        } finally { $env:PATH, $env:AZURE_CONFIG_DIR = $saved }
+        @(Get-ChildItem -LiteralPath $own -Force | ForEach-Object Name) | Should -BeNullOrEmpty -Because 'no az of the two runs was given this folder'
+        if (-not $IsWindows) {
+            $lines = @(Get-Content -LiteralPath $seen | ForEach-Object Trim | Where-Object { $_ })
+            $lines.Count | Should -BeGreaterThan 0 -Because 'without a call of az this test proves nothing'
+            foreach ($l in $lines) { $l | Should -Match 'stamp-live-seam-[0-9a-f]{8}/azure$' -Because 'the folder is the run''s own, and a line that is no folder would be a file in it' }
+        }
+    }
     It 'ci/live-seam.ps1 -Twin exits 0: with a not-built client put back (a) and an unlisted Stub: line (b), the check fails by name both times' {
         $pwsh = (Get-Process -Id $PID).Path
         $out = & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'ci' 'live-seam.ps1') -Twin 2>&1 | ForEach-Object { "$_" }
