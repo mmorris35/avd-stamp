@@ -137,6 +137,7 @@ Describe 'D2 and D4: the plan names every resource it changes, by address and ac
         $rows[0].action | Should -Be 'create'
         $a = Invoke-Stamp -Verb apply -Values $w.values -Typed (@($ApplyTyped) + @([string] $Phrases.record_setting_as_found))
         $a.exit | Should -Be 0 -Because $a.output
+        $a.output | Should -Not -Match 'changed but not in the plan: ' -Because 'the twin of D3 below'
         (Get-LatestReadback $w).counts.changes_not_in_plan | Should -Be 0
         (Read-FakeState).tf_state | Should -Contain $Addr.singleton
         $p2 = Invoke-Stamp -Verb plan -Values $w.values
@@ -171,14 +172,6 @@ Describe 'D3: an address apply changed that the plan did not list is named, and 
         $named[0] | Should -Match ([regex]::Escape("changed but not in the plan: $($Addr.singleton) (create, stage all)"))
         (Get-LatestReadback $w).counts.changes_not_in_plan | Should -Be 1
         (Get-LatestReadback $w).result | Should -Be 'ok'
-    }
-    It 'with the plan as it is made now, the same apply counts 0 (the twin of the line above)' {
-        $w = New-TestWorld
-        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
-        $r = Invoke-PlanThenApply -World $w -ApplyTyped (@($ApplyTyped) + @([string] $Phrases.record_setting_as_found))
-        $r.apply.exit | Should -Be 0 -Because $r.apply.output
-        $r.apply.output | Should -Not -Match 'changed but not in the plan: '
-        (Get-LatestReadback $w).counts.changes_not_in_plan | Should -Be 0
     }
     It 'unit: an address in two stages counts once; one in the plan is not named' {
         $planned = @(@{ stage = 'plan'; address = 'module.a.x'; action = 'create' })

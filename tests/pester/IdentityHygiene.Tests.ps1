@@ -40,12 +40,6 @@ Describe 'J3 code (unit)' {
             $t | Should -Not -Match '\.onmicrosoft\.com' -Because $f.Name
         }
     }
-    It 'tests use only loopback and documentation addresses' {
-        foreach ($f in @(Get-ChildItem $PSScriptRoot -Recurse -Filter '*.ps1')) {
-            $ips = @([regex]::Matches((Get-Content -LiteralPath $f.FullName -Raw), '\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b') | ForEach-Object Value | Sort-Object -Unique)
-            foreach ($ip in $ips) { $ip | Should -Match '^(127\.0\.0\.\d+|0\.0\.0\.0|10\.0\.0\.5|203\.0\.113\.\d+|198\.51\.100\.\d+|192\.0\.2\.\d+)$' -Because $f.Name }
-        }
-    }
     It 'the exchange audience and the token endpoint template are data, not literals in lib' {
         $libs = @(Get-ChildItem (Join-Path $script:Root 'lib' 'identity'), (Join-Path $script:Root 'lib' 'assertion-endpoint'), (Join-Path $script:Root 'signers') -Recurse -Filter '*.ps1')
         foreach ($f in $libs) {

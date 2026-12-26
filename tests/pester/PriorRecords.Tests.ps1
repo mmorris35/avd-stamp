@@ -1,4 +1,4 @@
-# Check 5: write-once prior records (the local-directory helpers), the outside-the-repo rule for their directory [J2-2], and the wrapper's singleton record end to end (J6: in the state storage account).
+# Check 5: the outside-the-repo rule for the directory of prior records [J2-2]. The records themselves, end to end: Singletons.Tests.ps1.
 BeforeAll { . (Join-Path $PSScriptRoot 'Helpers.ps1') }
 
 Describe 'Resolve-PriorRecordsDir [J2-2]' {
@@ -51,45 +51,5 @@ Describe 'Resolve-PriorRecordsDir [J2-2]' {
         $r = Invoke-Stamp -Verb plan -Values $w.values
         $r.exit | Should -Be 2
         $r.output | Should -Match 'resolves inside the repository working tree'
-    }
-}
-
-Describe 'singleton prior record (state storage account, J6)' {
-    BeforeEach { $script:w = New-TestWorld }
-    It 'end-to-end: apply writes the record to the state storage account, re-apply leaves it alone, undo restores, and refuses when the record is gone' {
-        # J6: the singleton record lives in the state storage account (data/singletons.json record), never under prior_records_dir.
-        Invoke-Stamp -Verb plan -Values $w.values | Out-Null
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
-        (Get-LatestReadback $w).counts.prior_records_written | Should -Be 1
-        Test-Path (Join-Path $w.prior 'securityDefaults.json') | Should -BeFalse -Because 'the record is a blob in the state account, not a local file'
-        $blobKey = "$((Get-StampData 'singletons').record.container)/securityDefaults.json"
-        $before = (Read-FakeState).storage['ststampexample'].blobs[$blobKey]
-        $before | Should -Not -BeNullOrEmpty
-        Invoke-Stamp -Verb plan -Values $w.values | Out-Null
-        $again = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
-        $again.exit | Should -Be 0
-        $again.output | Should -Match 'left alone'
-        (Read-FakeState).storage['ststampexample'].blobs[$blobKey] | Should -Be $before
-        (Get-LatestReadback $w).counts.prior_records_written | Should -Be 0
-
-        # J6: with the record present, undo restores the recorded value (PATCH, read back) before destroy and reports 'restored'.
-        $phr0 = (Get-StampData 'confirmations').phrases.undo
-        $ok = Invoke-Stamp -Verb undo -Values $w.values -Typed @($phr0)
-        $ok.exit | Should -Be 0
-        $rbu = Get-LatestReadback $w
-        @($rbu.objects | Where-Object { $_.id -eq 'securityDefaults' })[0].state | Should -Be 'restored'
-        $rbu.counts.prior_records_verified | Should -Be 1
-        # C2: undo deleted the VM and its Entra device is still there, so a second stamp needs the operator's step first.
-        Remove-FakeLeftoverDevice | Should -Be 1
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)).exit | Should -Be 0
-
-        Edit-FakeState { param($s) $s.storage['ststampexample'].blobs = [ordered]@{} }
-        $destroysBefore = @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count
-        $phr = (Get-StampData 'confirmations').phrases.undo
-        $u = Invoke-Stamp -Verb undo -Values $w.values -Typed @($phr)
-        $u.exit | Should -Be 2
-        $u.output | Should -Match 'no prior record for .securityDefaults'
-        @((Read-FakeState).calls | Where-Object { $_ -eq 'destroy' }).Count | Should -Be $destroysBefore -Because 'a refused undo never reaches destroy'
     }
 }

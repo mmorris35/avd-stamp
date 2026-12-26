@@ -337,7 +337,6 @@ Describe 'the live clients over a scripted transport' {
             $wire = { param($Request) $sent.Add([pscustomobject]@{ method = $Request.method; url = $Request.url; body = $Request.body; bytes = $(if ($Request.Contains('bytes')) { $Request.bytes } else { $null }); token = [string] $Request.headers['Authorization']; type = $Request.content_type }); & $reply $Request $sent.Count }.GetNewClosure()
             New-LiveTransportClient -TokenProvider $tokens -Transport $wire -Sleeper { }
         }
-        function New-Answer { param([int] $Status, $Body, [hashtable] $Headers = @{}) [ordered]@{ status = $Status; headers = $Headers; body = $(if ($null -eq $Body) { '' } else { $Body | ConvertTo-Json -Depth 8 }) } }
     }
     It 'each call goes to the documented address with the documented method' {
         $apps = New-LiveAppsClient -Transport (New-Wire { param($Request) if ($Request.method -eq 'GET' -and $Request.url -match 'assignments$|filter') { [ordered]@{ status = 200; headers = @{}; body = '{"value":[]}' } } elseif ($Request.url -match '/assign$|/commit$' -or $Request.method -in 'PATCH', 'DELETE') { [ordered]@{ status = 204; headers = @{}; body = '' } } else { [ordered]@{ status = 201; headers = @{}; body = '{"id":"33333333-cccc-4ccc-8ccc-333333333333","uploadState":"commitFileSuccess","azureStorageUri":"u"}' } } })

@@ -149,8 +149,9 @@ Describe 'CI asks how old it is (ci/settings_review.ps1)' {
         $changed = New-DataCopy -File 'avd' -Old '"size": "Standard_D4as_v5"' -New '"size": "Standard_D8as_v5"'
         $gone = New-DataCopy; Remove-Item -LiteralPath (Join-Path $gone 'data' 'settings-review.json')
         foreach ($for in 'watch', 'release') {
-            (Invoke-ReviewAge -For $for -Now $Day -Root $changed).out | Should -Match 'FAIL .*data/avd\.json'
-            (Invoke-ReviewAge -For $for -Now $Day -Root $changed).code | Should -Be 1
+            $r = Invoke-ReviewAge -For $for -Now $Day -Root $changed
+            $r.out | Should -Match 'FAIL .*data/avd\.json'
+            $r.code | Should -Be 1
             (Invoke-ReviewAge -For $for -Now $Day -Root $gone).code | Should -Be 1
             (Invoke-ReviewAge -For $for -Now $Day.AddDays(-3)).code | Should -Be 1
         }

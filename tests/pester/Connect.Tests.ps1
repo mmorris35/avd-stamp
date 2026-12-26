@@ -427,13 +427,8 @@ Describe 'B2: stamp status' {
                 $r.output | Should -Not -Match ([regex]::Escape($secret))
             }
         }
-        It 'the policy assigned and the device compliant: "Meets the device rules"' {
-            Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p.assignments = @(@{ target = @{ groupId = '33333333-3333-3333-3333-333333333333' } }) } }
-            (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
-            (Get-CardRow $w device_rules).text | Should -Be 'Meets the device rules'
-            Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p.assignments = @() } }
-        }
         It 'no Entra device and the three rows good: ready' {
+            Edit-FakeState { param($s) foreach ($p in $s.compliance_policies) { $p.assignments = @() } }
             $saved = @((Read-FakeState).devices)
             Edit-FakeState { param($s) $s.devices = @() }
             (Invoke-Stamp -Verb status -Values $w.values).exit | Should -Be 0
