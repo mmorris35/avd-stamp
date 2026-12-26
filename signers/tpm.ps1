@@ -92,7 +92,6 @@ Set-StrictMode -Version Latest
             KeySource        = $(if ($seam) { 'test-seam' } else { 'platform' })
             Certificate      = $cert
             Thumbprint       = $cert.Thumbprint
-            ThumbprintSha256 = Get-CertificateThumbprintSha256 -Certificate $cert
             NotAfter         = $cert.NotAfter.ToUniversalTime()
             Exportable       = $false
             TestOnly         = $seam

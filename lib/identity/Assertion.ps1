@@ -23,13 +23,9 @@ function ConvertFrom-Base64Url {
     [Convert]::FromBase64String($s)
 }
 
-function Get-SignerSettingsPath {
-    (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'data' 'signers.json')).Path
-}
-
 function Get-SignerSettings {
     param([string] $Path)
-    if (-not $Path) { $Path = Get-SignerSettingsPath }
+    if (-not $Path) { $Path = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'data' 'signers.json')).Path }
     Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
 }
 

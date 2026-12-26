@@ -192,16 +192,6 @@ Describe 'bind, lifecycle and prior runs (end-to-end, twins)' {
         }
         finally { Stop-AssertionEndpoint -Endpoint $ep }
     }
-    It 'Invoke-WithAssertionEndpoint stops the endpoint when the body throws' {
-        $dir = New-TestRunDir
-        $captured = $null
-        $params = @{ Signer = $script:Pair.Signer; SignerInfo = $script:Pair.Info; ClientId = $script:TestClientId; TenantId = $script:TestTenantId; RunDir = $dir }
-        { Invoke-WithAssertionEndpoint -StartParameters $params -ScriptBlock { param($ep) $script:Captured = $ep; throw 'body failed' } } | Should -Throw 'body failed'
-        $captured = $script:Captured
-        $captured.Stopped | Should -BeTrue
-        Test-Path $captured.TokenPath | Should -BeFalse
-        $captured.Listener.IsListening | Should -BeFalse
-    }
     It 'the token never appears on the endpoint object or in a URL' {
         $ep = Start-TestEndpoint
         try {

@@ -285,6 +285,10 @@ Describe 'check 1: the live Terraform client runs the pinned CLI the documented 
         Get-RefusalReason { $set2.clients.terraform.Plan($set2.values, @{}) } | Should -Be 'terraform-failed'
         $runDir2 = Split-Path -Parent (@(@($tf2.Calls | Where-Object { $_.verb -eq 'plan' })[0].arguments | Where-Object { $_ -like '-out=*' })[0].Substring(5))
         Test-Path -LiteralPath $runDir2 | Should -BeFalse
+        # The endpoint is stopped too when the body fails: nothing answers on its address any more.
+        $url2 = [string] @($tf2.Calls | Where-Object { $_.verb -eq 'plan' })[0].environment['TF_VAR_oidc_request_url']
+        $url2 | Should -Match '^http://127\.0\.0\.1:\d+/'
+        { Invoke-WebRequest -Uri $url2 -UseBasicParsing -TimeoutSec 5 -SkipHttpErrorCheck } | Should -Throw
     }
     It 'a stage flag outside data/terraform.json commands refuses by name; a stage not starting with apply or destroy refuses by name' {
         Get-RefusalReason { ConvertTo-TerraformStageArguments -StageArguments @('apply', '-var=x=1') -PlanFile 'p' -For plan } | Should -Be 'terraform-stage-arguments'

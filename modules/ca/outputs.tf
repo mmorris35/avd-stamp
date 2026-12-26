@@ -23,8 +23,3 @@ output "device_filter_rule" {
   description = "The rendered device-class exclude filter, for the read-back and the tests."
   value       = local.device_rule
 }
-
-output "exclude_groups" {
-  description = "Excluded groups per policy as the module built them (the emergency group first)."
-  value       = local.final_exclude_groups
-}

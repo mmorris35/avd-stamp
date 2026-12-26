@@ -1,15 +1,8 @@
-# Root composition: state (J2), identity (J3), authstrength and ca (J4), avd (J5), intune and tenant-singletons (J6),
+# Root composition: identity (J3), authstrength and ca (J4), avd (J5), intune and tenant-singletons (J6),
 # the enforce wiring (J7).
 
 locals {
   gates = jsondecode(file("${path.module}/data/gates.json"))
-}
-
-module "state" {
-  source = "./modules/state"
-
-  resource_group_name = var.resource_group_name
-  location            = var.location
 }
 
 module "identity" {

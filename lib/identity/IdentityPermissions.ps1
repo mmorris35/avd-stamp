@@ -9,7 +9,6 @@ $script:IdentityAlwaysRefused = @('Directory.ReadWrite.All', 'RoleManagement.Rea
 #   Directory.ReadWrite.All            19dbc75e-c2e2-444c-a770-ec69d8559fc7
 #   RoleManagement.ReadWrite.Directory 9e3f62cf-ca93-4989-b6ce-bf83c28f9fe8
 $script:IdentityAlwaysRefusedIds = @('19dbc75e-c2e2-444c-a770-ec69d8559fc7', '9e3f62cf-ca93-4989-b6ce-bf83c28f9fe8')
-$script:IdentityScopes = @('tenant', 'resource-group')
 # Fleet identity design v2 section 2: these hold for the profile named fleet-test whatever the data file says. In
 # code on purpose, like the always-refused list: a data edit cannot widen the read-only test identity.
 $script:FleetTestProfileName = 'fleet-test'
@@ -19,10 +18,6 @@ $script:FleetTestAzureRolesAllowed = @('Contributor')
 $script:CustomRoleScope = 'subscription'
 $script:CustomRoleActionSuffix = '/read'
 $script:GuidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-
-function Get-IdentityPermissionsPath {
-    (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'data' 'identity-permissions.json')).Path
-}
 
 function Test-IdentityCitation {
     param([string] $Url)
@@ -126,7 +121,7 @@ function Get-IdentityPermissions {
       Loads and validates the identity permissions data file. Throws 'refused: ...' naming the first bad row.
     #>
     param([string] $Path)
-    if (-not $Path) { $Path = Get-IdentityPermissionsPath }
+    if (-not $Path) { $Path = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' 'data' 'identity-permissions.json')).Path }
     $data = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
     foreach ($key in 'graph_resource_app_id', 'readwrite_all_allow_list', 'graph_application_permissions', 'azure_roles', 'constrained_roles', 'custom_roles', 'profiles', 'rbac_condition') {
         if (-not $data.PSObject.Properties[$key]) { throw "refused: identity-data-incomplete: $Path lacks '$key'" }

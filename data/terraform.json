@@ -30,7 +30,7 @@
     "scrub_replacement": "<redacted>"
   },
   "backend": {
-    "comment": "Partial backend configuration (versions.tf: use_oidc only; the names are supplied at init, never committed). The state account is the operator's state_storage_account; the container and key equal modules/state defaults. Entra ID auth to the data plane (use_azuread_auth: design 3.4, shared key off). The identity for the backend comes from the environment entries below (backend azurerm docs: ARM_USE_OIDC, ARM_CLIENT_ID, ARM_TENANT_ID, ARM_SUBSCRIPTION_ID).",
+    "comment": "Partial backend configuration (versions.tf: use_oidc only; the names are supplied at init, never committed). The state account is the operator's state_storage_account; bootstrap makes it, and nothing in Terraform claims it. Entra ID auth to the data plane (use_azuread_auth: design 3.4, shared key off). The identity for the backend comes from the environment entries below (backend azurerm docs: ARM_USE_OIDC, ARM_CLIENT_ID, ARM_TENANT_ID, ARM_SUBSCRIPTION_ID).",
     "learn": "https://developer.hashicorp.com/terraform/language/backend/azurerm#microsoft-entra-id-with-openid-connect--workload-identity-federation",
     "init_arguments": ["init", "-input=false", "-lockfile=readonly", "-no-color", "-reconfigure"],
     "config_from_values": { "storage_account_name": "state_storage_account" },

@@ -10,7 +10,6 @@ $script:RehearsalRepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' '..
 . (Join-Path $script:RehearsalRepoRoot 'lib' 'Confirm.ps1')
 
 function Get-RehearsalRepoRoot { return $script:RehearsalRepoRoot }
-function Get-RehearsalRoot { return $script:RehearsalRoot }
 
 function Get-RehearsalRules {
     # The "rehearsal" section of data/avd.json.

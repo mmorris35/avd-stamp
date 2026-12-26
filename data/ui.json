@@ -208,7 +208,6 @@
       "azapi_resource_action": { "group": "desktop", "name": "Desktop given to its user" },
       "azuread_conditional_access_policy": { "group": "signin_rules", "name": "Sign-in rule" },
       "msgraph_resource.strength": { "group": "signin_rules", "name": "Sign-in strength" },
-      "msgraph_resource.securityDefaults": { "group": "signin_rules", "name": "Basic sign-in protection setting" },
       "msgraph_update_resource": { "group": "signin_rules", "name": "Basic sign-in protection setting" },
       "msgraph_resource.compliance": { "group": "device_rules", "name": "Device rule set" },
       "msgraph_resource.updates": { "group": "device_rules", "name": "Windows update rule" },
