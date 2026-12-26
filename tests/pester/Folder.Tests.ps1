@@ -50,7 +50,7 @@ BeforeAll {
     function New-Clone {
         # A git clone of the test's own with one committed file.
         $dir = Join-Path $TestDrive ('clone-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); $null = New-Item -ItemType Directory -Path $dir
-        Set-Content -LiteralPath (Join-Path $dir 'a.txt') -Value 'one'
+        [System.IO.File]::WriteAllText((Join-Path $dir 'a.txt'), "one`n")   # LF on every system: Set-Content would end the line as the system does
         foreach ($c in @('init', '-q'), @('add', 'a.txt'), @('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'one')) { $null = & git -C $dir @c 2>&1; $LASTEXITCODE | Should -Be 0 }
         return $dir
     }
