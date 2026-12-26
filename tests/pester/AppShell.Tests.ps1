@@ -226,15 +226,28 @@ BeforeAll {
         }
         throw "the page never said one of: $($Text -join ' / '). It says '$seen'. Log: $((Get-AppLog -App $App) -join ' | ')"
     }
+    function Wait-PageOpen {
+        # The practice page is there. The page reads the desktop once by itself when it opens, and that read says who is signed in
+        # (ui.js timedRead). In practice mode somebody always is, so after some seconds "Start by signing in." becomes "Nothing is
+        # built yet." without a click, sooner or later than a test gets here. Returns which of the two it says.
+        param($App)
+        return Wait-PageSentence -App $App -Text ([string] $Data.states.sign_in_first.sentence), ([string] $Data.states.nothing_built.sentence)
+    }
     function Step-PageToBuild {
         # Practice mode, from the first page to a build that runs: sign in, plan, look at the plan, build, say yes.
         param($App)
         $s = $Data.states
-        $null = Wait-PageSentence -App $App -Text ([string] $s.sign_in_first.sentence)
-        Push-AppElement -App $App -Id 'main'
-        $null = Wait-PageSentence -App $App -Text ([string] $s.nothing_built.sentence)
-        Push-AppElement -App $App -Id 'main'
-        $null = Wait-PageSentence -App $App -Text ([string] $s.planned.sentence), ([string] $s.planned_change.sentence)
+        # The main button signs in or, when the page has found the sign-in by itself meanwhile, makes the plan.
+        $planned = @([string] $s.planned.sentence, [string] $s.planned_change.sentence)
+        $now = Wait-PageOpen -App $App
+        if ($now -ceq [string] $s.sign_in_first.sentence) {
+            Push-AppElement -App $App -Id 'main'
+            $now = Wait-PageSentence -App $App -Text (@([string] $s.nothing_built.sentence) + $planned)
+        }
+        if ($now -cnotin $planned) {
+            Push-AppElement -App $App -Id 'main'
+            $null = Wait-PageSentence -App $App -Text $planned
+        }
         Push-AppElement -App $App -Id 'main'
         # Build is offered once the server knows that this window has shown the plan; until then the button does nothing.
         $until = [datetime]::UtcNow.AddSeconds(120); $yes = $null
@@ -690,7 +703,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
             Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
             $script:PracticeLine = Wait-AppLog -App $app -Pattern '^webview2 made: '
             $null = Wait-AppLog -App $app -Pattern '^page loaded'
-            $null = Wait-PageSentence -App $app -Text ([string] $Data.states.sign_in_first.sentence)
+            $null = Wait-PageOpen -App $app
             $server = Get-Process -Id (Get-ServerId -App $app)
             [int64] $server.MainWindowHandle | Should -Be 0 -Because 'no PowerShell window beside the app'
             $null = Find-AppElement -App $app -Name ([string] $Data.practice.banner)
@@ -848,7 +861,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
     It 'B6: Windows asks whether it may sign out: with nothing running the app says yes and, when the shutdown is cancelled, starts the server again without a word; during a run it asks Windows to wait' {
         $app = Start-App -DelayMs 1500
         Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
-        $null = Wait-PageSentence -App $app -Text ([string] $Data.states.sign_in_first.sentence)
+        $null = Wait-PageOpen -App $app
         $first = Get-ServerId -App $app
         Send-AppMessage -App $app -Message 0x0011 | Should -Be 1
         $null = Wait-AppLog -App $app -Pattern '^shutdown: nothing runs, allowed'
@@ -875,7 +888,7 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows) {
     It 'B2: "Leave practice mode" is refused during a run with data''s words, and leads back to the first window when nothing runs; cancelling the file dialog changes nothing' {
         $app = Start-App -DelayMs 1500
         Push-AppElement -App $app -Name ([string] $Data.shell.start.practice)
-        $null = Wait-PageSentence -App $app -Text ([string] $Data.states.sign_in_first.sentence)
+        $null = Wait-PageOpen -App $app
         $server = Get-ServerId -App $app
         # The file dialog comes first, and closing it sends nothing to the server.
         Push-AppElement -App $app -Name ([string] $Data.shell.menu.top) -Menu
