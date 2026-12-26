@@ -1,13 +1,3 @@
-output "compliance_policy_name" {
-  description = "Display name of the compliance policy."
-  value       = local.compliance_body.displayName
-}
-
-output "compliance_policy_id" {
-  description = "Graph id of the compliance policy."
-  value       = msgraph_resource.compliance[local.compliance_shape].id
-}
-
 output "compliance_values" {
   description = "The compliance setting values as planned (data defaults with the input overrides), for the read-back and the tests."
   value       = local.compliance_values
@@ -16,16 +6,6 @@ output "compliance_values" {
 output "compliance_left_out" {
   description = "The compliance settings left out of the policy for this profile (data/intune.json compliance.left_out), sorted."
   value       = local.left_out_keys
-}
-
-output "catalog_policy_ids" {
-  description = "Graph ids of the settings-catalog policies, keyed by data name."
-  value       = { for k, r in msgraph_resource.catalog : k => r.id }
-}
-
-output "catalog_policy_names" {
-  description = "Names of the settings-catalog policies, keyed by data name."
-  value       = { for k, b in local.catalog_bodies : k => b.name }
 }
 
 output "assignment_state" {

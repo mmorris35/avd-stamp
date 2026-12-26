@@ -398,5 +398,4 @@ function Invoke-StampBootstrap {
     # A6: encryption at host. Last, and never a reason to fail: the identity, the state location and the groups are done.
     $feature = Complete-EncryptionAtHostFeature -Client $client -Clock $Clients.clock -Rules $rules -SubscriptionId $subscriptionId -StateDir (Resolve-PriorRecordsDir -Dir ([string] $V.state_dir))
     $Readback.counts.bootstrap_writes_sent = $writes + [int] $feature.writes
-    return [ordered]@{ client_id = $appId; writes_sent = $writes + [int] $feature.writes; steps_held = $kept; group_ids = $groups.ids; state = $state; encryption_at_host_registered = [bool] $feature.registered }
 }

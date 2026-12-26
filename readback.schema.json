@@ -350,12 +350,10 @@
             "enum": [
               "OK",
               "MISSING",
-              "present-not-stamp",
               "recorded",
               "record-verified",
               "restored",
               "left",
-              "planned",
               "changed",
               "created",
               "mfa-registered",

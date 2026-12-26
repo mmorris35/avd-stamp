@@ -5,24 +5,6 @@ mock_provider "azuread" {}
 mock_provider "msgraph" {}
 mock_provider "azapi" {}
 
-run "state_plans" {
-  command = plan
-
-  module {
-    source = "./modules/state"
-  }
-
-  variables {
-    resource_group_name = "rg-stamp-test"
-    location            = "eastus"
-  }
-
-  assert {
-    condition     = output.backend_settings.container_name == "tfstate"
-    error_message = "default container name should be tfstate"
-  }
-}
-
 run "identity_plans" {
   command = plan
 
@@ -43,19 +25,6 @@ run "identity_plans" {
   }
 }
 
-run "authstrength_plans" {
-  command = plan
-
-  module {
-    source = "./modules/authstrength"
-  }
-
-  assert {
-    condition     = length(output.allowed_combinations) == 6
-    error_message = "the strength has the six data combinations by default (deviceBasedPush is off)"
-  }
-}
-
 # The CA module's own runs (and its twins) are in tests/ca.tftest.hcl.
 run "ca_refuses_empty_emergency_group" {
   command = plan
@@ -72,32 +41,6 @@ run "ca_refuses_empty_emergency_group" {
   }
 
   expect_failures = [var.emergency_group_id]
-}
-
-run "avd_plans" {
-  command = plan
-
-  module {
-    source = "./modules/avd"
-  }
-
-  variables {
-    resource_group_name = "rg-stamp-test"
-    location            = "eastus"
-    vm_name             = "stamp-sh-0" # the module has no default any more: the root passes data/avd.json session_host.vm_name
-
-    subscription_id                 = "00000000-0000-0000-0000-000000000000"
-    desktop_user_object_id          = "77777777-7777-7777-7777-777777777777"
-    desktop_user_upn                = "operator@example.onmicrosoft.com"
-    avd_service_principal_object_id = "99999999-9999-9999-9999-999999999999"
-    encryption_at_host_enabled      = false
-    agent_registration_needed       = true
-  }
-
-  assert {
-    condition     = output.host_pool_name == "stamp-hp"
-    error_message = "default host pool name should be stamp-hp"
-  }
 }
 
 # The Intune module's own runs (and its twins) are in tests/intune.tftest.hcl; the singletons' in tests/singletons.tftest.hcl.

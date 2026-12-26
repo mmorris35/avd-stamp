@@ -106,9 +106,7 @@
         "modules/avd/variables.tf | variable application_group_name | default | \"stamp-dag\"",
         "modules/avd/variables.tf | variable log_analytics_workspace_name | default | \"stamp-law\"",
         "modules/ca/variables.tf | variable policy_prefix | default | \"stamp\"",
-        "modules/intune/variables.tf | variable policy_prefix | default | \"stamp\"",
-        "modules/state/variables.tf | variable container_name | default | \"tfstate\"",
-        "modules/state/variables.tf | variable state_key | default | \"avd-stamp.tfstate\""
+        "modules/intune/variables.tf | variable policy_prefix | default | \"stamp\""
       ]
     },
     {

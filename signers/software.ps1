@@ -79,7 +79,6 @@ Set-StrictMode -Version Latest
                     KeySource        = 'store'
                     Certificate      = $cert
                     Thumbprint       = $cert.Thumbprint
-                    ThumbprintSha256 = Get-CertificateThumbprintSha256 -Certificate $cert
                     NotAfter         = $cert.NotAfter.ToUniversalTime()
                     Exportable       = $false
                     TestOnly         = $false
@@ -102,7 +101,6 @@ Set-StrictMode -Version Latest
                     KeySource        = 'test-in-memory'
                     Certificate      = $cert
                     Thumbprint       = $cert.Thumbprint
-                    ThumbprintSha256 = Get-CertificateThumbprintSha256 -Certificate $cert
                     NotAfter         = $cert.NotAfter.ToUniversalTime()
                     Exportable       = $true
                     TestOnly         = $true

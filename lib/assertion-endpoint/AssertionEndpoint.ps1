@@ -281,20 +281,6 @@ function Stop-AssertionEndpoint {
     foreach ($p in $problems) { Write-Verbose "Stop-AssertionEndpoint: $p" }
 }
 
-function Invoke-WithAssertionEndpoint {
-    <#
-      .SYNOPSIS
-      Runs a script block with the endpoint up and stops it however the block ends (return, throw or break).
-    #>
-    param(
-        [Parameter(Mandatory)][hashtable] $StartParameters,
-        [Parameter(Mandatory)][scriptblock] $ScriptBlock
-    )
-    $endpoint = Start-AssertionEndpoint @StartParameters
-    try { & $ScriptBlock $endpoint }
-    finally { Stop-AssertionEndpoint -Endpoint $endpoint }
-}
-
 function Get-ProviderEnvironment {
     <#
       .SYNOPSIS

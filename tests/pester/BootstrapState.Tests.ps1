@@ -290,11 +290,7 @@ Describe 'check 2: the stamp-admin and device groups (end-to-end)' {
 }
 
 Describe 'check 4: nothing in Terraform claims the state account (unit over the tree)' {
-    It 'modules/state declares no resource and no data source; its outputs remain for the backend settings' {
-        $main = Get-Content -LiteralPath (Join-Path $RepoRoot 'modules' 'state' 'main.tf') -Raw
-        $main | Should -Not -Match '(?m)^\s*(resource|data)\s+"'
-        $main | Should -Not -Match 'Stub:'
-        (Get-Content -LiteralPath (Join-Path $RepoRoot 'modules' 'state' 'outputs.tf') -Raw) | Should -Match 'output "backend_settings"'
+    It 'no module declares a storage account: bootstrap is its one owner' {
         @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'modules') -Recurse -Filter '*.tf' | Select-String -Pattern 'azurerm_storage_account"' ).Count | Should -Be 0
     }
 }

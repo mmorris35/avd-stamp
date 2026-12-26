@@ -9,10 +9,6 @@ Set-StrictMode -Version Latest
 
 $script:SignersRoot = $PSScriptRoot
 
-function Get-ProfilesPath {
-    (Resolve-Path (Join-Path $PSScriptRoot '..' 'data' 'profiles.json')).Path
-}
-
 function Test-StampTestHarness {
     # True only while Pester itself is on the call stack: the loaded Pester module's files appear as callers.
     # Used by the software signer to gate its test-only in-memory key [J3-3]. No environment variable can turn it on.
@@ -203,7 +199,7 @@ function Select-Signer {
         [Parameter(Mandatory)][string] $Name,
         [string] $ProfilesPath
     )
-    if (-not $ProfilesPath) { $ProfilesPath = Get-ProfilesPath }
+    if (-not $ProfilesPath) { $ProfilesPath = (Resolve-Path (Join-Path $PSScriptRoot '..' 'data' 'profiles.json')).Path }
     $data = Get-Content -LiteralPath $ProfilesPath -Raw | ConvertFrom-Json
     $match = $null
     if ($data.PSObject.Properties['profiles']) { $match = @($data.profiles.PSObject.Properties | Where-Object { $_.Name -ceq $ProfileName }) }
@@ -230,7 +226,7 @@ function Get-SignerInfo {
     <#
       .SYNOPSIS
       Interface method 1: where the key is, as an object with Signer, KeySource, Certificate, Thumbprint,
-      ThumbprintSha256, NotAfter, Exportable and TestOnly. Options are passed through to the implementation.
+      NotAfter, Exportable and TestOnly. Options are passed through to the implementation.
     #>
     param([Parameter(Mandatory)] $Signer, [hashtable] $Options = @{})
     & $Signer.GetSignerInfo @Options

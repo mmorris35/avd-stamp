@@ -85,7 +85,6 @@
   },
   "graph": {
     "base_url": "https://graph.microsoft.com",
-    "default_api_version": "v1.0",
     "calls": {
       "comment": "One documented Graph call per client method. path is appended to base_url/api_version; {x} are the method's arguments, OData-escaped where quoted. The Intune calls are beta per data/intune.json (api_version_reason there). Intune list rows carry assignments (and settings for the catalog) from the documented per-policy sub-collections, so the rows have the shape the fakes and lib/Readback.ps1 use.",
       "GetOrganization": { "method": "GET", "path": "/organization", "api_version": "v1.0", "learn": "https://learn.microsoft.com/en-us/graph/api/organization-list?view=graph-rest-1.0", "maps_to": "tenant_id = value[0].id; default_domain = verifiedDomains[isDefault].name" },
