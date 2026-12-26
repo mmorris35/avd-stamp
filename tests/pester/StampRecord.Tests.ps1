@@ -4,11 +4,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     $script:Phrases = (Get-StampData 'confirmations').phrases
     function New-BuiltWorld {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        $r = Invoke-Stamp -Verb apply -Values $w.values -Typed @($Typed.apply)
-        $r.exit | Should -Be 0 -Because $r.output
-        return $w
+        return New-StampedTestWorld   # built once for this file, put back for each test
     }
     function Get-RecordPath { param($World) return (Join-Path $World.state 'current.json') }
     function New-StateDir { $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0, 8)); $null = New-Item -ItemType Directory -Path $dir; return $dir }
