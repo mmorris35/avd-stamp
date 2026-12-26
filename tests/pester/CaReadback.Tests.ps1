@@ -50,6 +50,20 @@ Describe 'stamp readback: Conditional Access and the strength (end-to-end on the
         $r.output | Should -Match 'emergency exclusion ABSENT'
         (Get-LatestReadback $w).counts.ca_policies_without_emergency_exclusion | Should -Be 1
     }
+    It 'the compliant-device rule leaves out phones and Macs while it only reports, and nothing once it is enforced: <what>' -ForEach @(
+        @{ what = 'as in data'; platforms = @{ includePlatforms = @('all'); excludePlatforms = @('macOS', 'android', 'iOS') }; reporting = $true; enforced = $false },
+        @{ what = 'no platform condition'; platforms = $null; reporting = $false; enforced = $true },
+        @{ what = 'one platform missing'; platforms = @{ includePlatforms = @('all'); excludePlatforms = @('android', 'iOS') }; reporting = $false; enforced = $false }
+    ) {
+        $policy = @{ id = 'x'; displayName = "stamp: $((Get-StampData 'ca-templates').templates.'compliant-device'.display_name)"; state = $ReportOnly; conditions = @{ users = @{ excludeGroups = @($Emergency) }; platforms = $platforms } }
+        Test-CaPolicyPlatforms -Policy $policy -Enforced $false | Should -Be $reporting
+        Test-CaPolicyPlatforms -Policy $policy -Enforced $true | Should -Be $enforced
+        Set-FakeCaWorld
+        Edit-FakeState { param($s) $policy.id = 'aaaaaaaa-0000-0000-0000-000000000004'; $s.ca_policies = @($s.ca_policies) + @($policy) }
+        $r = Invoke-Stamp -Verb 'readback' -Values $w.values
+        $r.exit | Should -Be $(if ($reporting) { 0 } else { 2 }) -Because $r.output
+        @((Get-LatestReadback $w).objects | Where-Object { $_.id -eq 'aaaaaaaa-0000-0000-0000-000000000004' })[0].state | Should -Be $(if ($reporting) { 'OK' } else { 'MISSING' })
+    }
     It 'twin: a strength whose allowedCombinations differ from data shows MISSING and refuses' {
         Set-FakeCaWorld -Combinations @('password,microsoftAuthenticatorPush', 'password,sms')
         $r = Invoke-Stamp -Verb 'readback' -Values $w.values

@@ -71,6 +71,7 @@ function New-FakeState {
         devices             = @()
         users               = @()
         ca_policies         = @()
+        ca_platforms_stay   = $false   # a state change that leaves the platforms as they were
         auth_strengths      = @()
         # compliance_policies: /deviceManagement/deviceCompliancePolicies rows (id, displayName, the windows10CompliancePolicy
         # properties, assignments[].target{@odata.type, groupId}). configuration_policies: /deviceManagement/configurationPolicies
@@ -502,6 +503,8 @@ function New-FakeClients {
             $caState = if ($vars.ContainsKey($enforcedVar) -and $vars[$enforcedVar] -eq 'true') { [string] $gates.enforce.ca_enabled_state } else { [string] (Get-StampData 'ca-templates').state.report_only }
             foreach ($p in @($s.ca_policies | Where-Object { (Test-StampPolicyName -Kind 'conditional-access-policy' -Name $_.displayName) })) {
                 if ([string] $p.state -ne $caState) { $p.state = $caState; $s.calls += @("terraform ca-policy $($p.id) state=$caState") }
+                $template = @((Get-StampData 'ca-templates').templates.Values | Where-Object { "$($gates.name_conflicts.policy_prefix): $($_.display_name)" -ceq $p.displayName })[0]
+                if (-not $s.ca_platforms_stay) { $p.conditions.platforms = Get-FakePlatforms -Template $template -Enforced ($caState -ceq [string] $gates.enforce.ca_enabled_state) }
             }
         }
         if ($null -ne $sdChange -and $null -eq $joinRefused) {
@@ -1342,6 +1345,14 @@ function Get-FakeTerraformStageChanges {
     return @($rows)
 }
 
+function Get-FakePlatforms {
+    # The platform condition of a template as Graph holds it (camel case); $null when the policy has none.
+    param([Parameter(Mandatory)] $Template, [Parameter(Mandatory)][bool] $Enforced)
+    $p = $(if (-not $Enforced -and $Template.ContainsKey('platforms_report_only')) { $Template.platforms_report_only } elseif ($Template.ContainsKey('platforms')) { $Template.platforms })
+    if ($null -eq $p) { return $null }
+    return @{ includePlatforms = @($p.include_platforms); excludePlatforms = @($p.exclude_platforms) }
+}
+
 function Get-FakeStampNames {
     # The display names the stamp creates, from data (the same names modules/ca, modules/authstrength and modules/intune render).
     $ca = Get-StampData 'ca-templates'; $strength = Get-StampData 'auth-strength'; $intune = Get-StampData 'intune'
@@ -1385,7 +1396,7 @@ function Add-FakeStampIdentityObjects {
     foreach ($k in $names.policies.Keys) {
         $p = $names.policies[$k]
         if (@($State.ca_policies | Where-Object { $_.displayName -eq $p.displayName }).Count -gt 0) { continue }
-        $State.ca_policies = @($State.ca_policies) + @([ordered]@{ id = $p.id; displayName = $p.displayName; state = [string] $ca.state.report_only; conditions = @{ users = @{ excludeGroups = $excludes } }; grantControls = @{ builtInControls = @(); authenticationStrength = $(if ($k -eq (Get-StampData 'gates').enforce.ca_mfa_template) { @{ id = $names.strength.id } } else { $null }) } })
+        $State.ca_policies = @($State.ca_policies) + @([ordered]@{ id = $p.id; displayName = $p.displayName; state = [string] $ca.state.report_only; conditions = @{ users = @{ excludeGroups = $excludes }; platforms = (Get-FakePlatforms -Template $ca.templates[$k] -Enforced $false) }; grantControls = @{ builtInControls = @(); authenticationStrength = $(if ($k -eq (Get-StampData 'gates').enforce.ca_mfa_template) { @{ id = $names.strength.id } } else { $null }) } })
         $State.stamp_objects = @($State.stamp_objects) + @(@{ id = $p.id; type = 'conditionalAccessPolicy' })
         $created += $p
     }

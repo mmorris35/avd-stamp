@@ -65,6 +65,21 @@ function Get-CaStateChangeLines {
     return @($lines)
 }
 
+function Get-CaSwitchedOffNote {
+    # The sentence about stamped policies that somebody switched off and a build puts back into report-only; nothing when there is none.
+    param([AllowEmptyCollection()][string[]] $Names)
+    if (@($Names).Count -gt 0) { return ([string] (Get-StampData 'gates').enforce.ca_switched_off_line).Replace('{names}', (@($Names | ForEach-Object { "'$_'" }) -join ', ')) }
+}
+
+function Get-CaSwitchedOffNames {
+    # From the plan's rows (Get-CaStateChangeLines): the policies that go from switched off to report-only. Callers wrap in @().
+    param([AllowNull()] $Changes)
+    $off = [string] (Get-StampData 'gates').enforce.ca_switched_off_state; $reportOnly = [string] (Get-StampData 'ca-templates').state.report_only
+    foreach ($r in @($Changes | Where-Object { $null -ne $_ })) {
+        if ([string] (Get-ReadbackField -Object $r -Name 'from') -ceq $off -and [string] (Get-ReadbackField -Object $r -Name 'to') -ceq $reportOnly) { [string] (Get-ReadbackField -Object $r -Name 'display_name') }
+    }
+}
+
 # D2 and D3: what a stage changes, by Terraform address and action, and the names of the changed attributes; never a value.
 
 function New-ChangeRow {

@@ -224,6 +224,28 @@ Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
         $r.output | Should -Match 'what protection remains after this undo: Security Defaults ON \(restored from the record\)'
         $r.output | Should -Not -Match 'the extra phrase is required'
         $r.output | Should -Match 'what protection remains after undo: Security Defaults ON \(read back\)'
+        $r.output | Should -Not -Match 'for EVERYBODY' -Because 'nothing changes for the other people in the tenant'
+    }
+    It 'Security Defaults was changed since the first build: undo says before its question that it sets it back for everybody' {
+        $w = New-TestWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
+        $r = Invoke-Stamp -Verb undo -Values $w.values -Typed @('no')
+        $r.exit | Should -Be 2
+        $r.output | Should -Match 'is off now and was on before the stamp\. This undo sets it back to on, for EVERYBODY in this tenant\. Everybody then has to set up MFA'
+        (Read-FakeState).singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled | Should -BeFalse -Because 'the question was not answered with the phrase'
+    }
+    It 'Security Defaults can''t be read: undo refuses by name before its question, and nothing is changed' {
+        $w = New-TestWorld
+        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
+        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
+        Edit-FakeState { param($s) $s.singleton_read_throws = $true }
+        $n = @((Read-FakeState).calls).Count
+        $r = Invoke-Stamp -Verb undo -Values $w.values -Typed $UndoTyped
+        $r.exit | Should -Be 2 -Because $r.output
+        (Get-LatestReadback $w).refusal | Should -Be 'security-defaults-unread'
+        @(@((Read-FakeState).calls) | Select-Object -Skip $n | Where-Object { $_ -match '^(terraform|destroy|PATCH|POST)' }).Count | Should -Be 0
     }
     It 'the phrase is NOT asked when an enabled MFA policy outside the stamp remains, even with Security Defaults off' {
         $w = New-TestWorld

@@ -156,8 +156,10 @@ Invoke-CycleStep -Name 'verify-clean' -Verb verify-clean -ExpectExit 0 | Out-Nul
 Invoke-CycleStep -Name 're-plan (refused)' -Verb plan -ExpectExit 2 | Out-Null
 $vmName = [string] (Get-StampData 'avd').session_host.vm_name
 $s = Read-FakeState
-$leftoverDevices = @($s.devices | Where-Object { $_.displayName -eq $vmName }).Count
-$s.devices = @($s.devices | Where-Object { $_.displayName -ne $vmName })
+$gone = @($s.devices | Where-Object { $_.displayName -eq $vmName } | ForEach-Object { [string] $_.id })
+$leftoverDevices = $gone.Count
+$s.devices = @($s.devices | Where-Object { [string] $_.id -notin $gone })
+foreach ($g in $s.groups) { $g.members = @($g.members | Where-Object { [string] $_ -notin $gone }) }   # as in Entra
 Save-FakeState $s
 Write-Information -MessageData "[cycle] the operator's step: $leftoverDevices leftover device(s) with the session host's name removed from the fake tenant (must be 1)"
 if ($leftoverDevices -ne 1) { $failed++ }

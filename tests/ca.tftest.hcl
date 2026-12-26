@@ -118,6 +118,14 @@ run "ca_plans_every_template_report_only" {
     condition     = azuread_conditional_access_policy.this["compliant-device"].grant_controls[0].built_in_controls == tolist(["compliantDevice"])
     error_message = "the compliant-device policy requires a compliant device"
   }
+
+  # Somebody with a phone or a Mac must not notice a rule that only reports; no other policy but the two about platforms is narrowed.
+  assert {
+    condition = (toset(azuread_conditional_access_policy.this["compliant-device"].conditions[0].platforms[0].excluded_platforms) == toset(["android", "iOS", "macOS"])
+      && azuread_conditional_access_policy.this["compliant-device"].conditions[0].platforms[0].included_platforms == tolist(["all"])
+    && alltrue([for k, p in azuread_conditional_access_policy.this : contains(["compliant-device", "block-unknown-platforms", "device-class-platforms"], k) || length(p.conditions[0].platforms) == 0]))
+    error_message = "while it only reports, the compliant-device policy leaves out Android, iOS and macOS"
+  }
 }
 
 run "ca_plans_terms_of_use_when_given" {
@@ -156,6 +164,11 @@ run "ca_plans_every_policy_enabled_when_enforced" {
   assert {
     condition     = alltrue([for k, st in output.policy_states : st == "enabled"])
     error_message = "policy_states reports enabled for every template"
+  }
+  # The same run that turns it on takes the exclusion away: phones and Macs never stay outside an enforced rule.
+  assert {
+    condition     = length(azuread_conditional_access_policy.this["compliant-device"].conditions[0].platforms) == 0
+    error_message = "once enforced, the compliant-device policy covers every platform"
   }
 }
 
@@ -219,6 +232,21 @@ run "twin_no_emergency_exclusion_is_refused" {
 
   variables {
     templates_file = "tests/fixtures/ca-twins/no-emergency-exclusion.json"
+  }
+
+  expect_failures = [azuread_conditional_access_policy.this]
+}
+
+# Twin: a report-only exclusion that is not on its own allow list fails by name.
+run "twin_report_only_platform_not_allowed_is_refused" {
+  command = plan
+
+  module {
+    source = "./modules/ca"
+  }
+
+  variables {
+    templates_file = "tests/fixtures/ca-twins/report-only-leaves-out-windows.json"
   }
 
   expect_failures = [azuread_conditional_access_policy.this]

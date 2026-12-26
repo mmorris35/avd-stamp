@@ -69,8 +69,10 @@ locals {
     sign_in_risk_levels = lookup(t, "sign_in_risk_levels", [])
     user_risk_levels    = lookup(t, "user_risk_levels", [])
     auth_flows          = lookup(t, "authentication_flows", [])
-    platforms           = lookup(t, "platforms", null)
-    locations           = lookup(t, "locations", null)
+    # A policy that only reports may leave out platforms that would bother people; once enforced it never does (data why).
+    platforms_only_reporting = !var.enforced && contains(keys(t), "platforms_report_only")
+    platforms                = !var.enforced && contains(keys(t), "platforms_report_only") ? t.platforms_report_only : lookup(t, "platforms", null)
+    locations                = lookup(t, "locations", null)
     device_filter = lookup(t, "device_filter", null) == null ? null : {
       mode = t.device_filter.mode
       rule = lookup(t.device_filter, "rule_from_data", false) ? local.device_rule : t.device_filter.rule
@@ -100,7 +102,7 @@ locals {
     p.exclude_guests != null && !lookup(p.allowed, "users.exclude_guests_or_external_users", false) ? ["users.exclude_guests_or_external_users is set"] : [],
     [for a in setsubtract(p.exclude_applications, lookup(p.allowed, "applications.excluded_applications", [])) : "applications.excluded_applications has ${a}"],
     [for l in setsubtract(p.locations == null ? [] : lookup(p.locations, "exclude_locations", []), lookup(p.allowed, "locations.excluded_locations", [])) : "locations.excluded_locations has ${l}"],
-    [for pl in setsubtract(p.platforms == null ? [] : lookup(p.platforms, "exclude_platforms", []), lookup(p.allowed, "platforms.excluded_platforms", [])) : "platforms.excluded_platforms has ${pl}"],
+    [for pl in setsubtract(p.platforms == null ? [] : lookup(p.platforms, "exclude_platforms", []), lookup(p.allowed, p.platforms_only_reporting ? "platforms.excluded_platforms_report_only" : "platforms.excluded_platforms", [])) : "platforms.excluded_platforms has ${pl}"],
     p.device_filter != null && p.device_filter.mode == "exclude" && !lookup(p.allowed, "devices.filter_exclude", false) ? ["devices.filter is in exclude mode"] : [],
   ) }
 

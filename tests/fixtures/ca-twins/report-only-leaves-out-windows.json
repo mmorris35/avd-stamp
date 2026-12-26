@@ -1,0 +1,47 @@
+{
+  "comment": "Twin: the compliant-device policy also leaves out Windows while it only reports; that is not on the allow list, so the plan fails by name.",
+  "templates": {
+    "compliant-device": {
+      "display_name": "Require a compliant device",
+      "plain_name": "only from a device that meets the device rules",
+      "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
+      "users": {
+        "include_users": [
+          "All"
+        ]
+      },
+      "applications": {
+        "include_applications": [
+          "All"
+        ]
+      },
+      "client_app_types": [
+        "all"
+      ],
+      "grant": {
+        "operator": "OR",
+        "built_in_controls": [
+          "compliantDevice"
+        ]
+      },
+      "platforms_report_only": {
+        "include_platforms": [
+          "all"
+        ],
+        "exclude_platforms": [
+          "android",
+          "iOS",
+          "macOS",
+          "windows"
+        ]
+      },
+      "allowed_exclusions": {
+        "platforms.excluded_platforms_report_only": [
+          "android",
+          "iOS",
+          "macOS"
+        ]
+      }
+    }
+  }
+}

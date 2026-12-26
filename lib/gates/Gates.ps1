@@ -241,14 +241,15 @@ function Assert-DesktopUserPresent {
 
 function Invoke-PlanGates {
     # Check 1, in order: the account, the state group outside the stamp (J10b 1b), the licences, the emergency group, the
-    # operator, name conflicts, the leftover device (C2). Each refuses by name.
+    # operator, the device group, name conflicts, the leftover device (C2). Each refuses by name.
     param([Parameter(Mandatory)] $Clients, [Parameter(Mandatory)][hashtable] $V, [Parameter(Mandatory)] $Readback, [AllowNull()] $Current)
     Assert-SignedInAccount -Arm (New-BootstrapAccountReader -Client $Clients.bootstrap) -V $V | Out-Null
     Assert-StateOutsideStamp -V $V | Out-Null
     Assert-LicencesPresent -Graph $Clients.graph
     Assert-EmergencyGroupReady -Graph $Clients.graph -V $V -Readback $Readback | Out-Null
     Assert-OperatorInStampAdminGroup -Graph $Clients.graph -V $V
+    Assert-DeviceGroupIsTheDesktops -Graph $Clients.graph -V $V
     Assert-NoNameConflicts -Graph $Clients.graph -Current $Current
     $deviceChecked = Assert-VmNameDeviceFree -Graph $Clients.graph -Arm $Clients.arm -V $V
-    $Readback.counts.gates_passed = 6 + [int] [bool] $deviceChecked
+    $Readback.counts.gates_passed = 7 + [int] [bool] $deviceChecked
 }

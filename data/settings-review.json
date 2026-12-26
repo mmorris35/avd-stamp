@@ -3,7 +3,7 @@
   "schema_version": 1,
   "day": "2026-12-25",
   "files": {
-    "ca-templates": "1425f5ae0fe6cb7bd6af31f7239f5110e9ea70f080e0c26bfa6bae617a1e5739",
+    "ca-templates": "41f5306f0d934ca961457772c3575cd9fced451d426fab11b6336211c6c16917",
     "auth-strength": "c5fe46327caff9874f68a0441635cc3e5c88498f59622759899f7f190841caf3",
     "intune": "e21c9e6fff9acf8462cd006338e740d539c8f2bbcea608db227b37937aee68d8",
     "avd": "355dc215363c534b95c99e544f5b8415a47935ef138f44257673d12dbc8060fa",
@@ -551,10 +551,10 @@
     },
     {
       "path": "ca-templates.templates.compliant-device",
-      "settings": 8,
+      "settings": 12,
       "kind": "security",
       "learn": "https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance",
-      "found": "As on the page: all users, all resources, a compliant device. The page asks for at least one compliant device first. The stamp has no check of its own for that: enforce looks whether the operator's own sign-ins would have passed every rule, this one included, and a typed phrase gets past that when the logs can't be read."
+      "found": "As on the page: all users, all resources, a compliant device. The page asks for at least one compliant device first. The stamp has no check of its own for that: enforce looks whether the operator's own sign-ins would have passed every rule, this one included, and a typed phrase gets past that when the logs can't be read. While it only reports it leaves out Android, iOS and macOS, as the page concept-conditional-access-report-only advises (read on 2026-12-25): otherwise people there can be asked to pick a certificate, again and again. Once enforced it leaves out none."
     },
     {
       "path": "ca-templates.templates.device-class-block-all",
