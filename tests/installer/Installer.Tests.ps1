@@ -263,9 +263,7 @@ BeforeAll {
         # What Windows Installer itself holds of our products, for every user and for the PC: code, version, state, where.
         $installer = New-Object -ComObject WindowsInstaller.Installer
         try {
-            $all = Invoke-Com $installer 'ProductsEx' 'GetProperty' @('', 's-1-1-0', 7)
-            for ($n = 0; $n -lt [int] (Invoke-Com $all 'Count' 'GetProperty'); $n++) {
-                $one = Invoke-Com $all 'Item' 'GetProperty' @($n)
+            foreach ($one in @(Invoke-Com $installer 'ProductsEx' 'GetProperty' @('', 's-1-1-0', 7))) {
                 $code = [string] (Invoke-Com $one 'ProductCode' 'GetProperty')
                 $about = foreach ($name in 'ProductName', 'VersionString', 'InstallLocation', 'LocalPackage') { try { "$name=$(Invoke-Com $one 'InstallProperty' 'GetProperty' @($name))" } catch { "$name=?" } }
                 if (($about -join ' ') -notmatch "ProductName=$([regex]::Escape([string] $Rules.installer.product))( |$)") { continue }
@@ -366,7 +364,10 @@ BeforeAll {
     # only this test's file has the action.
     $script:V3Fails = New-SmallMsi -Of (New-SmallInput -Name 'n-plus-2-fails' -Version '1.0.2' -Library $Low.path)
     $finalize = [int] (@(Get-MsiRows -Msi $V3Fails.msi -Sql 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`' | Where-Object { $_[0] -ceq 'InstallFinalize' })[0][1])
-    Edit-Msi -Msi $V3Fails.msi -Sql @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('StampTestFails', 1061, 'throw new Error(""a step of this test fails"");')", "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StampTestFails', $($finalize - 1))")
+    # The step that fails runs as Windows Installer itself (type 3109 = a script, deferred, without impersonation). As the
+    # person (1061) its failure left the rollback impersonating a non-administrator: every row of Windows Installer's own
+    # records was then refused (error 5) and the records stayed wrong. That was this test's step, not the MSI.
+    Edit-Msi -Msi $V3Fails.msi -Sql @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('StampTestFails', 3109, 'throw new Error(""a step of this test fails"");')", "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StampTestFails', $($finalize - 1))")
 }
 
 AfterAll {
@@ -510,8 +511,6 @@ Describe 'install, update and uninstall with small MSIs: <kind>' -ForEach @(
     It 'an update that fails half way (n+2, after its files are written) leaves version n+1 whole, and Windows Installer knows nothing of n+2' {
         $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`"$extra" -AsUser:$user
         Show-MsiLog $run -Print
-        Show-MsiLogEnd $run
-        Show-MsiProducts
         $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
         $run.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails' -Because 'the step that fails was reached: the files of n+2 were written before it'
         $run.log | Should -Match 'Doing action: RemoveExistingProducts' -Because 'the old version was being removed inside the update that failed'
@@ -519,6 +518,7 @@ Describe 'install, update and uninstall with small MSIs: <kind>' -ForEach @(
         Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeTrue
         $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)" -AsUser:$user
         Show-MsiLog $after -Print
+        if ($after.exit -ne 1605) { Show-MsiLogEnd $run; Show-MsiProducts }
         $after.exit | Should -Be 1605 -Because "1605 is Windows Installer's 'this product is not installed': n+2 was rolled back whole. $(Show-MsiLog $after)"
     }
     It 'uninstall removes the program and nothing of the person''s: settings and log, tools, the Azure sign-in''s folder, the values file and the state folder are byte for byte the same' {
