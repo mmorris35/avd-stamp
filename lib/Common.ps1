@@ -18,6 +18,16 @@ function Get-RepoRoot {
     return (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 }
 
+function Test-PathInside {
+    # Whether a path is a folder itself or lies below it. Both are whole paths. A folder whose name only starts the same
+    # way is another one; capitals count where the system tells them apart.
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Folder)
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $cmp = if ($IsWindows -or $IsMacOS) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $inside = [System.IO.Path]::GetFullPath($Path).TrimEnd($sep) + $sep
+    return $inside.StartsWith([System.IO.Path]::GetFullPath($Folder).TrimEnd($sep) + $sep, $cmp)
+}
+
 function Get-StampBuildFile {
     # What the build wrote into a copy of Stamp that was laid out for an installer (build/New-StampFolder.ps1): its version
     # and the whole commit, in the one file data/folder.json build names. $null: no such file, or one that does not hold both.

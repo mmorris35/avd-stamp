@@ -10,7 +10,7 @@
   clone's: the script refuses where there is no clone and when a file of the clone was changed. git writes that commit
   out into a folder of its own, and the app and every file of the stamp are taken from there: a file git does not know,
   or the line ends of a Windows clone, never get into the folder. Needs Windows' or any other system's .NET SDK
-  (app/global.json) and git. -Work: where the commit and dotnet publish's output lie (kept, so that a test can hold the
+  (app/global.json) and git. -Work: where the commit and dotnet publish's output lie, outside the clone (kept, so that a test can hold the
   folder against them); -Cache: where the ZIP is kept. Without them, both are new folders under the temp folder of this
   account, and they stay there after the run.
   The last line it writes is one line of JSON: out, work, source, published, zip, version, commit.
@@ -35,10 +35,10 @@ try {
     $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('stamp-folder-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     if (-not $Work) { $Work = Join-Path $scratch 'work' }
     if (-not $Cache) { $Cache = Join-Path $scratch 'cache' }
-    $null = [System.IO.Directory]::CreateDirectory($Work)
 
-    $zip = Save-StampFolderPowerShell -Cache $Cache
     $source = Export-StampFolderSource -Repo $repo -Commit $commit -Work $Work
+    $Work = Split-Path -Parent $source   # its whole path: dotnet publish runs from another folder
+    $zip = Save-StampFolderPowerShell -Cache $Cache
     $published = Publish-StampFolderApp -Repo $source -Work $Work
     $plan = Get-StampFolderPlan -Repo $source -Zip $zip -Published $published
 

@@ -202,6 +202,14 @@ Describe 'the commit the folder carries is the clone''s, or the build refuses' {
         Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work $work } | Should -Be 'folder-not-empty'
         Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit ('0' * 40) -Work (Join-Path $work 'no-commit') } | Should -Be 'folder-no-clone'
     }
+    It 'a -Work inside the clone is refused by name and nothing is written: the build would read the clone''s Directory.Build.props again (twin: a folder beside it, whose name starts the same way, is taken)' {
+        $c = New-Clone; $commit = Get-StampFolderCommit -Repo $c
+        foreach ($work in $c, (Join-Path $c 'work'), (Join-Path $c 'a' '..' 'work')) { Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work $work } | Should -Be 'folder-work-in-clone' -Because $work }
+        Push-Location -LiteralPath $c
+        try { Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work 'work' } | Should -Be 'folder-work-in-clone' -Because 'a relative path counts from where the caller stands' } finally { Pop-Location }
+        @(Get-ChildItem -LiteralPath $c | ForEach-Object Name) | Should -Be @('a.txt')
+        Export-StampFolderSource -Repo $c -Commit $commit -Work "$c-work" | Should -Be (Join-Path "$c-work" 'source')
+    }
     It 'the build script takes everything from the written-out commit, never from the clone (twin: a line that publishes from the clone is found)' {
         $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'New-StampFolder.ps1') -Raw
         $from = { param([string] $t) @([regex]::Matches($t, '(Publish-StampFolderApp|Get-StampFolderPlan) -Repo (\$\w+)') | ForEach-Object { $_.Groups[2].Value }) }

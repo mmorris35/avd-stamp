@@ -21,8 +21,12 @@ function Export-StampFolderSource {
     # The files of ONE commit, written out by git into a new folder under -Work; returns that folder. Everything of ours in
     # the folder comes from there, and so does the app's source, never from the clone's working folder: that one can hold
     # files git does not know (dotnet publish compiles every .cs under app/, and takes a Directory.Build.props above it)
-    # and, on Windows, other line ends than the commit (core.autocrlf), and git calls both unchanged.
+    # and, on Windows, other line ends than the commit (core.autocrlf), and git calls both unchanged. Refuses a -Work
+    # inside the clone: MSBuild and NuGet look for Directory.Build.props, Directory.Packages.props and nuget.config from
+    # the project upwards, so one that git does not know in the clone's root would count again.
     param([Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Commit, [Parameter(Mandatory)][string] $Work)
+    $Work = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Get-Location).Path, $Work))
+    if (Test-PathInside -Path $Work -Folder $Repo) { throw (New-Refusal 'folder-work-in-clone' "refused: folder-work-in-clone: $Work lies inside the clone $Repo, where the build would read settings files git does not know. Name a folder outside it, or leave -Work out") }
     $source = Join-Path $Work 'source'
     if (Test-Path -LiteralPath $source) { throw (New-Refusal 'folder-not-empty' "refused: folder-not-empty: $source is there already") }
     $null = [System.IO.Directory]::CreateDirectory($Work)
