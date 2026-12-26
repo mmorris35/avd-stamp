@@ -1,5 +1,5 @@
 terraform {
-  # Terraform 1.15 line only; CI runs exactly 1.15.1.
+  # Terraform 1.15 line only; CI runs exactly 1.15.9.
   required_version = "~> 1.15.0"
 
   required_providers {

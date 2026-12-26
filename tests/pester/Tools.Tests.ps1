@@ -868,4 +868,45 @@ Describe 'D: the one real download, on CI''s Windows leg only' {
             Get-Leftovers -Folder $folder | Sort-Object | Should -Be @("az-$((Get-StampToolRow -Name 'az').version)", "terraform-$((Get-StampToolRow -Name 'terraform').version)")
         } finally { $env:AZURE_CONFIG_DIR = $savedAzure; Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
     }
+    It 'somebody with the Terraform of an earlier Stamp (1.15.1) on PATH: the page says that one program is missing, "Get them" fetches the listed one, and from then on that one is used' -Skip:(-not ($FitsHere -and $env:GITHUB_ACTIONS -ceq 'true')) {
+        # The real look, the real button and the real 1.15.1, through the page's own server code: what a person with an older copy
+        # sees after an update. No fakes and no sign-in: stamp tools asks no tenant.
+        $before = [ordered]@{ name = 'terraform'; label = 'Terraform'; licence = 'Business Source License 1.1'; version = '1.15.1'; host = 'releases.hashicorp.com'; listed = $true; program = @('terraform.exe')
+            address = 'https://releases.hashicorp.com/terraform/1.15.1/terraform_1.15.1_windows_amd64.zip'; size = [long] 35595273; sha256 = '3890c08de67ebef2a3f8948b8b0afe53e28ed2f4eb84d1d2246f5b61d8ebd393' }
+        $version = [string] (Get-StampToolRow -Name 'terraform').version
+        $own = Get-StampToolsFolder
+        Test-Path -LiteralPath $own | Should -BeFalse -Because 'this test deletes that folder at the end, so it must be its own'
+        $az = [string] @(Get-Command -Name 'az.cmd' -CommandType Application)[0].Source   # the runner's own Azure CLI: enough in any version
+        $w = New-TestWorld
+        $old = Join-Path $w.root 'old'; $azure = Join-Path $w.root 'no-azure'; $null = New-Item -ItemType Directory -Path $azure
+        $null = Save-StampTool -Client (New-LiveToolsClient -Values @{}).Transport -Name 'terraform' -Folder $old -Row $before
+        $oldHome = Join-Path $old 'terraform-1.15.1'
+        $saved = @{ clients = $env:STAMP_FAKE_CLIENTS; azure = $env:AZURE_CONFIG_DIR; path = $env:PATH }
+        try {
+            $env:STAMP_FAKE_CLIENTS = $null; $env:AZURE_CONFIG_DIR = $azure
+            $env:PATH = @($oldHome, (Split-Path -Parent $az), [Environment]::SystemDirectory) -join [System.IO.Path]::PathSeparator
+            $session = New-UiSession -ValuesPath $w.values
+            $wait = { $until = [datetime]::UtcNow.AddSeconds(300); while ($null -ne $session.run -and [datetime]::UtcNow -lt $until) { Update-UiRun -Session $session; Start-Sleep -Milliseconds 200 } }
+            $session.read_once = $true
+            Start-UiToolsLook -Session $session | Should -BeTrue
+            & $wait
+            $line = (Get-UiState -Session $session).tools
+            Write-Host "1.15.1 on PATH: the page says '$($line.line)' '$($line.items -join ' | ')', button '$($line.button.label)'"
+            $line.line | Should -Be 'One program is missing.'
+            $line.items[0] | Should -Match "^Terraform $([regex]::Escape($version)), from HashiCorp: about \d+ MB"
+            $line.button.action | Should -Be 'tools-get'
+            (Start-UiRun -Session $session -Action ([string] $line.button.action)).status | Should -Be 202
+            & $wait
+            $session.last.result | Should -Be 'ok' -Because ($session.log -join "`n")
+            (Get-UiState -Session $session).tools | Should -BeNullOrEmpty
+            $at = Get-StampToolPath -Name 'terraform' -Values @{}
+            $at.source | Should -Be 'own' -Because '1.15.1 still lies on PATH'
+            $said = Get-StampToolVersion -Name 'terraform' -Path ([string] $at.path) -Runner { param($StartInfo) Invoke-ToolProcess -StartInfo $StartInfo }
+            Write-Host "after Get them: $($at.source), it says $said"
+            $said | Should -Be $version
+        } finally {
+            $env:STAMP_FAKE_CLIENTS = $saved.clients; $env:AZURE_CONFIG_DIR = $saved.azure; $env:PATH = $saved.path
+            if (Test-Path -LiteralPath $own) { Remove-Item -LiteralPath $own -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
 }

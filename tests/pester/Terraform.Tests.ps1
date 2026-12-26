@@ -16,7 +16,7 @@ BeforeAll {
         # Records every start info (file, arguments, the relevant environment entries) and answers per verb. -Exit overrides the
         # exit code per verb; -EchoToken writes the token it was handed to stdout and stderr (the scrub twin); -ProbeEndpoint
         # GETs the assertion endpoint with the URL and token from the environment during plan (the live-token proof).
-        param([string] $VersionFixture = 'version-1.15.1.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint, [switch] $MovesPending, [switch] $MovesStay, [switch] $ListFails)
+        param([string] $VersionFixture = 'version-1.15.9.json', [string] $PlanFixture = 'plan-ca-reenable.json', [hashtable] $Exit = @{}, [string] $ErrorText = '', [switch] $EchoToken, [switch] $ProbeEndpoint, [switch] $MovesPending, [switch] $MovesStay, [switch] $ListFails)
         $rec = [pscustomobject]@{
             Calls = [System.Collections.Generic.List[object]]::new(); Probes = [System.Collections.Generic.List[object]]::new()
             Version = (Get-TfFixture $VersionFixture); Plan = (Get-TfFixture $PlanFixture); Exit = $Exit; ErrorText = $ErrorText; EchoToken = [bool] $EchoToken; ProbeEndpoint = [bool] $ProbeEndpoint

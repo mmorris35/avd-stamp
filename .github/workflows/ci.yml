@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: 1.15.1
+          terraform_version: 1.15.9
           terraform_wrapper: false
       - name: Token variables are ephemeral and no client secret exists (twins, then tree)
         run: python3 ci/test_tf_gate.py && python3 ci/tf_gate.py --tree
@@ -137,7 +137,7 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1 (after the harness, which must pass without a terraform)
         if: startsWith(matrix.part, '1/')
         with:
-          terraform_version: 1.15.1
+          terraform_version: 1.15.9
           terraform_wrapper: false
       - name: Moves and targeted stages - real terraform through the live client's stage; without the settling step it must fail as the live run did
         if: startsWith(matrix.part, '1/')
