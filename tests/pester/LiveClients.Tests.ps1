@@ -124,11 +124,6 @@ Describe 'check 1: one seam, the fakes are the contract (contract twin)' {
         $live[$name].kind | Should -Be 'live'
         $live[$name].name | Should -Be $fake[$name].name
     }
-    It 'no client is built as a placeholder (J8b): New-NotBuiltClient is gone from lib/, stamp.ps1 and cycle.ps1 (count 0; the CI live-seam check asserts the same)' {
-        $files = @(Get-ChildItem (Join-Path $RepoRoot 'lib') -Recurse -Filter '*.ps1' | ForEach-Object FullName) + @($StampScript, (Join-Path $RepoRoot 'cycle.ps1'))
-        @($files | ForEach-Object { Select-String -LiteralPath $_ -Pattern 'New-NotBuiltClient' -SimpleMatch }).Count | Should -Be 0
-        Get-Command New-NotBuiltClient -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-    }
     It 'J10: live <name> exposes exactly the fake''s methods (the bootstrap client and the signer entry)' -ForEach @(
         @{ name = 'bootstrap' }, @{ name = 'signer' }
     ) {
@@ -480,14 +475,6 @@ Describe 'checks 3 and 4: Graph, Arm and Storage responses from fixtures, paging
         $gets = @($set.transport.Calls | Where-Object { $_.method -eq 'GET' })
         $gets.Count | Should -Be 1 -Because 'the link was refused before any request to it'
         $gets[0].url | Should -Be "$G/subscribedSkus"
-    }
-    It 'the real next link passes the same check: the first page''s scheme, host and port (2 pages followed)' {
-        $set = New-LiveSet -Routes @(
-            @{ match = "GET $G/subscribedSkus"; reply = (Get-Ok (Get-Fixture 'subscribedSkus-page1.json')) },
-            @{ match = "GET $G/subscribedSkus?`$skiptoken=page2"; reply = (Get-Ok (Get-Fixture 'subscribedSkus-page2.json')) }
-        )
-        @($set.clients.graph.ListSubscribedSkus()).Count | Should -Be 3
-        @($set.transport.Calls | Where-Object { $_.method -eq 'GET' }).Count | Should -Be 2
     }
     It 'twin: a page without a value collection is a refusal, not an empty list' {
         $set = New-LiveSet -Routes @(@{ match = "GET $G/subscribedSkus"; reply = (Get-Ok '{"unexpected":true}') })

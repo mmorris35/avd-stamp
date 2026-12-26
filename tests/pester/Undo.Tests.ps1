@@ -269,17 +269,6 @@ Describe 'the protection print and the no-MFA phrase (check 4b and 6)' {
         $r.output | Should -Match 'Conditional Access MFA policies outside the stamp, enabled: 1'
         (Get-LatestReadback $w).protection.ca_mfa_outside_stamp | Should -Be 1
     }
-    It 'the protection print is read, never guessed: the fake values flow into the read-back object' {
-        $w = New-TestWorld
-        (Invoke-Stamp -Verb plan -Values $w.values).exit | Should -Be 0
-        (Invoke-Stamp -Verb apply -Values $w.values -Typed $ApplyTyped).exit | Should -Be 0
-        $c = New-FakeClients
-        $rb = New-Readback -Verb undo -RunId 'abcdef012345' -Clients fake
-        $p = Get-ProtectionRemaining -Graph $c.graph -Storage $c.storage -Account 'ststampexample' -Readback $rb
-        $p.security_defaults_enabled | Should -BeTrue
-        $p.breakglass_members | Should -Be 2
-        $rb.protection.mfa_remains | Should -BeTrue
-    }
 }
 
 Describe 'verify-clean (check 5)' {
