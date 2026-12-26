@@ -13,6 +13,22 @@ function Get-TestRunFaults {
     if ([string] $Result.Result -cne 'Passed') { "the run's own result is '$($Result.Result)'" }
 }
 
+function Save-TestModule {
+    # One package from the PowerShell Gallery into a file. The gallery sometimes turns a machine away for a moment, so a failed
+    # download is tried again after each of $Waits (seconds); then it fails with the gallery's own words. Only the download: the
+    # caller compares the SHA-512 once, and a wrong one is never tried again. The file gets its name when it is whole.
+    param([Parameter(Mandatory)][string] $Url, [Parameter(Mandatory)][string] $Path, [int[]] $Waits = @(5, 20, 60), [scriptblock] $Fetch = { param($From, $To) Invoke-WebRequest -Uri $From -OutFile $To -UseBasicParsing }, [scriptblock] $Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds })
+    for ($try = 0; ; $try++) {
+        try { & $Fetch $Url "$Path.part"; Move-Item -LiteralPath "$Path.part" -Destination $Path -Force; return }
+        catch {
+            if (Test-Path -LiteralPath "$Path.part") { Remove-Item -LiteralPath "$Path.part" -Force }
+            if ($try -ge $Waits.Count) { throw }
+            Write-Host "$(Split-Path -Leaf $Path): the download failed ($($_.Exception.Message)); again in $($Waits[$try]) seconds"
+            & $Sleeper $Waits[$try]
+        }
+    }
+}
+
 function Get-TestPart {
     # The test files of part k of n ('2/3'): every file is in exactly one part, on every machine the same one. The longest
     # file goes first, each to the part that has the least to do. $Times is tests/pester/parts.json.

@@ -71,3 +71,31 @@ Describe 'the parts of the test run (Invoke-Tests.ps1 -Part k/n) are all test fi
         [regex]::Matches($Workflow, "matrix\.part, '1/'").Count | Should -Be 5 -Because 'the steps that run once run with the first part'
     }
 }
+
+Describe 'A test module that the gallery does not hand out at once' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'TestRun.ps1') }
+    BeforeEach {
+        $script:World = @{ asked = 0; waits = @(); fail = 0 }
+        $w = $World
+        $script:Fetch = { param($From, $To) $null = $From; $w.asked++; if ($w.asked -le $w.fail) { Set-Content -LiteralPath $To -Value 'half'; throw 'Service unavailable' }; Set-Content -LiteralPath $To -Value 'whole' }.GetNewClosure()
+        $script:Sleeper = { param($Seconds) $w.waits += @($Seconds) }.GetNewClosure()
+        $script:File = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).nupkg"
+    }
+    It 'two refusals, then the file: asked three times, with the first two pauses' {
+        $World.fail = 2
+        Save-TestModule -Url 'https://example.invalid/x' -Path $File -Waits 1, 2, 3 -Fetch $Fetch -Sleeper $Sleeper 6>$null
+        Get-Content -LiteralPath $File | Should -Be 'whole'
+        $World.asked | Should -Be 3; $World.waits | Should -Be @(1, 2)
+    }
+    It 'twin: refused every time fails with the gallery''s words after the last pause, and leaves no file' {
+        $World.fail = 99
+        { Save-TestModule -Url 'https://example.invalid/x' -Path $File -Waits 1, 2, 3 -Fetch $Fetch -Sleeper $Sleeper 6>$null } | Should -Throw 'Service unavailable'
+        $World.asked | Should -Be 4
+        Test-Path -LiteralPath $File | Should -BeFalse; Test-Path -LiteralPath "$File.part" | Should -BeFalse
+    }
+    It 'the SHA-512 is compared once, outside the tries: a wrong file is deleted and never fetched again' {
+        $code = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-Tests.ps1') -Raw
+        $code | Should -Match '(?s)Save-TestModule.*Get-FileHash.*Remove-Item -LiteralPath \$nupkg -Force.*throw'
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'TestRun.ps1') -Raw) | Should -Not -Match 'Get-FileHash'
+    }
+}
