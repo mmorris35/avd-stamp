@@ -53,7 +53,7 @@ variable "stamp_admin_group_id" {
 }
 
 variable "device_group_id" {
-  description = "Object id of the group holding only the stamped session host device(s): the ONLY target the Intune policies are ever assigned to (at enforce; stamp apply assigns nothing)."
+  description = "Object id of the group holding only the stamped session host device(s): the ONLY target the Intune policies are ever assigned to. Terraform makes them unassigned; the last step of stamp apply assigns them."
   type        = string
 
   validation {

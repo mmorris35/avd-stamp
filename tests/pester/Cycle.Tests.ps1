@@ -26,57 +26,10 @@ Describe 'cycle.ps1 -Offline (end-to-end)' {
         @(Get-ChildItem (Join-Path $bundle 'runs') -Directory).Count | Should -Be 15
         Test-RunBundle -Dir $bundle | Should -Be 0
     }
-    It 'refuses with neither mode, and with both' {
+    It 'refuses without -Offline, and has no way to a real tenant: it ends with undo' {
         $pwsh = (Get-Process -Id $PID).Path
         & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'cycle.ps1') 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 2
-        & $pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'cycle.ps1') -Offline -Live 2>&1 | Out-Null
-        $LASTEXITCODE | Should -Be 2
-    }
-}
-
-Describe 'cycle.ps1 -Live refuses by name before any step (J8b check 4; the live cycle itself is the operator''s L1 session and is NOT run here)' {
-    BeforeAll {
-        $script:pwsh = (Get-Process -Id $PID).Path
-        function Invoke-LiveCycle {
-            param([string[]] $Arguments, [string[]] $Typed = @(), [switch] $FakesSet)
-            $saved = $env:STAMP_FAKE_CLIENTS
-            try {
-                if (-not $FakesSet) { $env:STAMP_FAKE_CLIENTS = $null }
-                $out = (($Typed -join "`n") + "`n") | & $script:pwsh -NoProfile -NonInteractive -File (Join-Path $RepoRoot 'cycle.ps1') -Live @Arguments 2>&1 | ForEach-Object { "$_" }
-                return [ordered]@{ exit = $LASTEXITCODE; output = ($out -join "`n") }
-            } finally { $env:STAMP_FAKE_CLIENTS = $saved }
-        }
-    }
-    It '-Live without a values file refuses by name (live-values-missing), exit 2' {
-        $r = Invoke-LiveCycle -Arguments @()
-        $r.exit | Should -Be 2
-        $r.output | Should -Match 'live-values-missing'
-    }
-    It '-Live with STAMP_FAKE_CLIENTS set refuses by name (live-with-fakes): a live cycle never runs on the fakes' {
-        $w = New-TestWorld
-        $r = Invoke-LiveCycle -Arguments @('-Values', $w.values) -FakesSet
-        $r.exit | Should -Be 2
-        $r.output | Should -Match 'live-with-fakes'
-    }
-    It '-Live with a values file that is not valid refuses by name (live-values-invalid)' {
-        $w = New-TestWorld
-        $bad = Join-Path $w.root 'bad-values.json'
-        '{ "profile": "personal-research" }' | Set-Content -LiteralPath $bad -Encoding utf8
-        $r = Invoke-LiveCycle -Arguments @('-Values', $bad)
-        $r.exit | Should -Be 2
-        $r.output | Should -Match 'live-values-invalid'
-    }
-    It '-Live asks for the undo phrase only; the wrong one refuses by name (live-undo-phrase-mismatch), and nothing ran' {
-        $w = New-TestWorld
-        $r = Invoke-LiveCycle -Arguments @('-Values', $w.values) -Typed @('nope')
-        $r.exit | Should -Be 2
-        $r.output | Should -Match 'live-undo-phrase-mismatch'
-        $r.output | Should -Match '(?m)^    undo this stamp$' -Because 'the exact words stand alone on their own line'
-        $r.output | Should -Match '15 minutes or more'
-        foreach ($step in 'plan', 'apply', 'readback', 'undo', 'verify-clean') { $r.output | Should -Match "\d\. $step " }
-        $r.output | Should -Not -Match "Type the tenant"
-        $r.output | Should -Not -Match '\[cycle\] plan'
-        Test-Path (Join-Path $w.state 'readback') | Should -BeFalse
+        @((Get-Command (Join-Path $RepoRoot 'cycle.ps1')).Parameters.Keys | Where-Object { $_ -in 'Live', 'Values' }).Count | Should -Be 0
     }
 }

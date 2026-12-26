@@ -24,7 +24,7 @@ Describe 'Assert-ValuesTenant: the tenant id comes from the values file and is c
     }
     It 'no code asks for a tenant domain or id: the prompts in data are the phrases'' only' {
         $c = Get-StampData 'confirmations'
-        @($c.prompts.Keys | Sort-Object) | Should -Be @(@($c.phrases.Keys) + @('cycle', 'entry', 'instruction') | Sort-Object)
+        @($c.prompts.Keys | Sort-Object) | Should -Be @(@($c.phrases.Keys) + @('entry', 'instruction') | Sort-Object)
         ($c.prompts.Values | ForEach-Object { $_ }) -join ' ' | Should -Not -Match '(?i)type the (tenant|domain)'
     }
     It 'the request for <name> says what happens, then shows the exact words alone on their own line' -ForEach @(@{ name = 'undo' }, @{ name = 'enforce' }, @{ name = 'apply' }) {

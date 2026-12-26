@@ -30,11 +30,11 @@ function Assert-ValuesTenant {
 }
 
 function Show-PhraseRequest {
-    # What will happen, then the exact words to type, alone on their own line. -About names another prompt text (the cycle's).
+    # What will happen, then the exact words to type, alone on their own line.
     # -Fill: what stands in for {name} in the prompt and the words.
-    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Data, [string] $About = $Name, [hashtable] $Fill = @{})
-    if (-not $Data.prompts.ContainsKey($About)) { throw (New-Refusal 'phrase-undefined' "no prompt text named '$About' in data/confirmations.json") }
-    foreach ($line in @('') + @($Data.prompts[$About]) + @('', [string] $Data.prompts.instruction, '', "    $($Data.phrases[$Name])", '')) { foreach ($k in $Fill.Keys) { $line = ([string] $line).Replace("{$k}", [string] $Fill[$k]) }; Write-Information -MessageData $line -InformationAction Continue }
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)] $Data, [hashtable] $Fill = @{})
+    if (-not $Data.prompts.ContainsKey($Name)) { throw (New-Refusal 'phrase-undefined' "no prompt text named '$Name' in data/confirmations.json") }
+    foreach ($line in @('') + @($Data.prompts[$Name]) + @('', [string] $Data.prompts.instruction, '', "    $($Data.phrases[$Name])", '')) { foreach ($k in $Fill.Keys) { $line = ([string] $line).Replace("{$k}", [string] $Fill[$k]) }; Write-Information -MessageData $line -InformationAction Continue }
 }
 
 function Confirm-TypedPhrase {

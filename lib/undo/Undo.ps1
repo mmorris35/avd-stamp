@@ -95,7 +95,7 @@ function Invoke-Undo {
     # Step 4: terraform destroy in the data stages (identity first, everything else with AVD last).
     $stages = @(foreach ($st in @($gates.undo.destroy_stages)) { [ordered]@{ name = [string] $st.name; arguments = @('destroy', '-input=false', '-auto-approve') + @($st.targets | ForEach-Object { "-target=$_" }); reason = [string] $st.reason } })
     # B: a destroy stage that fails says what to do, in one line worded in data: which stage stopped, that no later stage ran,
-    # and that the way on is stamp undo again (the record is still there), not cycle.ps1, which would apply first.
+    # and that the way on is stamp undo again (the record is still there).
     try { $destroyed = $Clients.terraform.Destroy($stages) }
     catch { Write-StampLog ([string] $gates.undo.destroy_stage_failed_line).Replace('{stage}', (Get-FailedStageName -Exception $_.Exception)); throw }
     $Readback.counts.resources_changed += [int] $destroyed.resources_changed

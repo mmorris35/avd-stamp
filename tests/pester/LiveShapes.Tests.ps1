@@ -273,7 +273,6 @@ Describe 'A5 and B: the strength is deleted after the policies, refused while a 
         @($u.lines | Where-Object { $_ -match [regex]::Escape($line) }).Count | Should -Be 1
         $line | Should -Match 'no later stage ran'
         $line | Should -Match 'stamp undo again'
-        $line | Should -Match 'cycle\.ps1'
         Test-Path -LiteralPath (Join-Path $w.state 'current.json') | Should -BeTrue -Because 'the record is still there'
         $s = Read-FakeState
         @($s.ca_policies | ForEach-Object { $_.displayName }) | Should -Be @('Another team MFA') -Because 'the stamp''s policies were deleted first; the other one is never touched'

@@ -45,16 +45,6 @@
     "undo_customer_enclave": "This tenant is a customer enclave. Undo destroys it.",
     "undo_leaves_no_mfa": "After this undo, nothing in this tenant will require a second sign-in step (MFA).",
     "record_setting_as_found": "Security Defaults, Microsoft's basic sign-in protection, is already off in this tenant. That is normal when a tenant has its own sign-in rules. Type the line below only if it was off before the stamp first ran here: the stamp keeps that as the value to leave behind, so undo will leave it off. If you don't know, stop, because an earlier run may have turned it off.",
-    "cycle": [
-      "This runs one full test cycle in the tenant above, in five steps:",
-      "  1. plan          works out what it would make; changes nothing",
-      "  2. apply         makes it, with every sign-in rule in report-only",
-      "  3. readback      checks what was made",
-      "  4. undo          removes it all again",
-      "  5. verify-clean  checks nothing is left",
-      "You answer once, now. After that it runs by itself, and a step can show nothing for 15 minutes or more. Leave this window open.",
-      "The cycle ends with that undo, so it needs your OK for it before it starts."
-    ],
     "instruction": "To go on, type exactly this and press Enter:",
     "entry": "Type it here"
   }

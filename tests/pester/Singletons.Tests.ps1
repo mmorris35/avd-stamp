@@ -81,18 +81,6 @@ Describe 'the prior record: write-once in the state storage account, sha-checked
         { Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb -FirstApply -Reader { $typed }.GetNewClosure() } | Should -Throw
         Get-BlobJson | Should -BeNullOrEmpty
     }
-    It 'the cycle asks ahead for what apply and undo will ask: nothing with Security Defaults on; the record phrase when off; the no-MFA phrase too when no other MFA policy is enabled' {
-        $on = Get-CycleExtraPhrases -Graph $c.graph
-        @($on.apply).Count + @($on.undo).Count | Should -Be 0
-        Edit-FakeState { param($s) $s.singletons['/policies/identitySecurityDefaultsEnforcementPolicy'].isEnabled = $false }
-        $off = Get-CycleExtraPhrases -Graph $c.graph
-        @($off.apply) | Should -Be @('record_setting_as_found')
-        @($off.undo) | Should -Be @('undo_leaves_no_mfa')
-        Edit-FakeState { param($s) $s.ca_policies = @(@{ id = 'ffffffff-0000-0000-0000-000000000009'; displayName = 'Someone else: MFA'; state = 'enabled'; conditions = @{ users = @{ excludeGroups = @() } }; grantControls = @{ builtInControls = @('mfa') } }) }
-        $own = Get-CycleExtraPhrases -Graph $c.graph
-        @($own.apply) | Should -Be @('record_setting_as_found')
-        @($own.undo).Count | Should -Be 0
-    }
     It 'twin: a record that cannot be written refuses by name, before any change' {
         Edit-FakeState { param($s) $s.put_blob_throws = $true }
         $e = { Assert-SingletonRecorded -Graph $c.graph -Storage $c.storage -Account $Account -Def $Def -Readback $rb } | Should -Throw -PassThru
