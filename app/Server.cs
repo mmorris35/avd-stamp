@@ -79,13 +79,17 @@ internal sealed class Server
             WorkingDirectory = AppPaths.DataDir,   // never the program's own folder (R5b)
         };
         foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-File", Path.Combine(AppPaths.StampDir, "ui.ps1") }.Concat(arguments)) { info.ArgumentList.Add(a); }
+        // C5: what the shipped PowerShell would send to its maker by itself and has a switch for is off (data), for the
+        // server and for everything it starts below itself.
+        foreach (var (name, value) in words.Pairs("shell", "server_environment", "values")) { info.Environment[name] = value; }
         Directory.CreateDirectory(AppPaths.DataDir);
         var process = Process.Start(info) ?? throw new InvalidOperationException();
         var server = new Server(process, events, wake, details, words, generation);
         var reader = new Thread(server.ReadOutput) { IsBackground = true };
         reader.Start();
-        new Thread(server.ReadErrors) { IsBackground = true }.Start();
-        new Thread(() => server.WatchEnd(reader)) { IsBackground = true }.Start();
+        var errors = new Thread(server.ReadErrors) { IsBackground = true };
+        errors.Start();
+        new Thread(() => server.WatchEnd(reader, errors)) { IsBackground = true }.Start();
         return server;
     }
 
@@ -110,10 +114,12 @@ internal sealed class Server
     /// server can inherit the pipe and outlive it, and then the pipe's end would not come. After the end the reader gets a
     /// short time (data) to hand over the last lines; then the one Exit follows.
     /// </summary>
-    private void WatchEnd(Thread reader)
+    private void WatchEnd(Thread reader, Thread errors)
     {
         try { while (!process.WaitForExit(1000)) { } } catch (InvalidOperationException) { }
         if (!Twin.On) { reader.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000); } else { reader.Join(); }
+        // What PowerShell itself said at its end (it refuses unsigned scripts) is read before the end is told.
+        errors.Join(Math.Max(0, words.Number(2, "shell", "last_lines_seconds")) * 1000);
         ended = true;
         events.Enqueue(new ServerEvent(LineKind.Exit, "", null, generation));
         wake();
@@ -153,4 +159,15 @@ internal sealed class Details(int keep)
     public void Clear() { lock (lines) { lines.Clear(); } }
 
     public string All() { lock (lines) { return string.Join(Environment.NewLine, lines); } }
+
+    /// <summary>Whether the kept lines hold these words, whatever the line breaks between them.</summary>
+    public bool Holds(string text)
+    {
+        if (text.Length == 0) { return false; }
+        string all;
+        lock (lines) { all = string.Join(" ", lines); }
+        return string.Join(" ", all.Split(Breaks, StringSplitOptions.RemoveEmptyEntries)).Contains(text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly char[] Breaks = [' ', '\t', '\r', '\n'];
 }

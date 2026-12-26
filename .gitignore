@@ -13,3 +13,5 @@ __pycache__/
 
 # wrapper test tooling (pinned modules are saved here by tests/pester/Invoke-Tests.ps1)
 tools/
+# what the build writes into a folder for an installer; never in a clone (data/folder.json build)
+/build.json

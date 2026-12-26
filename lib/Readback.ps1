@@ -8,6 +8,8 @@ function New-Readback {
         run_id         = $RunId
         verb           = $Verb
         clients        = $Clients
+        stamp_version  = (Get-StampVersion)   # which copy of Stamp wrote this: the one place (lib/Common.ps1)
+        stamp_commit   = (Get-StampCommit)
         started_utc    = (Get-Date).ToUniversalTime().ToString('o')
         finished_utc   = $null
         result         = 'running'

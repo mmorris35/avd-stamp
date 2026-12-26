@@ -1,0 +1,266 @@
+{
+  "comment": "The folder an installer will hold, and nothing but data about it: build/New-StampFolder.ps1 lays it out from this file, and tests/folder compares the finished folder with it both ways (a file too many fails, and so does one too few). There is no installer yet; this file is what it will be made from. publisher: the one place for the publisher's name. upgrade_code: the installer's UpgradeCode, the same for ever; never change it. parts: the folders under the program's own (the published app lies in the folder itself): the stamp's files, PowerShell, the licences.",
+  "schema_version": 1,
+  "publisher": "avd-stamp",
+  "upgrade_code": "{2E0A1FCB-3B2B-4249-B506-868C3044704B}",
+  "parts": {
+    "stamp": "stamp",
+    "powershell": "pwsh",
+    "licences": "licences"
+  },
+  "running": {
+    "comment": "How a Stamp that runs says so to the whole PC (lib/Common.ps1 Enter-StampRunning): a named mutex, prefix followed by upgrade_code. stamp.ps1 and ui.ps1 hold it for as long as they live; only its existence counts, and several hold it at once. Whoever makes it has every right on it; everybody else gets SYNCHRONIZE and no more. An installer that finds it, or may not open it, changes no file. tries: how often the function opens, then makes, when another process comes between the two. refused: said when it can neither be opened nor made; Stamp does not start then. {error}: the kind of fault the system named.",
+    "prefix": "Global\\",
+    "tries": 5,
+    "refused": "refused: stamp-running-mark: Stamp could not tell this PC that it is running ({error}), so an installer could change its files in the middle of a run. Nothing was started. Another program holds the name Stamp uses for this, in a way that shuts Stamp out. Restart the PC and try again"
+  },
+  "build": {
+    "comment": "The one file of the folder that the build writes and nothing else does: this copy's version (from data/version.json) and the whole commit (from the clone the build stands in; it refuses without one, and when a file of the clone was changed). It lies in the stamp's part. lib/Common.ps1 reads it only where there is no .git: in a clone .git says the commit and data/version.json the version, so a file somebody forgot there never speaks. It is on .gitignore.",
+    "file": "build.json",
+    "version_pattern": "^\\d{1,3}\\.\\d{1,3}\\.\\d{1,5}$",
+    "commit_pattern": "^[0-9a-f]{40}$"
+  },
+  "app": {
+    "comment": "The published app: dotnet publish of project, self-contained, with these arguments and never StampTwin. Its files are compared with what dotnet publish wrote, name for name and byte for byte. program is what a person starts. not_in_program: a text of the twin build that the shipped program must not hold (app/Twin.cs).",
+    "project": "app/Stamp.csproj",
+    "arguments": [
+      "-c",
+      "Release",
+      "-warnaserror",
+      "-nodeReuse:false",
+      "-p:UseSharedCompilation=false",
+      "--nologo"
+    ],
+    "program": "Stamp.exe",
+    "program_library": "Stamp.dll",
+    "not_in_program": "STAMP_TWIN_ONLY"
+  },
+  "powershell": {
+    "comment": "PowerShell as its maker ships it: the portable ZIP for 64-bit Windows, fetched by the build from address, refused unless it has this size and sha256, and unpacked as it is. Its files are compared with the entries of that ZIP, name for name and byte for byte. Checked on 2026-12-26 against the release's own hashes.sha256 and the digest GitHub shows for the file. 7.6 is the long-term line (on .NET 10, as the app). A newer patch is a new row here: its security fixes are ours to ship.",
+    "version": "7.6.11",
+    "address": "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip",
+    "size": 109631526,
+    "sha256": "6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a",
+    "program": "pwsh.exe"
+  },
+  "stamp_files": {
+    "comment": "The stamp's own files, one by one, as they lie in the clone and under the stamp's part: the two scripts, lib, data, the signers, the page, the Terraform root with its modules, and of tests/ exactly the four files practice mode loads (ui.ps1 -Offline and stamp.ps1 take fakes from tests/pester/fakes only). Not here, so not in the folder: the other tests, ops, rehearsal, s2-spike, ci, cycle.ps1, docs and the README. A new file the program needs is a new line here; tests/folder fails until it is.",
+    "files": [
+      ".terraform.lock.hcl",
+      "data/app.json",
+      "data/auth-strength.json",
+      "data/avd.json",
+      "data/bootstrap-client.json",
+      "data/bootstrap.json",
+      "data/breakglass.json",
+      "data/ca-templates.json",
+      "data/confirmations.json",
+      "data/connect.json",
+      "data/files.json",
+      "data/fleet-identity.json",
+      "data/folder.json",
+      "data/freshness.json",
+      "data/gates.json",
+      "data/identity-permissions.json",
+      "data/intune.json",
+      "data/key.json",
+      "data/live-clients.json",
+      "data/live-seam.json",
+      "data/module-literals.json",
+      "data/profiles.json",
+      "data/settings-review.json",
+      "data/signers.json",
+      "data/singletons.json",
+      "data/state-firewall.json",
+      "data/terraform.json",
+      "data/tools.json",
+      "data/ui.json",
+      "data/version.json",
+      "data/workstation.json",
+      "lib/AgentRegistration.ps1",
+      "lib/App.ps1",
+      "lib/CaReadback.ps1",
+      "lib/Clients.ps1",
+      "lib/Common.ps1",
+      "lib/Confirm.ps1",
+      "lib/Connect.ps1",
+      "lib/DesktopUser.ps1",
+      "lib/EncryptionAtHost.ps1",
+      "lib/Freshness.ps1",
+      "lib/Power.ps1",
+      "lib/PriorRecords.ps1",
+      "lib/Readback.ps1",
+      "lib/Singletons.ps1",
+      "lib/StateFirewall.ps1",
+      "lib/TerraformArgs.ps1",
+      "lib/Values.ps1",
+      "lib/Workstation.ps1",
+      "lib/assertion-endpoint/AssertionEndpoint.ps1",
+      "lib/breakglass.ps1",
+      "lib/clients/Apps.ps1",
+      "lib/clients/Arm.ps1",
+      "lib/clients/AzCli.ps1",
+      "lib/clients/Graph.ps1",
+      "lib/clients/Http.ps1",
+      "lib/clients/Launcher.ps1",
+      "lib/clients/Msi.ps1",
+      "lib/clients/Network.ps1",
+      "lib/clients/Releases.ps1",
+      "lib/clients/Storage.ps1",
+      "lib/clients/Terraform.ps1",
+      "lib/clients/Tokens.ps1",
+      "lib/clients/Tools.ps1",
+      "lib/gates/Enforce.ps1",
+      "lib/gates/Gates.ps1",
+      "lib/identity/Assertion.ps1",
+      "lib/identity/Bootstrap.ps1",
+      "lib/identity/BootstrapClient.ps1",
+      "lib/identity/BootstrapPlan.ps1",
+      "lib/identity/BootstrapState.ps1",
+      "lib/identity/IdentityPermissions.ps1",
+      "lib/identity/Key.ps1",
+      "lib/readback/Assemble.ps1",
+      "lib/ui/Server.ps1",
+      "lib/undo/Undo.ps1",
+      "main.tf",
+      "modules/authstrength/.terraform.lock.hcl",
+      "modules/authstrength/main.tf",
+      "modules/authstrength/outputs.tf",
+      "modules/authstrength/variables.tf",
+      "modules/authstrength/versions.tf",
+      "modules/avd/.terraform.lock.hcl",
+      "modules/avd/main.tf",
+      "modules/avd/outputs.tf",
+      "modules/avd/scripts/Register-SessionHost.ps1",
+      "modules/avd/variables.tf",
+      "modules/avd/versions.tf",
+      "modules/ca/.terraform.lock.hcl",
+      "modules/ca/main.tf",
+      "modules/ca/outputs.tf",
+      "modules/ca/variables.tf",
+      "modules/ca/versions.tf",
+      "modules/identity/main.tf",
+      "modules/identity/outputs.tf",
+      "modules/identity/variables.tf",
+      "modules/intune/.terraform.lock.hcl",
+      "modules/intune/main.tf",
+      "modules/intune/outputs.tf",
+      "modules/intune/variables.tf",
+      "modules/intune/versions.tf",
+      "modules/tenant-singletons/.terraform.lock.hcl",
+      "modules/tenant-singletons/main.tf",
+      "modules/tenant-singletons/outputs.tf",
+      "modules/tenant-singletons/variables.tf",
+      "modules/tenant-singletons/versions.tf",
+      "providers.tf",
+      "readback.schema.json",
+      "signers/Signer.ps1",
+      "signers/software.ps1",
+      "signers/tpm.ps1",
+      "stamp.ps1",
+      "tests/pester/fakes/Clients.ps1",
+      "tests/pester/fakes/New-PracticeWorld.ps1",
+      "tests/pester/fakes/OfflineWorld.ps1",
+      "tests/pester/fakes/live-service.json",
+      "ui.ps1",
+      "ui/icon.png",
+      "ui/index.html",
+      "ui/ui.css",
+      "ui/ui.js",
+      "variables.tf",
+      "versions.tf"
+    ]
+  },
+  "licences": {
+    "comment": "The licence of everything the folder hands on, each with its list of third-party notices where its maker ships one, copied by the build into the licences part under these names, and the list of contents the build writes there (contents: for each row its name, version, licence, source, and the sha256 of each text). from: repo (this clone), powershell (the pinned ZIP), package (the NuGet package dotnet publish restored for the app). The version of a package is the one the published app names: for a framework, in Stamp.runtimeconfig.json; for another package, in lock (the app's lock file). The build refuses when a package holds a text like text_pattern that is not named here. licence is the SPDX name.",
+    "contents": "contents.json",
+    "rows": [
+      {
+        "name": "avd-stamp",
+        "folder": "avd-stamp",
+        "from": "repo",
+        "licence": "PolyForm-Free-Trial-1.0.0",
+        "source": "data/live-clients.json releases.repository",
+        "texts": [
+          {
+            "find": "LICENSE.md",
+            "as": "LICENSE.md"
+          }
+        ]
+      },
+      {
+        "name": "PowerShell",
+        "folder": "powershell",
+        "from": "powershell",
+        "licence": "MIT",
+        "source": "https://github.com/PowerShell/PowerShell",
+        "texts": [
+          {
+            "find": "LICENSE.txt",
+            "as": "LICENSE.txt"
+          },
+          {
+            "find": "ThirdPartyNotices.txt",
+            "as": "ThirdPartyNotices.txt"
+          }
+        ]
+      },
+      {
+        "name": ".NET runtime",
+        "folder": "dotnet-runtime",
+        "from": "package",
+        "package": "Microsoft.NETCore.App.Runtime.win-x64",
+        "licence": "MIT",
+        "source": "https://github.com/dotnet/dotnet",
+        "texts": [
+          {
+            "find": "LICENSE.TXT",
+            "as": "LICENSE.txt"
+          },
+          {
+            "find": "THIRD-PARTY-NOTICES.TXT",
+            "as": "THIRD-PARTY-NOTICES.txt"
+          }
+        ],
+        "framework": "Microsoft.NETCore.App"
+      },
+      {
+        "name": ".NET Windows Desktop runtime",
+        "folder": "dotnet-windowsdesktop",
+        "from": "package",
+        "package": "Microsoft.WindowsDesktop.App.Runtime.win-x64",
+        "licence": "MIT",
+        "source": "https://github.com/dotnet/dotnet",
+        "texts": [
+          {
+            "find": "LICENSE",
+            "as": "LICENSE.txt"
+          }
+        ],
+        "no_notices": "its maker ships no list of third-party notices in this package (checked in 10.0.16 on 2026-12-26)",
+        "framework": "Microsoft.WindowsDesktop.App"
+      },
+      {
+        "name": "Microsoft Edge WebView2 SDK",
+        "folder": "webview2",
+        "from": "package",
+        "package": "Microsoft.Web.WebView2",
+        "licence": "BSD-3-Clause",
+        "source": "https://www.nuget.org/packages/Microsoft.Web.WebView2",
+        "texts": [
+          {
+            "find": "LICENSE.txt",
+            "as": "LICENSE.txt"
+          },
+          {
+            "find": "NOTICE.txt",
+            "as": "NOTICE.txt"
+          }
+        ]
+      }
+    ],
+    "text_pattern": "^(LICEN[SC]E|NOTICE|THIRD-?PARTY-?NOTICES?)([.-].*)?$",
+    "lock": "app/packages.lock.json",
+    "runtime_config": "Stamp.runtimeconfig.json"
+  }
+}

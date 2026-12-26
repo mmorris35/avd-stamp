@@ -1,0 +1,236 @@
+# The folder an installer will hold (data/folder.json, build/Folder.ps1): its list, its plan and the comparison, on every
+# system, with a small stand-in for PowerShell's ZIP, for what dotnet publish wrote and for the NuGet packages. The REAL
+# folder (the real ZIP, the real app, used read-only by a Windows user who is no administrator) is tests/folder, which
+# runs on Windows: as the CI job "installer", and from here for as long as the workflow does not have that job.
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'Helpers.ps1')
+    . (Join-Path $RepoRoot 'build' 'Folder.ps1')
+    $script:Rules = Get-StampData 'folder'
+    $script:Commit = 'c' * 40
+
+    function Get-RefusalReason {
+        param([scriptblock] $Do)
+        try { & $Do | Out-Null } catch {
+            $ex = $_.Exception
+            while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+            if ($ex -is [StampRefusal]) { return [string] $ex.Reason }
+            throw
+        }
+        return 'no refusal'
+    }
+    function New-FolderInputs {
+        # A stand-in for everything the plan is made from, under a new folder: the ZIP, the published app, the packages.
+        $root = Join-Path $TestDrive ('in-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $pub = Join-Path $root 'published'; $packages = Join-Path $root 'packages'; $zipDir = Join-Path $root 'zip'
+        foreach ($d in $pub, $packages, (Join-Path $zipDir 'Modules' 'One')) { $null = New-Item -ItemType Directory -Path $d -Force }
+        Set-Content -LiteralPath (Join-Path $pub 'Stamp.exe') -Value 'program'
+        Set-Content -LiteralPath (Join-Path $pub 'Stamp.dll') -Value 'library'
+        @{ runtimeOptions = @{ includedFrameworks = @(@{ name = 'Microsoft.NETCore.App'; version = '10.0.1' }, @{ name = 'Microsoft.WindowsDesktop.App'; version = '10.0.2' }) } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $pub ([string] $Rules.licences.runtime_config))
+        foreach ($n in 'pwsh.exe', 'LICENSE.txt', 'ThirdPartyNotices.txt') { Set-Content -LiteralPath (Join-Path $zipDir $n) -Value "zip $n" }
+        Set-Content -LiteralPath (Join-Path $zipDir 'Modules' 'One' 'One.psd1') -Value 'module'
+        $zip = Join-Path $root 'powershell.zip'
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($zipDir, $zip)
+        $lock = Get-Content -LiteralPath (Join-Path $RepoRoot ([string] $Rules.licences.lock)) -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($row in @($Rules.licences.rows | Where-Object { [string] $_.from -ceq 'package' })) {
+            $version = $(if ($row.Contains('framework')) { if ([string] $row.framework -ceq 'Microsoft.NETCore.App') { '10.0.1' } else { '10.0.2' } } else { [string] (@($lock.dependencies.Values | ForEach-Object { $_[[string] $row.package] } | Where-Object { $null -ne $_ })[0]).resolved })
+            $dir = Join-Path $packages ([string] $row.package).ToLowerInvariant() $version
+            $null = New-Item -ItemType Directory -Path $dir -Force
+            foreach ($t in @($row.texts)) { Set-Content -LiteralPath (Join-Path $dir ([string] $t.find)) -Value "$($row.name) $($t.find)" }
+            Set-Content -LiteralPath (Join-Path $dir 'other.txt') -Value 'not a licence'
+        }
+        return [pscustomobject]@{ Root = $root; Published = $pub; Packages = $packages; Zip = $zip }
+    }
+    function New-TestFolder {
+        param($In)
+        $out = Join-Path $In.Root 'out'; $null = New-Item -ItemType Directory -Path $out
+        $plan = Get-StampFolderPlan -Repo $RepoRoot -Zip $In.Zip -Published $In.Published -Packages $In.Packages
+        New-StampFolderFromPlan -Out $out -Plan $plan -Zip $In.Zip -Version '1.2.3' -Commit $Commit
+        return [pscustomobject]@{ Out = $out; Plan = $plan }
+    }
+    function New-Clone {
+        # A git clone of the test's own with one committed file.
+        $dir = Join-Path $TestDrive ('clone-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); $null = New-Item -ItemType Directory -Path $dir
+        [System.IO.File]::WriteAllText((Join-Path $dir 'a.txt'), "one`n")   # LF on every system: Set-Content would end the line as the system does
+        foreach ($c in @('init', '-q'), @('add', 'a.txt'), @('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'one')) { $null = & git -C $dir @c 2>&1; $LASTEXITCODE | Should -Be 0 }
+        return $dir
+    }
+}
+
+Describe 'the list of the folder (data/folder.json)' {
+    It 'the stamp''s own files stand in it one by one, each is a file of this clone, and none is named twice' {
+        $files = @($Rules.stamp_files.files)
+        $files.Count | Should -BeGreaterThan 100
+        @($files | Group-Object | Where-Object Count -gt 1) | Should -BeNullOrEmpty
+        foreach ($f in $files) { $f | Should -Not -Match '[*?\\]|(^|/)\.\.(/|$)' -Because 'a name, not a pattern'; Test-Path -LiteralPath (Join-Path $RepoRoot $f) -PathType Leaf | Should -BeTrue -Because $f }
+    }
+    It 'of tests/ it has exactly the files practice mode loads, and nothing of ops, rehearsal, s2-spike, ci, docs, or cycle.ps1' {
+        $files = @($Rules.stamp_files.files)
+        @($files | Where-Object { $_ -like 'tests/*' } | Sort-Object) | Should -Be @('tests/pester/fakes/Clients.ps1', 'tests/pester/fakes/New-PracticeWorld.ps1', 'tests/pester/fakes/OfflineWorld.ps1', 'tests/pester/fakes/live-service.json' | Sort-Object)
+        @($files | Where-Object { $_ -match '^(ops|rehearsal|s2-spike|ci|docs|build|app|\.github)/' -or $_ -in 'cycle.ps1', 'README.md', '.gitignore' }) | Should -BeNullOrEmpty
+        # What practice mode loads from the fakes folder, read from the code: the files ui.ps1 and the practice world name.
+        $loaded = @('Clients.ps1', 'New-PracticeWorld.ps1')
+        $loaded += @([regex]::Matches((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests' 'pester' 'fakes' 'New-PracticeWorld.ps1') -Raw), "Join-Path \`$PSScriptRoot '([A-Za-z-]+\.ps1)'") | ForEach-Object { $_.Groups[1].Value })
+        $loaded += @([regex]::Matches((Get-Content -LiteralPath (Join-Path $RepoRoot 'tests' 'pester' 'fakes' 'Clients.ps1') -Raw), "Join-Path \`$PSScriptRoot '([A-Za-z-]+\.json)'") | ForEach-Object { $_.Groups[1].Value })
+        @($loaded | Sort-Object -Unique | ForEach-Object { "tests/pester/fakes/$_" }) | Should -Be @($files | Where-Object { $_ -like 'tests/*' } | Sort-Object)
+    }
+    It 'every script under lib and signers, every data file, the page and the two scripts are on it: a file the program loads can''t be forgotten' {
+        $files = @($Rules.stamp_files.files)
+        $must = @(& git -C $RepoRoot ls-files -- lib signers ui 'data/*.json' stamp.ps1 ui.ps1 '*.tf' '.terraform.lock.hcl' 'modules/*/.terraform.lock.hcl' readback.schema.json 'modules/*/scripts/*' | Where-Object { $_ -notlike 'rehearsal/*' -and $_ -notlike 'tests/*' -and $_ -notlike 'ops/*' })
+        $must.Count | Should -BeGreaterThan 100
+        foreach ($m in $must) { $m | Should -BeIn $files }
+        foreach ($f in @($files | Where-Object { $_ -notlike 'tests/*' })) { $f | Should -BeIn $must -Because 'nothing else of the clone goes into the folder' }
+    }
+    It 'the publisher''s name, the upgrade code and the name of the mark are data, and the pins have their form' {
+        [string] $Rules.publisher | Should -BeExactly 'avd-stamp'
+        [string] $Rules.upgrade_code | Should -Match '^\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$'
+        [string] $Rules.running.prefix | Should -BeExactly 'Global\'
+        [string] $Rules.powershell.sha256 | Should -Match '^[0-9a-f]{64}$'
+        [string] $Rules.powershell.address | Should -Match ('^https://github\.com/PowerShell/PowerShell/releases/download/v' + [regex]::Escape([string] $Rules.powershell.version) + '/PowerShell-' + [regex]::Escape([string] $Rules.powershell.version) + '-win-x64\.zip$')
+        (Get-Content -LiteralPath (Join-Path $RepoRoot '.gitignore')) | Should -Contain ('/' + [string] $Rules.build.file)
+        @($Rules.licences.rows | ForEach-Object { [string] $_.name }) | Should -Be @('avd-stamp', 'PowerShell', '.NET runtime', '.NET Windows Desktop runtime', 'Microsoft Edge WebView2 SDK')
+    }
+}
+
+Describe 'the plan, the laying out and the comparison (stand-ins for the ZIP, the app and the packages)' {
+    BeforeAll { $script:In = New-FolderInputs; $script:F = New-TestFolder -In $In }
+
+    It 'a folder laid out from the plan is exactly the plan: no difference either way' {
+        @(Compare-StampFolder -Folder $F.Out -Plan $F.Plan -Zip $In.Zip -Version '1.2.3' -Commit $Commit) | Should -BeNullOrEmpty
+        $names = @((Get-StampFolderFiles -Folder $F.Out).Keys)
+        foreach ($n in 'Stamp.exe', 'pwsh/pwsh.exe', 'pwsh/Modules/One/One.psd1', 'stamp/stamp.ps1', 'stamp/ui.ps1', 'stamp/data/folder.json', 'stamp/tests/pester/fakes/Clients.ps1', 'stamp/build.json', 'licences/contents.json', 'licences/avd-stamp/LICENSE.md', 'licences/powershell/LICENSE.txt', 'licences/powershell/ThirdPartyNotices.txt', 'licences/dotnet-runtime/LICENSE.txt', 'licences/dotnet-runtime/THIRD-PARTY-NOTICES.txt', 'licences/dotnet-windowsdesktop/LICENSE.txt', 'licences/webview2/LICENSE.txt', 'licences/webview2/NOTICE.txt') { $n | Should -BeIn $names }
+        @($names | Where-Object { $_ -like 'stamp/*' }).Count | Should -Be (@($Rules.stamp_files.files).Count + 1) -Because 'the listed files and the build file, nothing else'
+    }
+    It 'twin: <what> is found, by name' -ForEach @(
+        @{ what = 'a file too many'; line = 'too many: stamp/extra.ps1'; do = { param($o) Set-Content -LiteralPath (Join-Path $o 'stamp' 'extra.ps1') -Value 'x' } }
+        @{ what = 'a file too many in PowerShell''s part'; line = 'too many: pwsh/Modules/Two.psd1'; do = { param($o) Set-Content -LiteralPath (Join-Path $o 'pwsh' 'Modules' 'Two.psd1') -Value 'x' } }
+        @{ what = 'a file too few'; line = 'too few: stamp/ui/ui.css'; do = { param($o) Remove-Item -LiteralPath (Join-Path $o 'stamp' 'ui' 'ui.css') } }
+        @{ what = 'a file of the app too few'; line = 'too few: Stamp.dll'; do = { param($o) Remove-Item -LiteralPath (Join-Path $o 'Stamp.dll') } }
+        @{ what = 'a changed file of the stamp'; line = 'differs: stamp/stamp.ps1'; do = { param($o) Add-Content -LiteralPath (Join-Path $o 'stamp' 'stamp.ps1') -Value '# changed' } }
+        @{ what = 'a changed file of PowerShell'; line = 'differs: pwsh/pwsh.exe'; do = { param($o) Add-Content -LiteralPath (Join-Path $o 'pwsh' 'pwsh.exe') -Value 'x' } }
+        @{ what = 'a build file with another commit'; line = 'differs: stamp/build.json'; do = { param($o) Set-Content -LiteralPath (Join-Path $o 'stamp' 'build.json') -Value (Get-StampFolderBuildText -Version '1.2.3' -Commit ('d' * 40)) -NoNewline } }
+        @{ what = 'a licence text that is not its source'; line = 'differs: licences/webview2/NOTICE.txt'; do = { param($o) Add-Content -LiteralPath (Join-Path $o 'licences' 'webview2' 'NOTICE.txt') -Value 'x' } }
+    ) {
+        $copy = New-TestFolder -In (New-FolderInputs)
+        & $do $copy.Out
+        $lines = @(Compare-StampFolder -Folder $copy.Out -Plan $copy.Plan -Zip $In.Zip -Version '1.2.3' -Commit $Commit)
+        $lines | Should -Contain $line
+    }
+    It 'the build file holds the version and the whole commit and nothing else, and the list of contents names each thing with version, licence, source and the sha256 of its texts' {
+        $build = Get-Content -LiteralPath (Join-Path $F.Out 'stamp' 'build.json') -Raw | ConvertFrom-Json -AsHashtable
+        @($build.Keys | Sort-Object) | Should -Be @('commit', 'schema_version', 'version')
+        $build.version | Should -Be '1.2.3'; $build.commit | Should -Be $Commit
+        $contents = Get-Content -LiteralPath (Join-Path $F.Out 'licences' 'contents.json') -Raw | ConvertFrom-Json -AsHashtable
+        $contents.publisher | Should -BeExactly 'avd-stamp'
+        @($contents.contents).Count | Should -Be 5
+        foreach ($c in @($contents.contents)) {
+            foreach ($k in 'name', 'version', 'licence', 'source') { [string] $c[$k] | Should -Not -BeNullOrEmpty -Because "$($c.name) $k" }
+            @($c.texts).Count | Should -BeGreaterThan 0
+            foreach ($t in @($c.texts)) { [string] $t.sha256 | Should -Be (Get-FileSha256 -Path (Join-Path $F.Out ([string] $t.file))) }
+        }
+        (@($contents.contents | Where-Object name -eq '.NET runtime')[0]).version | Should -Be '10.0.1'
+        (@($contents.contents | Where-Object name -eq '.NET Windows Desktop runtime')[0]).version | Should -Be '10.0.2'
+        (@($contents.contents | Where-Object name -eq 'avd-stamp')[0]).version | Should -Be (Get-StampVersion)
+    }
+    It 'refused by name: a package with a licence text that data does not name; a package that is not there; a folder that is not empty' {
+        $in = New-FolderInputs
+        Set-Content -LiteralPath (Join-Path $in.Packages 'microsoft.web.webview2' (Get-ChildItem -LiteralPath (Join-Path $in.Packages 'microsoft.web.webview2'))[0].Name 'LICENSE-other.txt') -Value 'x'
+        Get-RefusalReason { Get-StampFolderPlan -Repo $RepoRoot -Zip $in.Zip -Published $in.Published -Packages $in.Packages } | Should -Be 'folder-licence'
+        $in = New-FolderInputs
+        Remove-Item -LiteralPath (Join-Path $in.Packages 'microsoft.netcore.app.runtime.win-x64') -Recurse
+        Get-RefusalReason { Get-StampFolderPlan -Repo $RepoRoot -Zip $in.Zip -Published $in.Published -Packages $in.Packages } | Should -Be 'folder-licence'
+        Get-RefusalReason { New-StampFolderFromPlan -Out $F.Out -Plan $F.Plan -Zip $In.Zip -Version '1.2.3' -Commit $Commit } | Should -Be 'folder-not-empty'
+    }
+    It 'an archive with a path that leads out of the folder is refused before a file is written' {
+        $in = New-FolderInputs
+        $bad = Join-Path $in.Root 'bad.zip'
+        $z = [System.IO.Compression.ZipFile]::Open($bad, [System.IO.Compression.ZipArchiveMode]::Create)
+        try { foreach ($n in 'pwsh.exe', 'LICENSE.txt', 'ThirdPartyNotices.txt', '../out.txt') { $w = [System.IO.StreamWriter]::new($z.CreateEntry($n).Open()); $w.Write('x'); $w.Dispose() } } finally { $z.Dispose() }
+        $out = Join-Path $in.Root 'out'; $null = New-Item -ItemType Directory -Path $out
+        $plan = [pscustomobject]@{ rows = @(); licences = @() }
+        Get-RefusalReason { New-StampFolderFromPlan -Out $out -Plan $plan -Zip $bad -Version '1.2.3' -Commit $Commit } | Should -Be 'tools-archive-path'
+        @(Get-ChildItem -LiteralPath $out -Force -Recurse) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $in.Root 'out.txt') | Should -BeFalse
+    }
+    It 'PowerShell''s ZIP is refused, and deleted, when it is not the pinned one (the file is in the cache already; nothing is fetched)' {
+        $cache = Join-Path $TestDrive 'cache'; $null = New-Item -ItemType Directory -Path $cache -Force
+        $name = "PowerShell-{0}-{1}.zip" -f [string] $Rules.powershell.version, ([string] $Rules.powershell.sha256).Substring(0, 12)
+        Set-Content -LiteralPath (Join-Path $cache $name) -Value 'not the archive'
+        Get-RefusalReason { Save-StampFolderPowerShell -Cache $cache } | Should -Be 'folder-powershell-sha256'
+        Test-Path -LiteralPath (Join-Path $cache $name) | Should -BeFalse
+    }
+}
+
+Describe 'the commit the folder carries is the clone''s, or the build refuses' {
+    It 'a clean clone: the whole commit, as git says it' {
+        $c = New-Clone
+        Get-StampFolderCommit -Repo $c | Should -Be ([string] (& git -C $c rev-parse HEAD))
+    }
+    It 'refused by name: <what>' -ForEach @(
+        @{ what = 'a folder that is no clone'; reason = 'folder-no-clone'; do = { param($c) Remove-Item -LiteralPath (Join-Path $c '.git') -Recurse -Force } }
+        @{ what = 'a clone with a changed file'; reason = 'folder-clone-changed'; do = { param($c) Add-Content -LiteralPath (Join-Path $c 'a.txt') -Value 'two' } }
+        @{ what = 'a clone with a deleted file'; reason = 'folder-clone-changed'; do = { param($c) Remove-Item -LiteralPath (Join-Path $c 'a.txt') } }
+    ) {
+        $c = New-Clone
+        & $do $c
+        Get-RefusalReason { Get-StampFolderCommit -Repo $c } | Should -Be $reason
+    }
+    It 'a file git does not know (the build file of an earlier folder, a tool the tests fetched) is no change' {
+        $c = New-Clone
+        Set-Content -LiteralPath (Join-Path $c 'new.txt') -Value 'x'
+        Get-StampFolderCommit -Repo $c | Should -Match '^[0-9a-f]{40}$'
+    }
+    It 'what the folder is made from is the commit: no file git does not know, and the commit''s line ends (twin: the working folder of the same clone has all of it, and git calls it unchanged)' {
+        $c = New-Clone
+        $commit = Get-StampFolderCommit -Repo $c
+        $file = Join-Path $c 'a.txt'
+        [System.IO.File]::ReadAllBytes($file) | Should -Not -Contain 13 -Because 'the commit has no CR'
+        # A clone as Git for Windows makes it: every line of the working folder ends in CR LF.
+        $null = & git -C $c config core.autocrlf true
+        Remove-Item -LiteralPath $file
+        $null = & git -C $c checkout -q -- a.txt 2>&1
+        $null = New-Item -ItemType Directory -Path (Join-Path $c 'app')
+        Set-Content -LiteralPath (Join-Path $c 'app' 'Stray.cs') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $c 'Directory.Build.props') -Value 'x'
+        [System.IO.File]::ReadAllBytes($file) | Should -Contain 13 -Because 'twin: the working folder has other bytes than the commit'
+        @(Get-ChildItem -LiteralPath $c -Recurse -File | ForEach-Object Name | Sort-Object) | Should -Be @('a.txt', 'Directory.Build.props', 'Stray.cs')
+        Get-StampFolderCommit -Repo $c | Should -Be $commit -Because 'twin: git calls all of it unchanged'
+
+        $work = Join-Path $TestDrive ('work-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $source = Export-StampFolderSource -Repo $c -Commit $commit -Work $work
+        @(Get-ChildItem -LiteralPath $source -Recurse -File -Force | ForEach-Object Name) | Should -Be @('a.txt')
+        [string] (& git -C $c hash-object --no-filters (Join-Path $source 'a.txt')) | Should -Be ([string] (& git -C $c rev-parse "${commit}:a.txt")) -Because 'the bytes of the commit'
+        Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work $work } | Should -Be 'folder-not-empty'
+        Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit ('0' * 40) -Work (Join-Path $work 'no-commit') } | Should -Be 'folder-no-clone'
+    }
+    It 'a -Work inside the clone is refused by name and nothing is written: the build would read the clone''s Directory.Build.props again (twin: a folder beside it, whose name starts the same way, is taken)' {
+        $c = New-Clone; $commit = Get-StampFolderCommit -Repo $c
+        foreach ($work in $c, (Join-Path $c 'work'), (Join-Path $c 'a' '..' 'work')) { Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work $work } | Should -Be 'folder-work-in-clone' -Because $work }
+        Push-Location -LiteralPath $c
+        try { Get-RefusalReason { Export-StampFolderSource -Repo $c -Commit $commit -Work 'work' } | Should -Be 'folder-work-in-clone' -Because 'a relative path counts from where the caller stands' } finally { Pop-Location }
+        @(Get-ChildItem -LiteralPath $c | ForEach-Object Name) | Should -Be @('a.txt')
+        Export-StampFolderSource -Repo $c -Commit $commit -Work "$c-work" | Should -Be (Join-Path "$c-work" 'source')
+    }
+    It 'the build script takes everything from the written-out commit, never from the clone (twin: a line that publishes from the clone is found)' {
+        $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'New-StampFolder.ps1') -Raw
+        $from = { param([string] $t) @([regex]::Matches($t, '(Publish-StampFolderApp|Get-StampFolderPlan) -Repo (\$\w+)') | ForEach-Object { $_.Groups[2].Value }) }
+        & $from $text | Should -Be @('$source', '$source')
+        & $from $text.Replace('Publish-StampFolderApp -Repo $source', 'Publish-StampFolderApp -Repo $repo') | Should -Contain '$repo'
+    }
+}
+
+Describe 'the real folder, on Windows (tests/folder)' -Skip:(-not $IsWindows) {
+    It 'runs as the CI job "installer" when the workflow has it; until then it runs from here, by the same one script' {
+        $workflow = Get-Content -LiteralPath (Join-Path $RepoRoot '.github' 'workflows' 'ci.yml') -Raw
+        $script = 'tests/folder/Invoke-FolderTests.ps1'
+        Test-Path -LiteralPath (Join-Path $RepoRoot $script) -PathType Leaf | Should -BeTrue
+        if ($workflow -match '(?m)^  installer:' -and $workflow.Contains($script)) {
+            Write-Host 'folder: the workflow has the job "installer"; the folder''s tests run there'
+            return
+        }
+        Write-Host 'folder: the workflow has no job "installer" yet; the folder''s tests run from here'
+        $out = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $RepoRoot $script) 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $out | ForEach-Object { Write-Host "folder| $_" }
+        $code | Should -Be 0 -Because 'tests/folder/Invoke-FolderTests.ps1 ended with a fault; its lines are above'
+    }
+}

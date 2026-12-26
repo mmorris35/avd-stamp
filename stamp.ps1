@@ -75,6 +75,10 @@ foreach ($f in 'Common', 'Values', 'Confirm', 'Freshness', 'PriorRecords', 'Stat
     foreach ($part in ($f -split '/')) { $libPath = Join-Path $libPath $part }
     . "$libPath.ps1"
 }
+# The whole PC can see that a Stamp runs, for as long as this verb lives (lib/Common.ps1 Enter-StampRunning): an installer
+# changes no file of the program meanwhile. Only when the mark can neither be opened nor made, the verb does not start.
+try { $script:StampRunning = Enter-StampRunning } catch { Write-Error -Message $_.Exception.Message -ErrorAction Continue; exit 2 }
+Write-Debug "running mark held: $($null -ne $script:StampRunning)"
 Start-StampLogCapture   # every log line also goes to the run bundle (lib/readback/Assemble.ps1)
 if ($Progress) { Start-StampProgress -Path $Progress }   # C1: progress events, one JSON line each; without the switch nothing changes
 $progressKinds = (Get-StampData 'terraform').progress
