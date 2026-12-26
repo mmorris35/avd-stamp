@@ -89,6 +89,37 @@ internal sealed class Settings
     }
 }
 
+/// <summary>
+/// C4: the version of the stamp this app ships, read where the stamp reads it (lib/Common.ps1 Get-StampVersion): from the
+/// file the build wrote into an installed copy, and in a clone, where .git is, from data/version.json. Three numbers, or nothing.
+/// </summary>
+internal static partial class StampBuild
+{
+    public const string BuildFile = "build.json";
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{1,3}\.\d{1,3}\.\d{1,5}$")]
+    private static partial System.Text.RegularExpressions.Regex ThreeNumbers();
+
+    public static string Version()
+    {
+        var git = Path.Combine(AppPaths.StampDir, ".git");
+        var built = Directory.Exists(git) || File.Exists(git) ? "" : Read(Path.Combine(AppPaths.StampDir, BuildFile));
+        return built.Length > 0 ? built : Read(Path.Combine(AppPaths.StampDir, "data", "version.json"));
+    }
+
+    private static string Read(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) { return ""; }
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            var text = doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            return ThreeNumbers().IsMatch(text) ? text : "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return ""; }
+    }
+}
+
 /// <summary>R6: every word the app shows comes from data/ui.json of the stamp it ships. No sentence stands in this code.</summary>
 internal sealed class Words
 {
@@ -115,6 +146,10 @@ internal sealed class Words
     public string Text(params string[] path) => Find(path) is { ValueKind: JsonValueKind.String } e ? e.GetString() ?? "" : "";
 
     public int Number(int otherwise, params string[] path) => Find(path) is { ValueKind: JsonValueKind.Number } e && e.TryGetInt32(out var n) ? n : otherwise;
+
+    /// <summary>The text entries of one object of data, name and value: an environment for a child process.</summary>
+    public (string Name, string Value)[] Pairs(params string[] path) =>
+        Find(path) is { ValueKind: JsonValueKind.Object } e ? e.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).Select(p => (p.Name, p.Value.GetString() ?? "")).ToArray() : [];
 
     public int[] Numbers(params string[] path) =>
         Find(path) is { ValueKind: JsonValueKind.Array } e ? e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray() : [];

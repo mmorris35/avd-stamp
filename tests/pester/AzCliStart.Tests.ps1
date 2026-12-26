@@ -56,6 +56,7 @@ Describe 'New-AzProcessStartInfo: every az process carries the data environment'
             $start = [pscustomobject]@{ file = 'python-for-test'; prefix = @('-IBm', 'azure.cli'); env = @{ AZ_INSTALLER = 'MSI' } }
             $psi = New-AzProcessStartInfo -Start $start -Arguments $call
             $psi.Environment['AZURE_CORE_ENABLE_BROKER_ON_WINDOWS'] | Should -Be 'false' -Because ($call -join ' ')
+            $psi.Environment['AZURE_CORE_COLLECT_TELEMETRY'] | Should -Be 'false' -Because 'C5: the CLI''s usage data is off for every az call the stamp makes'
             $psi.Environment['AZ_INSTALLER'] | Should -Be 'MSI'
             @($psi.ArgumentList) | Should -Be (@('-IBm', 'azure.cli') + $call)
             $psi.UseShellExecute | Should -BeFalse

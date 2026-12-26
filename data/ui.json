@@ -380,6 +380,11 @@
     "end_with_run": "^(pwsh|cmd|az|python[0-9.]*|sh|bash|dash|env)$",
     "server_lock": "server.lock"
   },
+  "footer": {
+    "comment": "The line at the foot of the page: which copy of Stamp this is. {version} and {commit} come from the one place (lib/Common.ps1 Get-StampVersion and Get-StampCommit: the build file of an installed copy, or the clone). line_no_commit: a copy that does not know its commit.",
+    "line": "Stamp {version} ({commit})",
+    "line_no_commit": "Stamp {version}"
+  },
   "shell": {
     "comment": "The Windows app (app/): one window around this page. It starts ui.ps1 -App as a hidden child, shows the page and decides nothing about a run. These are the words it needs before the server answers or after the server has gone; every other word it shows is one of the server's lines (app). start: the first window, with no values file known. setup_line and readme: what a real desktop needs that the app can't do yet. dialog: Windows' own file dialog. menu: the window's menu; while something runs, both entries are refused with messages.busy. starting: while the server starts. ended: the server ended by itself; details are shown only on a click, under details_caution. earlier: the server refused ui-already-running, so an earlier Stamp is still finishing a run; the app tries again every retry_seconds. no_webview: the Microsoft Edge WebView2 Runtime is missing; address is Microsoft's download page. tray: the icon near the clock while the window is closed and the work goes on. notice_seconds: how long the icon stays after the sentence about the run's end. shutdown_wait_ms: how long the app waits for the server's answer when Windows asks whether it may sign out. size: the window's first width and height. keep_lines: how many of the server's lines for people are kept for the details. no_page: WebView2 is there and did not start; again asks for a new address and tries once more. close_wait_seconds: after this long without the server's answer to close, closing the window once more ends the app, and the server finishes by itself. last_lines_seconds: how long the app waits for the server's last lines after the server's process has ended. look: how the plain windows and the app's questions look, like the page (ui/ui.css): font, the text sizes in the page's pixels (text_px is the page's normal text, sentence_px the large sentence, button_px the buttons), ground and ink, and accent with accent_ink for the main button, which is filled; the other buttons have the accent as border and text. With Windows' high contrast on, the colours are Windows' own.",
     "start": {
@@ -390,7 +395,17 @@
       "readme": "https://github.com/mmorris35/avd-stamp#readme"
     },
     "dialog": { "title": "Choose your values file", "filter": "Values file (*.json)|*.json|All files (*.*)|*.*" },
-    "menu": { "top": "Stamp", "values": "Choose another values file", "leave_practice": "Leave practice mode", "ok": "OK" },
+    "menu": { "top": "Stamp", "values": "Choose another values file", "leave_practice": "Leave practice mode", "ok": "OK", "version": "Version {version}" },
+    "server_environment": {
+      "comment": "Set by the app for the PowerShell it ships, for the server and everything below it: what that PowerShell would send to Microsoft by itself, switched off. POWERSHELL_TELEMETRY_OPTOUT: no usage data at its start. POWERSHELL_UPDATECHECK: no look for a newer PowerShell (it looks only in a session a person types into, which the server is not; off all the same). A ui.ps1 that a person starts in a terminal runs in that person's own PowerShell, with that person's own settings.",
+      "learn": "https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_telemetry and https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_update_notifications",
+      "values": { "POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off" }
+    },
+    "signed_only": {
+      "comment": "A PC where PowerShell refuses the stamp's scripts, because they are not signed yet: an administrator's policy lets signed scripts run only (AllSigned), or the policy is RemoteSigned, PowerShell's default on Windows, and Windows has marked the files as coming from the internet (a ZIP a browser fetched, unpacked by Explorer). PowerShell uses the same words for both, so sentence names both. It refuses ui.ps1 before its first line and the server never starts. PowerShell says why itself, in the words of said (its own message, about_Signing on Microsoft Learn: 'The file ... is not digitally signed'); when a server ended without its address and those words are among its last lines, the app shows sentence. The app asks nothing and starts nothing for this: under that policy PowerShell can't even load the module that would name the policy (seen on CI's Windows machine).",
+      "said": "is not digitally signed",
+      "sentence": "PowerShell refuses Stamp's scripts on this PC, because they are not signed yet. Either your administrator lets only signed scripts run, or Windows has marked these files as coming from the internet."
+    },
     "starting": "Stamp is starting.",
     "ended": {
       "sentence": "Stamp has stopped by itself. Nothing is running in this window.",
@@ -543,6 +558,7 @@
       "download-stalled": { "message": "The download stood still for too long and was given up. Nothing was kept.", "next": "Try again.", "action": "tools-get", "label": "Get them" },
       "download-broken": { "message": "The download broke off. Nothing was kept.", "next": "Try again.", "action": "tools-get", "label": "Get them" },
       "state-dir-not-full": { "message": "The values file names the state folder without its whole path.", "next": "Write the whole path of the state folder into the values file, then start again." },
+      "stamp-running-mark": { "message": "Stamp could not tell this PC that it is running, so it did not start.", "next": "Restart the PC and try again." },
       "ui-already-running": { "message": "An earlier Stamp is still working with these records.", "next": "Wait for it to finish. Stamp tries again by itself." },
       "signin-not-finished": { "message": "The sign-in was not finished in time, so it was ended. Nothing was changed.", "next": "Sign in again when you are ready.", "action": "signin", "label": "Sign in" },
       "state-run-in-progress": { "message": "Another run is using the stamp's records.", "next": "Wait for it to finish, then try again." },

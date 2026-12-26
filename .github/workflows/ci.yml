@@ -113,6 +113,15 @@ jobs:
           tflint --version
           tflint --init
           tflint --recursive --format compact
+  # The folder an installer will hold: laid out, held against its list both ways, and used read-only by a Windows user who
+  # is no administrator. One script; nothing of the folder is uploaded (the repo is public). There is no installer yet.
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The folder for the installer (tests/folder)
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/folder/Invoke-FolderTests.ps1
   wrapper:
     strategy:
       fail-fast: false

@@ -27,6 +27,14 @@
       "type": "string",
       "pattern": "^[0-9a-f]{12}$"
     },
+    "stamp_version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,5}$"
+    },
+    "stamp_commit": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{12})?$"
+    },
     "verb": {
       "type": "string",
       "enum": [

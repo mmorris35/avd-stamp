@@ -38,9 +38,9 @@
     "bootstrap_resources": ["graph", "arm"],
     "account_show_arguments": ["account", "show", "--output", "json"],
     "az_environment": {
-      "comment": "Set for EVERY az process the stamp starts (lib/clients/AzCli.ps1 New-AzProcessStartInfo), so that a sign-in and the token reads after it use the same token store. core.enable_broker_on_windows=false: az login opens the browser, where any account can be chosen, and not Windows' own account picker, which offers only the accounts this PC knows (live run, 2026-12-23: it did not offer the operator's account of the stamp's tenant).",
+      "comment": "Set for EVERY az process the stamp starts (lib/clients/AzCli.ps1 New-AzProcessStartInfo), so that a sign-in and the token reads after it use the same token store. core.enable_broker_on_windows=false: az login opens the browser, where any account can be chosen, and not Windows' own account picker, which offers only the accounts this PC knows (live run, 2026-12-23: it did not offer the operator's account of the stamp's tenant). core.collect_telemetry=false: the CLI sends no usage data to Microsoft (https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration, collect_telemetry).",
       "learn": "https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively (Web Account Manager: 'az config set core.enable_broker_on_windows=false'; the environment form of a config key is AZURE_{SECTION}_{NAME})",
-      "values": { "AZURE_CORE_ENABLE_BROKER_ON_WINDOWS": "false" }
+      "values": { "AZURE_CORE_ENABLE_BROKER_ON_WINDOWS": "false", "AZURE_CORE_COLLECT_TELEMETRY": "false" }
     },
     "az_folder": {
       "comment": "The CLI keeps a sign-in, its tokens and the chosen subscription in ONE folder, %USERPROFILE%\\.azure or ~/.azure. The stamp has its own, under this account's local application data, set for every az process it starts (lib/clients/AzCli.ps1 Get-StampAzureFolder): so stamp signin changes neither the sign-in nor the default subscription of the operator's other work with az, and that work does not change the stamp's. The operator's folder is never read, copied or signed out. A folder already named by the variable stands: the caller chose it (the fleet's wrapper does).",

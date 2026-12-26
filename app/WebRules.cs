@@ -16,9 +16,20 @@ internal static class WebRules
     public static bool MayNavigate(string target, string origin) =>
         origin.Length > 0 && Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.GetLeftPart(UriPartial.Authority) + "/" == origin;
 
+    /// <summary>
+    /// C5: what WebView2 would send to Microsoft by itself and has a switch for. Crash data: not sent.
+    /// https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy
+    /// https://learn.microsoft.com/dotnet/api/microsoft.web.webview2.core.corewebview2environmentoptions.iscustomcrashreportingenabled
+    /// </summary>
+    public static CoreWebView2EnvironmentOptions Options() => new() { IsCustomCrashReportingEnabled = true };
+
     public static void Apply(CoreWebView2 core, Func<string> origin)
     {
         var s = core.Settings;
+        // C5: SmartScreen asks Microsoft about the addresses a page visits. This page has one address, on this PC, and every
+        // request elsewhere is answered here (below), so there is nothing to ask about.
+        // https://learn.microsoft.com/dotnet/api/microsoft.web.webview2.core.corewebview2settings.isreputationcheckingrequired
+        s.IsReputationCheckingRequired = false;
 #if !DEBUG
         // The release build: no developer tools, no context menu, no status bar.
         s.AreDevToolsEnabled = false;
@@ -54,6 +65,6 @@ internal static class WebRules
     {
         var s = core.Settings;
         return $"private={core.Profile.IsInPrivateModeEnabled} devtools={s.AreDevToolsEnabled} contextmenu={s.AreDefaultContextMenusEnabled} statusbar={s.IsStatusBarEnabled} " +
-               $"passwords={s.IsPasswordAutosaveEnabled} autofill={s.IsGeneralAutofillEnabled} hostobjects={s.AreHostObjectsAllowed} webmessage={s.IsWebMessageEnabled}";
+               $"passwords={s.IsPasswordAutosaveEnabled} autofill={s.IsGeneralAutofillEnabled} hostobjects={s.AreHostObjectsAllowed} webmessage={s.IsWebMessageEnabled} smartscreen={s.IsReputationCheckingRequired}";
     }
 }

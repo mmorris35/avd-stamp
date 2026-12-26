@@ -192,6 +192,13 @@ function Get-UiVersionParts {
     return [version]::new([int] $m.Groups[1].Value, [int] $m.Groups[2].Value, [int] $m.Groups[3].Value)
 }
 
+function Get-UiVersionLine {
+    # The line at the foot of the page: this copy's version and, when it is known, its commit (data/ui.json footer).
+    $f = (Get-UiData).footer
+    $commit = Get-StampCommit
+    return ([string] $(if ($commit) { $f.line } else { $f.line_no_commit })).Replace('{version}', (Get-StampVersion)).Replace('{commit}', $commit)
+}
+
 function Get-UiNewVersion {
     # The line and the button about a new version, or $null: only for a tag that is a strict version and higher than ours.
     # The line holds the three numbers as numbers, never a character of the answer itself.
@@ -201,7 +208,7 @@ function Get-UiNewVersion {
     $seen = Read-NewVersionRecord -StateDir $Session.state_dir   # what stamp new-version wrote
     if ($null -eq $seen) { return $null }
     $theirs = Get-UiVersionParts -Text $seen.tag
-    $ours = Get-UiVersionParts -Text ([string] (Get-StampData 'version').version)
+    $ours = Get-UiVersionParts -Text (Get-StampVersion)
     if ($null -eq $theirs -or $null -eq $ours -or $theirs -le $ours) { return $null }
     return [ordered]@{ line = ([string] $u.line).Replace('{version}', $theirs.ToString(3)).Replace('{ours}', $ours.ToString(3)); button = [string] $u.button }
 }
@@ -695,6 +702,7 @@ function Get-UiState {
         confirm   = $confirm
         notice    = $Session.notice
         update    = (Get-UiNewVersion -Session $Session)
+        version   = (Get-UiVersionLine)
         tools     = (Get-UiToolsView -Session $Session -Active $active)
         signin    = [ordered]@{ state = [string] $Session.signin; text = [string] $(if ($Session.signed_out) { $d.signin.signed_out } else { $signin.text }); tone = [string] $(if ($Session.signed_out) { 'info' } else { $signin.tone }); shared = [string] $(if ($null -ne $Session.account -and $Session.account.shared_folder) { $d.signin.shared } else { '' }) }
         plan      = (Get-UiPlanView -Session $Session)
