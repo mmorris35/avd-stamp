@@ -362,31 +362,59 @@ Describe 'the draft (Find-StampRelease, New-StampReleaseDraft): the real transpo
 }
 
 Describe 'the workflow file keeps its own rules (.github/workflows/release.yml)' {
-    It 'one job; its three rights and no other; no artifact and no cache; actions by commit; no credentials kept; the token in one step; nothing of GitHub''s in a script''s text; the draft before the attestation, and that one last' {
-        $path = Join-Path $RepoRoot '.github' 'workflows' 'release.yml'
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            # Workflow files reach the repository by a way of their own; a tree without the file has no release workflow at all.
-            Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'
-            return
+    BeforeAll {
+        $script:WorkflowPath = Join-Path $RepoRoot '.github' 'workflows' 'release.yml'
+        # Workflow files reach the repository by a way of their own; a tree without the file has no release workflow at all.
+        $script:WorkflowLines = @(if (Test-Path -LiteralPath $WorkflowPath -PathType Leaf) { Get-Content -LiteralPath $WorkflowPath })
+        function Get-WorkflowFaults {
+            # One line for each rule the workflow's text breaks; none for a file that keeps them all. Comment lines do not count.
+            param([string[]] $Text)
+            $lines = @($Text | Where-Object { $_ -notmatch '^\s*#' })
+            $all = $lines -join "`n"
+            if (@($lines | Where-Object { $_ -match '^\s+runs-on:' }).Count -ne 1) { 'not one job: something would be handed from job to job' }
+            if ($all -notmatch '(?m)^permissions: \{\}$') { 'the workflow itself has rights' }
+            $rights = @($lines | Where-Object { $_ -match '^\s+[a-z-]+: (write|read)\b' } | ForEach-Object { ($_ -replace '#.*$', '').Trim() })
+            if (($rights -join ', ') -cne 'contents: write, id-token: write, attestations: write') { "the job's rights are not the three it needs: $($rights -join ', ')" }
+            if ($all -match 'upload-artifact|download-artifact|actions/cache|(?m)^\s+cache:') { 'an artifact or a cache' }
+            $uses = @($lines | Where-Object { $_ -match '^\s+(- )?uses:' })
+            if ($uses.Count -ne 2) { "$($uses.Count) actions, not the checkout and the attestation" }
+            foreach ($u in $uses) { if ($u -notmatch 'uses: [A-Za-z0-9_./-]+@[0-9a-f]{40}( |$)') { "an action that is not named by its commit: $($u.Trim())" } }
+            if ($all -notmatch 'persist-credentials: false') { 'the checkout keeps its credentials' }
+            if (@($lines | Where-Object { $_ -match 'github\.token|secrets\.|GITHUB_TOKEN' }).Count -ne 1) { 'the token is not in exactly one step' }
+            foreach ($run in @($lines | Where-Object { $_ -match '^\s+run:' })) { if ($run -match '\$\{\{') { "GitHub's words in a script's text: $($run.Trim())" } }
+            if ($all -match '(?m)^\s+run: [|>]') { 'a step that is more than one call of the one script' }
+            $steps = @($lines | Where-Object { $_ -match '^\s+- (name|uses):' })
+            if ($steps.Count -lt 2 -or $steps[-1] -notmatch 'attestation' -or $steps[-2] -notmatch 'draft') { 'the last two steps are not the draft and then the attestation' }
+            if ($all -notmatch '(?s)-Step check.*-Step build.*-Step draft.*attest-build-provenance@') { 'the order is not check, build, draft, attestation' }
+            if (@($lines | Where-Object { $_ -match "^\s+if: steps\.plan\.outputs\.publish == 'true'$" }).Count -ne 2) { 'the draft and the attestation are not both bound to a tag' }
         }
-        $lines = @(Get-Content -LiteralPath $path | Where-Object { $_ -notmatch '^\s*#' })
-        $text = $lines -join "`n"
-        @($lines | Where-Object { $_ -match '^\s+runs-on:' }).Count | Should -Be 1 -Because 'one job: nothing is handed from job to job'
-        $text | Should -Match '(?m)^permissions: \{\}$'
-        $rights = @($lines | Where-Object { $_ -match '^\s+[a-z-]+: (write|read)\b' } | ForEach-Object { ($_ -replace '#.*$', '').Trim() })
-        $rights | Should -Be @('contents: write', 'id-token: write', 'attestations: write')
-        $text | Should -Not -Match 'upload-artifact|download-artifact|actions/cache|(?m)^\s+cache:'
-        $uses = @($lines | Where-Object { $_ -match '^\s+(- )?uses:' })
-        $uses.Count | Should -Be 2
-        foreach ($u in $uses) { $u | Should -Match 'uses: [A-Za-z0-9_./-]+@[0-9a-f]{40}( |$)' }
-        $text | Should -Match 'persist-credentials: false'
-        @($lines | Where-Object { $_ -match 'github\.token|secrets\.' }).Count | Should -Be 1 -Because 'the token is in the environment of the one step that makes the draft'
-        foreach ($run in @($lines | Where-Object { $_ -match '^\s+run:' })) { $run | Should -Not -Match '\$\{\{' -Because 'what GitHub says reaches a script through the environment' }
-        $text | Should -Not -Match '(?m)^\s+run: \|' -Because 'each step is one call of the one script'
-        $steps = @($lines | Where-Object { $_ -match '^\s+- (name|uses):' })
-        $steps[-1] | Should -Match 'attestation'
-        $steps[-2] | Should -Match 'draft'
-        $text | Should -Match '(?s)-Step check.*-Step build.*-Step draft.*attest-build-provenance@'
-        @($lines | Where-Object { $_ -match "^\s+if: steps\.plan\.outputs\.publish == 'true'$" }).Count | Should -Be 2 -Because 'the draft and the attestation run on a tag only'
+    }
+    It 'one job; its three rights and no other; no artifact and no cache; actions by commit; no credentials kept; the token in one step; nothing of GitHub''s in a script''s text; the draft before the attestation, and that one last' {
+        if ($WorkflowLines.Count -eq 0) { Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'; return }
+        @(Get-WorkflowFaults -Text $WorkflowLines) | Should -BeNullOrEmpty
+    }
+    It 'twin: the same file with <what> breaks a rule, and the rule is named' -ForEach @(
+        @{ what = 'an uploaded artifact'; find = '^      - name: The draft'; put = "      - uses: actions/upload-artifact@$('a' * 40)`n"; fault = 'an artifact or a cache' }
+        @{ what = 'an action named by a tag'; find = '^      - name: The draft'; put = "      - uses: actions/setup-dotnet@v5`n"; fault = 'not named by its commit' }
+        @{ what = 'the token in a second step'; find = '^          STAMP_RELEASE_EVENT'; put = "          GH_TOKEN: `${{ github.token }}`n"; fault = 'the token is not in exactly one step' }
+        @{ what = 'the tag''s name in a script''s text'; find = '^        run: pwsh -NoProfile -File build/New-StampRelease\.ps1 -Step check'; put = "        run: echo `${{ github.ref_name }}`n"; fault = 'in a script''s text' }
+        @{ what = 'one more right'; find = '^      contents: write'; put = "      packages: write`n"; fault = 'not the three it needs' }
+        @{ what = 'a second job'; find = '^    steps:'; put = "    runs-on: ubuntu-latest`n"; fault = 'not one job' }
+    ) {
+        if ($WorkflowLines.Count -eq 0) { Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'; return }
+        $at = @(0..($WorkflowLines.Count - 1) | Where-Object { $WorkflowLines[$_] -match $find })[0]
+        $at | Should -Not -BeNullOrEmpty -Because "the twin puts its line before the one that matches $find"
+        $changed = @($WorkflowLines[0..($at - 1)]) + @($put.TrimEnd("`n")) + @($WorkflowLines[$at..($WorkflowLines.Count - 1)])
+        (@(Get-WorkflowFaults -Text $changed) -join ' | ') | Should -Match ([regex]::Escape($fault))
+    }
+    It 'twin: the same file <what> breaks a rule, and the rule is named' -ForEach @(
+        @{ what = 'without persist-credentials: false'; drop = 'persist-credentials: false'; fault = 'keeps its credentials' }
+        @{ what = 'with the attestation on every run'; drop = "if: steps\.plan\.outputs\.publish == 'true'"; fault = 'not both bound to a tag' }
+        @{ what = 'without the draft step''s name and call'; drop = 'The draft \(|-Step draft'; fault = 'the last two steps are not the draft' }
+    ) {
+        if ($WorkflowLines.Count -eq 0) { Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'; return }
+        $changed = @($WorkflowLines | Where-Object { $_ -notmatch $drop })
+        $changed.Count | Should -BeLessThan $WorkflowLines.Count
+        (@(Get-WorkflowFaults -Text $changed) -join ' | ') | Should -Match ([regex]::Escape($fault))
     }
 }
