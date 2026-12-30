@@ -497,13 +497,20 @@ Describe 'signing, with a test certificate of this machine''s own that this mach
         Get-StampInstallerName -Version '1.2.3' -Signed $signed | Should -BeExactly 'Stamp-1.2.3.msi'
         Get-FileSha256 -Path $program | Should -Not -Be (Get-FileSha256 -Path (Join-Path ([string] $Info.published) ([string] $Rules.app.program))) -Because 'the signed copy has other bytes, which is why the step stands before the plan'
     }
-    It 'twin: signed with a certificate this machine does not trust, the switch on: the signature is not valid, so signed is false and the name says UNSIGNED' {
+    It 'twin: signed with a certificate this machine does not trust, the switch on: refused, signing-not-valid; the signature is not valid, so signed is false and the name says UNSIGNED' {
         $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'stranger.exe'
-        Invoke-StampSigning -Files @($program) -Certificate ([string] $Stranger.Thumbprint) -Rules $SignOn | Should -BeTrue -Because 'the step ran'
+        Get-RefusalReason { Invoke-StampSigning -Files @($program) -Certificate ([string] $Stranger.Thumbprint) -Rules $SignOn } | Should -Be 'signing-not-valid'
         (Get-AuthenticodeSignature -LiteralPath $program).SignerCertificate.Thumbprint | Should -Be $Stranger.Thumbprint -Because 'it carries a signature'
         Test-StampSigned -Path $program | Should -BeFalse -Because 'and this machine does not read it as valid'
         (Get-StampFolderBuildText -Version '1.2.3' -Commit $NoCommit -Signed (Test-StampSigned -Path $program) | ConvertFrom-Json).signed | Should -BeFalse
         Get-StampInstallerName -Version '1.2.3' -Signed (Test-StampSigned -Path $program) | Should -Match ([regex]::Escape([string] $Ui.shell.unsigned.word))
+    }
+    It 'every file is read back, not only the program: one that can''t carry a signature is refused, signing-not-valid; and a valid signature of another certificate is not ours' {
+        $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'whole.exe'
+        $text = Join-Path $SignDir 'no-place-for-one.txt'; Set-Content -LiteralPath $text -Value 'a text file has no place for a signature'
+        Get-RefusalReason { Invoke-StampSigning -Files @($program, $text) -Certificate ([string] $Trusted.Thumbprint) -Rules $SignOn } | Should -Be 'signing-not-valid'
+        Test-StampSigned -Path $program -Certificate ([string] $Trusted.Thumbprint) | Should -BeTrue -Because 'the program before it was signed'
+        Test-StampSigned -Path $program -Certificate ([string] $Stranger.Thumbprint) | Should -BeFalse
     }
     It 'twin: a signed program that is changed afterwards is not signed any more' {
         $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'changed.exe'

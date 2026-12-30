@@ -14,8 +14,8 @@ Monthly, and before every release:
 For each release:
 
 3. A person publishes the draft. The workflow makes a draft and nothing more, and nothing else ever publishes.
-4. A draft without an attestation isn't published. When the run was red at its last step, delete the draft and the tag
-   and make the release again.
+4. A draft without an attestation isn't published. When the run was red after the draft was made (a file is missing, or
+   the attestation is), delete the draft and the tag and make the release again.
 5. Before the first draft is published, a person has double-clicked its MSI on a real PC, once as an administrator and
    once as somebody who is none, and has written down what Windows said and whether Stamp was installed. Until then it
    stays a draft.

@@ -89,7 +89,7 @@ try {
     # A release keeps the MSI these tests have just used, and the list of contents of the folder it was made from; after a
     # fault nothing is kept.
     if ($Keep -and $faults.Count -eq 0) {
-        Save-StampReleaseFiles -Msi ([string] $made.msi) -Folder $out -Version ([string] $info.version) -To $Keep
+        Save-StampReleaseFiles -Msi ([string] $made.msi) -Sha256 ([string] $made.sha256) -Folder $out -Version ([string] $info.version) -To $Keep
         Write-Host "installer: kept for the release in ${Keep}: $(@(Get-ChildItem -LiteralPath $Keep -File | ForEach-Object Name) -join ', ')"
     }
 } catch {

@@ -48,11 +48,15 @@ function Get-StampReleasePlan {
 function Save-StampReleaseFiles {
     # The files of a release, into a folder that is not there or is empty: the MSI that the tests have just used, and the
     # list of contents of the folder it was made from, under the name data gives it beside the MSI. Nothing else.
-    param([Parameter(Mandatory)][string] $Msi, [Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $To)
+    # -Sha256: what build/New-StampInstaller.ps1 said of the MSI when it was made; another sum now is refused
+    # (release-msi-changed): the MSI that is handed on is the one that was built.
+    param([Parameter(Mandatory)][string] $Msi, [Parameter(Mandatory)][string] $Sha256, [Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $To)
     $all = Get-StampData 'folder'
     if ((Test-Path -LiteralPath $To) -and @(Get-ChildItem -LiteralPath $To -Force).Count -gt 0) { throw (New-Refusal 'folder-not-empty' "refused: folder-not-empty: $To is not empty; the files of a release go into an empty folder") }
     $contents = Join-Path $Folder ([string] $all.parts.licences) ([string] $all.licences.contents)
     foreach ($f in $Msi, $contents) { if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw (New-Refusal 'folder-file-missing' "refused: folder-file-missing: $f is not there, so it can't be a file of the release") } }
+    $now = Get-FileSha256 -Path $Msi
+    if ($now -cne $Sha256) { throw (New-Refusal 'release-msi-changed' "refused: release-msi-changed: $(Split-Path -Leaf $Msi) has sha256 $now, and it had $Sha256 when it was made. Nothing was kept") }
     $null = [System.IO.Directory]::CreateDirectory($To)
     [System.IO.File]::Copy($Msi, (Join-Path $To (Split-Path -Leaf $Msi)), $false)
     [System.IO.File]::Copy($contents, (Join-Path $To ([string] $all.release.contents).Replace('{version}', $Version)), $false)
