@@ -286,15 +286,7 @@ internal static class FolderData
 /// </summary>
 internal static class RunningMark
 {
-    // Said when data/folder.json itself can't be read, so that no window comes up empty.
-    private const string NoData = "Stamp can't read its own file stamp\\data\\folder.json, so nothing was started. Install Stamp again.";
-
-    public static string Title()
-    {
-        var title = FolderData.Text(FolderData.Load(), "installer", "product");
-        return title.Length > 0 ? title : "Stamp";
-    }
-
+    /// <summary>refused is data's sentence, or empty when data/folder.json itself could not say one.</summary>
     public static Mutex? Enter(out string refused)
     {
         var data = FolderData.Load();
@@ -321,7 +313,7 @@ internal static class RunningMark
             catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException) { why = e.GetType().Name; }
         }
         var words = FolderData.Text(data, "running", "refused");
-        refused = words.Length > 0 ? words.Replace("{error}", why) : NoData;
+        refused = words.Replace("{error}", why);
         return null;
     }
 }

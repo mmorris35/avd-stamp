@@ -61,7 +61,7 @@ try {
     $userMade = $true
     $null = & icacls.exe $userHome /grant "${user}:(OI)(CI)M" /Q 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'the user''s folder could not be given to the user' }
-    # Everybody may read the laid-out folder and the MSIs: the user starts Stamp from the one and installs the others.
+    # Everybody may read the laid-out folder and the MSIs: the user starts Stamp from the one and tries to install the others.
     $null = & icacls.exe $root /grant '*S-1-1-0:(OI)(CI)RX' /Q 2>&1
 
     # https://learn.microsoft.com/windows/win32/msi/disablemsi : 1 lets a user who is no administrator install managed
@@ -86,7 +86,7 @@ try {
     $faults.Add([string] $_.Exception.Message)
 } finally {
     Remove-Item -LiteralPath 'Env:STAMP_INSTALLER_KEY' -ErrorAction SilentlyContinue
-    # Whatever a failed test left installed for this account or for the whole PC goes; the user's own copies go with the user.
+    # Whatever a failed test left installed for this account or for the whole PC goes.
     try {
         $installer = New-Object -ComObject WindowsInstaller.Installer
         foreach ($product in @($installer.RelatedProducts([string] (Get-StampData 'folder').upgrade_code))) {
