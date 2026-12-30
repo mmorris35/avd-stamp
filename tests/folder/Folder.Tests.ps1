@@ -152,6 +152,44 @@ Describe 'the folder is made from the commit, not from the working folder of the
     }
 }
 
+Describe 'the .NET runtime in the folder is data''s, by version and by sha256 (what dotnet restore really fetched)' {
+    BeforeAll {
+        $script:Assets = @(Get-ChildItem -LiteralPath (Join-Path ([string] $Info.work) 'artifacts' 'obj') -Recurse -File -Filter 'project.assets.json')
+        $script:Packages = Get-StampFolderPackages
+        function Get-RuntimeRefusal {
+            param($With)
+            try { $null = @(Assert-StampFolderRuntime -Assets $Assets[0].FullName -Packages $Packages -Rules $With) } catch {
+                $ex = $_.Exception
+                while ($null -ne $ex -and -not ($ex -is [StampRefusal]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+                if ($ex -is [StampRefusal]) { return [string] $ex.Reason }
+                throw
+            }
+            return 'no refusal'
+        }
+        function Copy-RuntimeRules { return ((Get-StampData 'folder').app.runtime | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable) }
+    }
+    It 'the packages restore fetched for this folder are the rows of data, sum for sum; both runtimes were fetched and held' {
+        $Assets.Count | Should -Be 1
+        $lines = @(Assert-StampFolderRuntime -Assets $Assets[0].FullName -Packages $Packages)
+        $lines | ForEach-Object { Write-Host "folder: runtime: $_" }
+        foreach ($n in 'Microsoft.NETCore.App.Runtime.win-x64', 'Microsoft.WindowsDesktop.App.Runtime.win-x64') { @($lines | Where-Object { $_ -like "held: $n $([string] $Rules.app.runtime.version) sha256 *" }).Count | Should -Be 1 -Because $n }
+        $config = Get-Content -LiteralPath (Join-Path $Out ([string] $Rules.licences.runtime_config)) -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($f in @($config.runtimeOptions.includedFrameworks)) { [string] $f.version | Should -BeExactly ([string] $Rules.app.runtime.version) -Because "the program in the folder names $($f.name)" }
+    }
+    It 'twin: with one wrong sum in data the same packages are refused (folder-runtime-sha256)' {
+        $wrong = Copy-RuntimeRules
+        $row = @($wrong.packages | Where-Object { [string] $_.name -ceq 'Microsoft.WindowsDesktop.App.Runtime.win-x64' })[0]
+        $row.sha256 = ([string] $row.sha256).Substring(1) + '0'
+        if ([string] $row.sha256 -ceq [string] @($Rules.app.runtime.packages | Where-Object { [string] $_.name -ceq 'Microsoft.WindowsDesktop.App.Runtime.win-x64' })[0].sha256) { $row.sha256 = 'f' * 64 }
+        Get-RuntimeRefusal $wrong | Should -Be 'folder-runtime-sha256'
+    }
+    It 'twin: with one row taken out of data the same packages are refused (folder-runtime-no-row)' {
+        $less = Copy-RuntimeRules
+        $less.packages = @($less.packages | Where-Object { [string] $_.name -cne 'Microsoft.NETCore.App.Runtime.win-x64' })
+        Get-RuntimeRefusal $less | Should -Be 'folder-runtime-no-row'
+    }
+}
+
 Describe 'the folder is exactly its list, both ways' {
     It 'no difference: every file of the plan is there, byte for byte, and nothing else is' {
         $lines = Compare-Folder

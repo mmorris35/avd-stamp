@@ -62,7 +62,7 @@
     }
   },
   "build": {
-    "comment": "The one file of the folder that the build writes and nothing else does: this copy's version (from data/version.json), the whole commit (from the clone the build stands in; it refuses without one, and when a file of the clone was changed) and signed: whether the program, the scripts and the MSI carry our signature. No build signs yet, so it is always false; false or missing puts data/ui.json shell.unsigned.word into the window's title and into the MSI's file name. It lies in the stamp's part. lib/Common.ps1 reads it only where there is no .git: in a clone .git says the commit and data/version.json the version, so a file somebody forgot there never speaks. It is on .gitignore.",
+    "comment": "The one file of the folder that the build writes and nothing else does: this copy's version (from data/version.json), the whole commit (from the clone the build stands in; it refuses without one, and when a file of the clone was changed) and signed: whether the program carries a signature that the build machine read back as valid (signing below; the switch says off, so it is false today). False or missing puts data/ui.json shell.unsigned.word into the window's title and into the MSI's file name. It lies in the stamp's part. lib/Common.ps1 reads it only where there is no .git: in a clone .git says the commit and data/version.json the version, so a file somebody forgot there never speaks. It is on .gitignore.",
     "file": "build.json",
     "version_pattern": "^(25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.(25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.(6553[0-5]|655[0-2]\\d|65[0-4]\\d\\d|6[0-4]\\d{3}|[1-5]?\\d{1,4})$",
     "commit_pattern": "^[0-9a-f]{40}$"
@@ -78,9 +78,70 @@
       "-p:UseSharedCompilation=false",
       "--nologo"
     ],
+    "restore_arguments": [
+      "-warnaserror",
+      "-nodeReuse:false",
+      "--nologo"
+    ],
+    "runtime": {
+      "comment": "The .NET runtime inside the folder, by version AND by sha256. version reaches dotnet restore and dotnet publish as the property named in property, so the build takes this runtime and not the newest one the build machine's SDK happens to know. packages: every package that restore fetches beside those of the lock file, each with its version and the sha256 of its .nupkg as nuget.org hands it out and NuGet keeps it; the build holds them against these rows after dotnet restore and before dotnet publish --no-restore (build/Folder.ps1 Assert-StampFolderRuntime). A fetched package without a row is refused, and so is another version, another sum, and a row that was not fetched, unless the row says in not_fetched why a restore may go without it. compiler_only: packs only the compiler reads, in the version of the build machine's SDK; nothing of them goes into the folder, and an SDK that does not bring them fetches them. Checked on 2026-12-30: the four files as NuGet kept them after dotnet restore, and the same four fetched again from api.nuget.org, have these sums. A newer runtime patch is new rows here: its security fixes are ours to ship (docs/release-checklist.md).",
+      "property": "RuntimeFrameworkVersion",
+      "version": "10.0.16",
+      "packages": [
+        {
+          "name": "Microsoft.NETCore.App.Runtime.win-x64",
+          "version": "10.0.16",
+          "sha256": "e5ecd16b22cc7e7268a7974845e343f893749e17d60a0c5af3913401c534bcfc"
+        },
+        {
+          "name": "Microsoft.WindowsDesktop.App.Runtime.win-x64",
+          "version": "10.0.16",
+          "sha256": "78f2004aa778cd044cdcb0250b4d389ff12c5263eb3be856dd2db9991bd4ecb2"
+        },
+        {
+          "name": "Microsoft.NETCore.App.Host.win-x64",
+          "version": "10.0.16",
+          "sha256": "d62e00bbc67dcf36519f938fc36cda246da8db8c06ac9df98f31bac9b3206555",
+          "not_fetched": "the app host, which becomes the program: an SDK that brings exactly this version of it fetches no package, and then its bytes are that SDK's"
+        },
+        {
+          "name": "Microsoft.AspNetCore.App.Runtime.win-x64",
+          "version": "10.0.16",
+          "sha256": "063a62b6b69c8c7bcbaf06cb3fdd3679a804724d00745c57dc624637ee88d97c",
+          "not_fetched": "restore fetches it beside the runtime although the app does not use it, and nothing of it goes into the folder; a restore that leaves it out is as good"
+        }
+      ],
+      "compiler_only": [
+        "Microsoft.NETCore.App.Ref",
+        "Microsoft.WindowsDesktop.App.Ref",
+        "Microsoft.AspNetCore.App.Ref"
+      ]
+    },
     "program": "Stamp.exe",
     "program_library": "Stamp.dll",
     "not_in_program": "STAMP_TWIN_ONLY"
+  },
+  "signing": {
+    "comment": "The one switch for signing, and it says off: on is false, so nothing is signed, signed in the build file is false and the MSI's name carries the word UNSIGNED. The step is in the build already (build/Folder.ps1 Invoke-StampSigning), in two halves: before the plan is made it signs the program, its library and our own scripts (the stamp's files that match scripts) as the copies under the build's work folder, so the plan and the folder carry the signed bytes; after the MSI is made it signs the MSI, before anybody takes its sha256. On, a build without a certificate fails by name (signing-no-certificate), and so does one whose program or MSI then carries no signature this machine reads as valid (signing-not-valid). signed is never true because this switch is on: it is read from the program's own signature. hash: the digest of the signature. timestamp: the address of the timestamp service, empty until there is a certificate; no service, no key and no secret is named anywhere yet, because which one it is depends on the certificate. Whoever switches this on names them then, and asks the owner first.",
+    "on": false,
+    "hash": "SHA256",
+    "timestamp": "",
+    "scripts": "\\.ps1$"
+  },
+  "release": {
+    "comment": "A release (build/Release.ps1, build/New-StampRelease.ps1, .github/workflows/release.yml; docs/release-checklist.md says who does what). tag: the only tag a release is made from, with data/version.json's version; that version must match build.version_pattern above, the one pattern. branch and remote: the tag's commit must be on that branch, and a run started by hand must be that branch's own head; a run by hand makes and tests everything and publishes nothing. The repository is data/live-clients.json releases.repository, the one place. list, create, upload: GitHub's addresses (https://docs.github.com/en/rest/releases/releases, https://docs.github.com/en/rest/releases/assets#upload-a-release-asset); the upload's address is built here and never taken from an answer. A release or a draft of that tag that is there already is refused and never written over; per_page and max_pages bound the look, and more releases than that is a refusal too, never a list read as complete. The release is always made as a draft: a person publishes it. sums: the file with the sha256 of every other file of the release. contents: the list of contents (the folder's own, licences.contents) under the name it has beside the MSI. title and words: the draft's name and text.",
+    "tag": "v{version}",
+    "branch": "main",
+    "remote": "origin",
+    "list": "https://api.github.com/repos/{repository}/releases?per_page={per_page}&page={page}",
+    "create": "https://api.github.com/repos/{repository}/releases",
+    "upload": "https://uploads.github.com/repos/{repository}/releases/{id}/assets?name={name}",
+    "per_page": 100,
+    "max_pages": 10,
+    "sums": "SHA256SUMS",
+    "contents": "Stamp-{version}-contents.json",
+    "title": "Stamp {version}",
+    "words": "A draft, made by the release workflow from the tag. Before a person publishes it: docs/release-checklist.md. SHA256SUMS shows a damaged file, not a replaced one; the build attestation says which workflow run made the files."
   },
   "powershell": {
     "comment": "PowerShell as its maker ships it: the portable ZIP for 64-bit Windows, fetched by the build from address, refused unless it has this size and sha256, and unpacked as it is. Its files are compared with the entries of that ZIP, name for name and byte for byte. Checked on 2026-12-26 against the release's own hashes.sha256 and the digest GitHub shows for the file. 7.6 is the long-term line (on .NET 10, as the app). A newer patch is a new row here: its security fixes are ours to ship.",

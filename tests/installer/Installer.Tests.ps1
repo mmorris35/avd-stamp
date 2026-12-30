@@ -448,6 +448,87 @@ Describe 'the MSI is made from the plan of the folder, and holds what the brief'
     }
 }
 
+Describe 'signing, with a test certificate of this machine''s own that this machine trusts and no other' {
+    BeforeAll {
+        $script:SignOn = [ordered]@{ on = $true; hash = 'SHA256'; timestamp = ''; scripts = '\.ps1$' }
+        $script:SignDir = Join-Path ([string] $Info.root) 'signing'; $null = New-Item -ItemType Directory -Path $SignDir -Force
+        function New-TestCertificate {
+            # A code-signing certificate made here, with its key in this account's store; it goes again in AfterAll.
+            # https://learn.microsoft.com/powershell/module/pki/new-selfsignedcertificate
+            param([string] $Name)
+            return (New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$Name" -CertStoreLocation 'Cert:\CurrentUser\My' -KeyUsage DigitalSignature -NotAfter ([datetime]::Now.AddDays(1)))
+        }
+        function Copy-ToSign { param([string] $From, [string] $As) $to = Join-Path $SignDir $As; Copy-Item -LiteralPath $From -Destination $to -Force; return $to }
+        $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $script:Trusted = New-TestCertificate -Name "stamp test $id trusted"
+        $script:Stranger = New-TestCertificate -Name "stamp test $id stranger"
+        # This machine trusts the first one, and only its public half goes there: the machine's own roots, which an
+        # administrator may write without a window that asks.
+        $script:Roots = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
+        $Roots.Open('ReadWrite')
+        $script:Public = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Trusted.RawData)
+        $Roots.Add($Public)
+    }
+    AfterAll {
+        if ($null -ne $Roots) { try { $Roots.Remove($Public) } finally { $Roots.Close() } }
+        foreach ($c in $Trusted, $Stranger) {
+            if ($null -eq $c) { continue }
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($c.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "Cert:\CurrentUser\CA\$($c.Thumbprint)" -ErrorAction SilentlyContinue   # Windows puts a copy there
+        }
+    }
+    It 'the program as dotnet publish wrote it carries no signature, and the switch in data is off: signed is false' {
+        Test-StampSigned -Path (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) | Should -BeFalse
+        $Rules.signing.on | Should -BeFalse
+        Invoke-StampSigning -Files @((Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'off.exe')) -Certificate ([string] $Trusted.Thumbprint) | Should -BeFalse
+        Test-StampSigned -Path (Join-Path $SignDir 'off.exe') | Should -BeFalse
+    }
+    It 'on, the program, its library and a script are signed with the trusted certificate: each signature is read back as valid, by that certificate, and the build file and the MSI''s name follow from what was read' {
+        $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'Stamp.exe'
+        $library = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program_library)) 'Stamp.dll'
+        $ours = Copy-ToSign (Join-Path ([string] $Info.source) 'stamp.ps1') 'stamp.ps1'
+        Invoke-StampSigning -Files @($program, $library, $ours) -Certificate ([string] $Trusted.Thumbprint) -Rules $SignOn | Should -BeTrue
+        foreach ($f in $program, $library, $ours) {
+            Test-StampSigned -Path $f | Should -BeTrue -Because $f
+            (Get-AuthenticodeSignature -LiteralPath $f).SignerCertificate.Thumbprint | Should -Be $Trusted.Thumbprint
+        }
+        $signed = Test-StampSigned -Path $program
+        (Get-StampFolderBuildText -Version '1.2.3' -Commit $NoCommit -Signed $signed | ConvertFrom-Json).signed | Should -BeTrue
+        Get-StampInstallerName -Version '1.2.3' -Signed $signed | Should -BeExactly 'Stamp-1.2.3.msi'
+        Get-FileSha256 -Path $program | Should -Not -Be (Get-FileSha256 -Path (Join-Path ([string] $Info.published) ([string] $Rules.app.program))) -Because 'the signed copy has other bytes, which is why the step stands before the plan'
+    }
+    It 'twin: signed with a certificate this machine does not trust, the switch on: the signature is not valid, so signed is false and the name says UNSIGNED' {
+        $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'stranger.exe'
+        Invoke-StampSigning -Files @($program) -Certificate ([string] $Stranger.Thumbprint) -Rules $SignOn | Should -BeTrue -Because 'the step ran'
+        (Get-AuthenticodeSignature -LiteralPath $program).SignerCertificate.Thumbprint | Should -Be $Stranger.Thumbprint -Because 'it carries a signature'
+        Test-StampSigned -Path $program | Should -BeFalse -Because 'and this machine does not read it as valid'
+        (Get-StampFolderBuildText -Version '1.2.3' -Commit $NoCommit -Signed (Test-StampSigned -Path $program) | ConvertFrom-Json).signed | Should -BeFalse
+        Get-StampInstallerName -Version '1.2.3' -Signed (Test-StampSigned -Path $program) | Should -Match ([regex]::Escape([string] $Ui.shell.unsigned.word))
+    }
+    It 'twin: a signed program that is changed afterwards is not signed any more' {
+        $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'changed.exe'
+        $null = Invoke-StampSigning -Files @($program) -Certificate ([string] $Trusted.Thumbprint) -Rules $SignOn
+        Test-StampSigned -Path $program | Should -BeTrue
+        $bytes = [System.IO.File]::ReadAllBytes($program); $bytes[1024] = $bytes[1024] -bxor 0xFF; [System.IO.File]::WriteAllBytes($program, $bytes)
+        Test-StampSigned -Path $program | Should -BeFalse
+    }
+    It 'the second half: an MSI is signed by the same function, and Windows reads its signature as valid; twin: the MSI as it was made carries none' {
+        Test-StampSigned -Path $V1.msi | Should -BeFalse
+        $msi = Copy-ToSign $V1.msi 'n-signed.msi'
+        Invoke-StampSigning -Files @($msi) -Certificate ([string] $Trusted.Thumbprint) -Rules $SignOn | Should -BeTrue
+        Test-StampSigned -Path $msi | Should -BeTrue
+        (Get-AuthenticodeSignature -LiteralPath $msi).SignerCertificate.Thumbprint | Should -Be $Trusted.Thumbprint
+        @(Get-InstallerTableFaults -Msi $msi -Library $V1.library -MarkName $Mark -OfPlan $V1.plan) | Should -BeNullOrEmpty -Because 'signing changed no table'
+    }
+    It 'on, without a certificate, and with a thumbprint nobody holds: refused by name, and the file keeps its bytes' {
+        $program = Copy-ToSign (Join-Path ([string] $Info.published) ([string] $Rules.app.program)) 'none.exe'
+        $was = Get-FileSha256 -Path $program
+        Get-RefusalReason { Invoke-StampSigning -Files @($program) -Rules $SignOn } | Should -Be 'signing-no-certificate'
+        Get-RefusalReason { Invoke-StampSigning -Files @($program) -Certificate ('0' * 40) -Rules $SignOn } | Should -Be 'signing-no-certificate'
+        Get-FileSha256 -Path $program | Should -Be $was
+    }
+}
+
 Describe 'only an administrator installs Stamp, and only for the whole PC (small MSIs)' {
     BeforeAll {
         Wait-Mark -There $false

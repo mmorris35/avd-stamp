@@ -325,6 +325,158 @@ Describe 'the MSI is made from the folder''s own plan (build/Installer.ps1)' {
     }
 }
 
+Describe 'the .NET runtime is pinned by version and by sha256 (stand-ins for what dotnet restore wrote and fetched)' {
+    BeforeAll {
+        function New-RuntimeInputs {
+            # Packages as NuGet keeps them, a project.assets.json that names them as fetched, and rows that fit both.
+            param([string[]] $Fetched = @('One.Runtime', 'Two.Runtime', 'The.Host', 'Some.Ref'), [string] $FetchedVersion = '1.0.7')
+            $root = Join-Path $TestDrive ('rt-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            $packages = Join-Path $root 'packages'
+            $rows = @(foreach ($name in 'One.Runtime', 'Two.Runtime', 'The.Host') {
+                    $dir = Join-Path $packages $name.ToLowerInvariant() '1.0.7'
+                    $null = New-Item -ItemType Directory -Path $dir -Force
+                    $file = Join-Path $dir "$($name.ToLowerInvariant()).1.0.7.nupkg"
+                    Set-Content -LiteralPath $file -Value "the package $name"
+                    $row = [ordered]@{ name = $name; version = '1.0.7'; sha256 = (Get-FileSha256 -Path $file) }
+                    if ($name -ceq 'The.Host') { $row['not_fetched'] = 'an SDK may bring it' }
+                    $row
+                })
+            $assets = Join-Path $root 'project.assets.json'
+            $downloads = @($Fetched | ForEach-Object { [ordered]@{ name = $_; version = $(if ($_ -ceq 'Some.Ref') { '[1.0.2, 1.0.2]' } else { "[$FetchedVersion, $FetchedVersion]" }) } })
+            [ordered]@{ version = 3; project = [ordered]@{ frameworks = [ordered]@{ 'net10.0-windows7.0' = [ordered]@{ downloadDependencies = $downloads } } } } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $assets
+            return @{ assets = $assets; packages = $packages; rules = [ordered]@{ property = 'RuntimeFrameworkVersion'; version = '1.0.7'; packages = $rows; compiler_only = @('Some.Ref') } }
+        }
+    }
+    It 'every fetched package has its row, its version and its sum: one line for each, and no refusal' {
+        $in = New-RuntimeInputs
+        $lines = @(Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules)
+        $lines.Count | Should -Be 3
+        $lines | ForEach-Object { $_ | Should -Match '^held: (One\.Runtime|Two\.Runtime|The\.Host) 1\.0\.7 sha256 [0-9a-f]{64}$' }
+    }
+    It 'twin: a wrong sum is refused, folder-runtime-sha256, and the package is named' {
+        $in = New-RuntimeInputs
+        $in.rules.packages[1].sha256 = 'f' * 64
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules } | Should -Be 'folder-runtime-sha256'
+        $in = New-RuntimeInputs
+        Add-Content -LiteralPath (Join-Path $in.packages 'one.runtime' '1.0.7' 'one.runtime.1.0.7.nupkg') -Value 'one byte more'
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules } | Should -Be 'folder-runtime-sha256' -Because 'the file in NuGet''s folder was changed'
+    }
+    It 'twin: a row taken out is refused, folder-runtime-no-row: a fetched package without a row never gets into the folder' {
+        $in = New-RuntimeInputs
+        $in.rules.packages = @($in.rules.packages | Where-Object { [string] $_.name -cne 'Two.Runtime' })
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules } | Should -Be 'folder-runtime-no-row'
+        $new = New-RuntimeInputs -Fetched @('One.Runtime', 'Two.Runtime', 'The.Host', 'Some.Ref', 'A.New.Pack')
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $new.assets -Packages $new.packages -Rules $new.rules } | Should -Be 'folder-runtime-no-row' -Because 'a package nobody has seen yet has no row either'
+    }
+    It 'another version than data''s is refused, folder-runtime-version' {
+        $in = New-RuntimeInputs -FetchedVersion '1.0.8'
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules } | Should -Be 'folder-runtime-version'
+    }
+    It 'a row that was not fetched is refused, folder-runtime-missing; only a row that says why may be missing, and it is said' {
+        $in = New-RuntimeInputs -Fetched @('One.Runtime', 'The.Host', 'Some.Ref')
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules } | Should -Be 'folder-runtime-missing'
+        $in = New-RuntimeInputs -Fetched @('One.Runtime', 'Two.Runtime', 'Some.Ref')
+        $lines = @(Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules)
+        @($lines | Where-Object { $_ -match '^not fetched here: The\.Host 1\.0\.7 \(an SDK may bring it\)$' }).Count | Should -Be 1
+        $in = New-RuntimeInputs
+        Remove-Item -LiteralPath (Join-Path $in.packages 'two.runtime' '1.0.7' 'two.runtime.1.0.7.nupkg')
+        Get-RefusalReason { Assert-StampFolderRuntime -Assets $in.assets -Packages $in.packages -Rules $in.rules } | Should -Be 'folder-runtime-missing' -Because 'named as fetched, and its file is not in NuGet''s folder'
+    }
+    It 'data: one version for the property and for every row, a sha256 for every row, both runtimes and the app host among them' {
+        $runtime = $Rules.app.runtime
+        [string] $runtime.property | Should -BeExactly 'RuntimeFrameworkVersion'
+        [string] $runtime.version | Should -Match '^10\.0\.\d+$'
+        Get-StampFolderRuntimeArgument | Should -BeExactly "-p:RuntimeFrameworkVersion=$($runtime.version)"
+        foreach ($row in @($runtime.packages)) {
+            [string] $row.version | Should -BeExactly ([string] $runtime.version) -Because $row.name
+            [string] $row.sha256 | Should -Match '^[0-9a-f]{64}$' -Because $row.name
+        }
+        $names = @($runtime.packages | ForEach-Object { [string] $_.name })
+        foreach ($n in 'Microsoft.NETCore.App.Runtime.win-x64', 'Microsoft.WindowsDesktop.App.Runtime.win-x64', 'Microsoft.NETCore.App.Host.win-x64') { $n | Should -BeIn $names }
+        foreach ($n in 'Microsoft.NETCore.App.Runtime.win-x64', 'Microsoft.WindowsDesktop.App.Runtime.win-x64') { @($runtime.packages | Where-Object { [string] $_.name -ceq $n })[0].Contains('not_fetched') | Should -BeFalse -Because "$n is always fetched: no SDK brings a runtime for the folder" }
+        foreach ($row in @($Rules.licences.rows | Where-Object { $_.Contains('framework') })) { [string] $row.package | Should -BeIn $names -Because 'what the folder hands on of .NET has its row' }
+    }
+    It 'the build restores with data''s version, holds the packages, and only then publishes without a second restore' {
+        $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'Folder.ps1') -Raw
+        $body = $text.Substring($text.IndexOf('function Publish-StampFolderApp {'))
+        $restore = $body.IndexOf("@('restore', `$project)"); $held = $body.IndexOf('Assert-StampFolderRuntime -Assets'); $publish = $body.IndexOf("@('publish', `$project, '--no-restore')")
+        $restore | Should -BeGreaterThan 0
+        $held | Should -BeGreaterThan $restore
+        $publish | Should -BeGreaterThan $held
+        @([regex]::Matches($body.Substring(0, $body.IndexOf('function Test-StampSigned {')), '\$runtime,')).Count | Should -Be 2 -Because 'restore and publish both get the version'
+    }
+}
+
+Describe 'signing is one switch in data, and it says off' {
+    BeforeAll {
+        $script:On = [ordered]@{ on = $true; hash = 'SHA256'; timestamp = ''; scripts = '\.ps1$' }
+        function New-Unsigned { $f = Join-Path $TestDrive ('p-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1'); Set-Content -LiteralPath $f -Value "'a script'"; return $f }
+    }
+    It 'off: nothing is signed, the file keeps its bytes, the build file says signed false and the MSI''s name carries data''s word' {
+        $Rules.signing.on | Should -BeOfType [bool]
+        $Rules.signing.on | Should -BeFalse
+        $f = New-Unsigned; $was = Get-FileSha256 -Path $f
+        Invoke-StampSigning -Files @($f) | Should -BeFalse
+        Invoke-StampSigning -Files @($f) -Certificate ('A' * 40) | Should -BeFalse -Because 'off is off, with a certificate too'
+        Get-FileSha256 -Path $f | Should -Be $was
+        (Get-StampFolderBuildText -Version '1.2.3' -Commit $Commit | ConvertFrom-Json).signed | Should -BeFalse
+        Get-StampInstallerName -Version '1.2.3' -Signed (Test-StampSigned -Path $f) | Should -Match ([regex]::Escape([string] (Get-StampData 'ui').shell.unsigned.word))
+    }
+    It 'no service, no key and no secret is named: the timestamp''s address is empty, and data names nothing else' {
+        [string] $Rules.signing.timestamp | Should -BeExactly ''
+        @($Rules.signing.Keys | Sort-Object) | Should -Be @('comment', 'hash', 'on', 'scripts', 'timestamp')
+    }
+    It 'on, without a certificate: the build fails by name, signing-no-certificate, and the file keeps its bytes' {
+        $f = New-Unsigned; $was = Get-FileSha256 -Path $f
+        Get-RefusalReason { Invoke-StampSigning -Files @($f) -Rules $On } | Should -Be 'signing-no-certificate'
+        Get-RefusalReason { Invoke-StampSigning -Files @($f) -Certificate '' -Rules $On } | Should -Be 'signing-no-certificate'
+        Get-FileSha256 -Path $f | Should -Be $was
+    }
+    It 'on, with a thumbprint no store here holds: refused by name (on Windows signing-no-certificate; anywhere else nobody can sign at all)' {
+        $f = New-Unsigned
+        Get-RefusalReason { Invoke-StampSigning -Files @($f) -Certificate ('0' * 40) -Rules $On } | Should -Be $(if ($IsWindows) { 'signing-no-certificate' } else { 'signing-windows' })
+    }
+    It 'a switch that is not exactly true is off (the text "true", 1)' {
+        $f = New-Unsigned
+        foreach ($v in 'true', 1, $null) { Invoke-StampSigning -Files @($f) -Rules ([ordered]@{ on = $v; hash = 'SHA256'; timestamp = ''; scripts = '\.ps1$' }) | Should -BeFalse }
+    }
+    It 'signed is read from the file, never from the switch: an unsigned program is not signed with the switch on, and the build file says false' {
+        $f = New-Unsigned
+        Test-StampSigned -Path $f | Should -BeFalse
+        Test-StampSigned -Path (Join-Path $TestDrive 'not-there.exe') | Should -BeFalse
+        (Get-StampFolderBuildText -Version '1.2.3' -Commit $Commit -Signed (Test-StampSigned -Path $f) | ConvertFrom-Json).signed | Should -BeFalse
+        (Get-StampFolderBuildText -Version '1.2.3' -Commit $Commit -Signed $true | ConvertFrom-Json).signed | Should -BeTrue -Because 'only what was read from the program is handed in'
+        $folder = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'New-StampFolder.ps1') -Raw
+        $folder | Should -Match '\$signed = Test-StampSigned -Path \(Join-Path \$published'
+        $folder | Should -Not -Match '-Signed \$on'
+    }
+    It 'what the first half signs: the program, its library and every script of the stamp, as the copies under the work folder; no data file' {
+        $files = @(Get-StampSigningFiles -Source (Join-Path $TestDrive 'source') -Published (Join-Path $TestDrive 'published'))
+        $files | Should -Contain (Join-Path $TestDrive 'published' 'Stamp.exe')
+        $files | Should -Contain (Join-Path $TestDrive 'published' 'Stamp.dll')
+        $files | Should -Contain (Join-Path $TestDrive 'source' 'stamp.ps1')
+        $files | Should -Contain (Join-Path $TestDrive 'source' 'lib' 'Common.ps1')
+        $files.Count | Should -Be (2 + @($Rules.stamp_files.files | Where-Object { $_ -like '*.ps1' }).Count)
+        @($files | Where-Object { $_ -like '*.json' -or $_ -like '*.tf' }).Count | Should -Be 0
+    }
+    It 'the step stands before the plan, and the MSI''s half after the MSI is made and before its sha256 is taken' {
+        $folder = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'New-StampFolder.ps1') -Raw
+        $folder.IndexOf('Invoke-StampSigning -Files') | Should -BeGreaterThan $folder.IndexOf('Publish-StampFolderApp -Repo')
+        $folder.IndexOf('Get-StampFolderPlan -Repo') | Should -BeGreaterThan $folder.IndexOf('Invoke-StampSigning -Files') -Because 'a folder signed after the comparison would fail it for ever'
+        $msi = Get-Content -LiteralPath (Join-Path $RepoRoot 'build' 'New-StampInstaller.ps1') -Raw
+        $msi.IndexOf('Invoke-StampSigning -Files') | Should -BeGreaterThan $msi.IndexOf('New-StampInstallerFromPlan -Plan')
+        $msi.IndexOf('Get-FileSha256 -Path $made.msi') | Should -BeGreaterThan $msi.IndexOf('Invoke-StampSigning -Files')
+    }
+    It 'a folder whose build file says another thing about signed than the build read is not its plan' {
+        $in = New-FolderInputs
+        $plan = Get-StampFolderPlan -Repo $RepoRoot -Zip $in.zip -Published $in.published -Packages $in.packages
+        $out = Join-Path $TestDrive ('signed-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); $null = New-Item -ItemType Directory -Path $out
+        New-StampFolderFromPlan -Out $out -Plan $plan -Zip $in.zip -Version '1.2.3' -Commit $Commit
+        @(Compare-StampFolder -Folder $out -Plan $plan -Zip $in.zip -Version '1.2.3' -Commit $Commit) | Should -BeNullOrEmpty
+        @(Compare-StampFolder -Folder $out -Plan $plan -Zip $in.zip -Version '1.2.3' -Commit $Commit -Signed $true) | Should -Be @("differs: $([string] $Rules.parts.stamp)/$([string] $Rules.build.file)")
+    }
+}
+
 Describe 'the real folder, on Windows (tests/folder)' -Skip:(-not $IsWindows) {
     It 'runs as the CI job "installer" when the workflow has it; until then it runs from here, by the same one script' {
         $workflow = Get-Content -LiteralPath (Join-Path $RepoRoot '.github' 'workflows' 'ci.yml') -Raw

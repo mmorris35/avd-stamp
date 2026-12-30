@@ -17,6 +17,9 @@
      comes up, else under this account; the output says which;
   5. holds the folder against what it was before any of this: byte for byte the same;
   6. takes the user and the folders away again, whatever happened.
+  A release is made from what these tests say (build/New-StampRelease.ps1), so in tests/folder/Folder.Tests.ps1 a test
+  that is skipped, inconclusive or not run is a fault, not only one that fails; in the app's file the number of skipped
+  tests is held against the one number below.
   No tenant, no sign-in. Nothing of the folder leaves this machine.
   Exit codes: 0 all good, 1 a fault (named in the output).
 #>
@@ -37,6 +40,10 @@ $user = "stamp-$id"
 $word = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10)   # this run's only; the user is deleted below
 $faults = [System.Collections.Generic.List[string]]::new()
 $userMade = $false
+# tests/pester/AppShell.Tests.ps1 run from the folder skips, by design, every test that the CI job "wrapper" runs with the
+# program it builds itself: this many. Any other number of skipped tests is a fault here. A test added to or taken from
+# that file's other parts changes this number in the same commit.
+$appSkipped = 46
 try {
     foreach ($d in $root, $userHome) { $null = New-Item -ItemType Directory -Path $d }
     # The hardest clone a build may meet: other line ends than the commit, and files git does not know that the compiler
@@ -66,12 +73,12 @@ try {
     # The pinned test modules in a folder of this run's own: the suite that may be running above this one holds its own open.
     $modules = Join-Path $root 'psmodules'
 
-    & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'pester' 'Invoke-Tests.ps1') -SkipAnalyzer -ToolsDir $modules -Path (Join-Path $PSScriptRoot 'Folder.Tests.ps1')
+    & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'pester' 'Invoke-Tests.ps1') -SkipAnalyzer -ToolsDir $modules -NothingSkipped -Path (Join-Path $PSScriptRoot 'Folder.Tests.ps1')
     if ($LASTEXITCODE -ne 0) { $faults.Add('the folder''s tests (tests/folder/Folder.Tests.ps1)') }
 
     if (Test-Path -LiteralPath ([string] $info.before)) {
         $env:STAMP_APP_FOLDER = $out; $env:STAMP_APP_USER = $user; $env:STAMP_APP_PASSWORD = $word; $env:STAMP_APP_WORK = $userHome; $env:STAMP_APP_VERSION = [string] $info.version
-        & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'pester' 'Invoke-Tests.ps1') -SkipAnalyzer -ToolsDir $modules -Path (Join-Path $repo 'tests' 'pester' 'AppShell.Tests.ps1')
+        & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'pester' 'Invoke-Tests.ps1') -SkipAnalyzer -ToolsDir $modules -Skipped $appSkipped -Path (Join-Path $repo 'tests' 'pester' 'AppShell.Tests.ps1')
         if ($LASTEXITCODE -ne 0) { $faults.Add('the app from the folder (tests/pester/AppShell.Tests.ps1 with STAMP_APP_FOLDER)') }
         foreach ($k in 'STAMP_APP_FOLDER', 'STAMP_APP_USER', 'STAMP_APP_PASSWORD', 'STAMP_APP_WORK', 'STAMP_APP_VERSION') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
 
