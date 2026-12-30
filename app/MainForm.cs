@@ -70,7 +70,7 @@ internal sealed class MainForm : Form
     {
         this.words = words; this.settings = settings;
         details = new Details(words.Number(400, "shell", "keep_lines"));
-        Text = words.Text("title");   // B4. R4: never a name, a domain or an id here.
+        Text = StampBuild.Title(words);   // B4. R4: never a name, a domain or an id here.
         Name = "stamp";
         AutoScaleMode = AutoScaleMode.Dpi;
         icon = LoadIcon();

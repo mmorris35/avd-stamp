@@ -1,6 +1,7 @@
-# The folder an installer will hold (data/folder.json): what goes into it, from where, and whether a finished folder is
+# The folder the installer holds (data/folder.json): what goes into it, from where, and whether a finished folder is
 # exactly that. ONE plan (Get-StampFolderPlan) for both: build/New-StampFolder.ps1 lays the folder out from it, and
-# Compare-StampFolder holds a folder against it both ways, byte for byte. There is no installer here: no MSI, no signing.
+# Compare-StampFolder holds a folder against it both ways, byte for byte. The MSI around such a folder is made by
+# build/Installer.ps1, from the same plan. Nothing here signs anything.
 # Needs lib/Common.ps1 and lib/clients/Tools.ps1 loaded (the archive's unpacking with its look at every path, the sha256).
 Set-StrictMode -Version Latest
 
@@ -164,9 +165,10 @@ function Get-StampFolderLinks {
 }
 
 function Get-StampFolderBuildText {
-    # The build file's text: the version and the whole commit, and nothing else.
+    # The build file's text: the version, the whole commit, and whether this build is signed. No build signs yet, so
+    # signed is always false here (data/folder.json build).
     param([Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit)
-    return ([ordered]@{ schema_version = 1; version = $Version; commit = $Commit } | ConvertTo-Json)
+    return ([ordered]@{ schema_version = 1; version = $Version; commit = $Commit; signed = $false } | ConvertTo-Json)
 }
 
 function Get-StampFolderContentsText {

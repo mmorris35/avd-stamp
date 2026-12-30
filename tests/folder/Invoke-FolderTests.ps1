@@ -1,8 +1,8 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  The ONE script that tests the folder an installer will hold. The CI job "installer" calls it and holds nothing else;
-  until the workflow has that job, tests/pester/Folder.Tests.ps1 calls it from the suite's Windows leg.
+  The ONE script that tests the folder the installer holds. The CI job "installer" calls it, and after it the MSI's one
+  test script (tests/installer), as a step of its own.
 .DESCRIPTION
   Windows only (anywhere else it says so and ends well; the list, the plan and the comparison are tested on every system
   by tests/pester/Folder.Tests.ps1). It
@@ -17,7 +17,7 @@
      comes up, else under this account; the output says which;
   5. holds the folder against what it was before any of this: byte for byte the same;
   6. takes the user and the folders away again, whatever happened.
-  No tenant, no sign-in, no MSI. Nothing of the folder leaves this machine.
+  No tenant, no sign-in. Nothing of the folder leaves this machine.
   Exit codes: 0 all good, 1 a fault (named in the output).
 #>
 [CmdletBinding()]

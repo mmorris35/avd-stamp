@@ -1,10 +1,12 @@
-# The folder an installer will hold (data/folder.json, build/Folder.ps1): its list, its plan and the comparison, on every
-# system, with a small stand-in for PowerShell's ZIP, for what dotnet publish wrote and for the NuGet packages. The REAL
-# folder (the real ZIP, the real app, used read-only by a Windows user who is no administrator) is tests/folder, which
-# runs on Windows: as the CI job "installer", and from here for as long as the workflow does not have that job.
+# The folder the installer holds (data/folder.json, build/Folder.ps1): its list, its plan and the comparison, on every
+# system, with a small stand-in for PowerShell's ZIP, for what dotnet publish wrote and for the NuGet packages; and what
+# of the MSI can be held on every system (build/Installer.ps1): its name, its source, the comparison it never skips.
+# The REAL folder (the real ZIP, the real app, used read-only by a Windows user who is no administrator) is tests/folder,
+# and the real MSI is tests/installer; both run on Windows, in the CI job "installer".
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
     . (Join-Path $RepoRoot 'build' 'Folder.ps1')
+    . (Join-Path $RepoRoot 'build' 'Installer.ps1')
     $script:Rules = Get-StampData 'folder'
     $script:Commit = 'c' * 40
 
@@ -115,10 +117,11 @@ Describe 'the plan, the laying out and the comparison (stand-ins for the ZIP, th
         $lines = @(Compare-StampFolder -Folder $copy.Out -Plan $copy.Plan -Zip $In.Zip -Version '1.2.3' -Commit $Commit)
         $lines | Should -Contain $line
     }
-    It 'the build file holds the version and the whole commit and nothing else, and the list of contents names each thing with version, licence, source and the sha256 of its texts' {
+    It 'the build file holds the version, the whole commit and signed: false, and nothing else, and the list of contents names each thing with version, licence, source and the sha256 of its texts' {
         $build = Get-Content -LiteralPath (Join-Path $F.Out 'stamp' 'build.json') -Raw | ConvertFrom-Json -AsHashtable
-        @($build.Keys | Sort-Object) | Should -Be @('commit', 'schema_version', 'version')
+        @($build.Keys | Sort-Object) | Should -Be @('commit', 'schema_version', 'signed', 'version')
         $build.version | Should -Be '1.2.3'; $build.commit | Should -Be $Commit
+        $build.signed | Should -BeOfType [bool]; $build.signed | Should -BeFalse -Because 'no build signs yet'
         $contents = Get-Content -LiteralPath (Join-Path $F.Out 'licences' 'contents.json') -Raw | ConvertFrom-Json -AsHashtable
         $contents.publisher | Should -BeExactly 'avd-stamp'
         @($contents.contents).Count | Should -Be 5
@@ -215,6 +218,99 @@ Describe 'the commit the folder carries is the clone''s, or the build refuses' {
         $from = { param([string] $t) @([regex]::Matches($t, '(Publish-StampFolderApp|Get-StampFolderPlan) -Repo (\$\w+)') | ForEach-Object { $_.Groups[2].Value }) }
         & $from $text | Should -Be @('$source', '$source')
         & $from $text.Replace('Publish-StampFolderApp -Repo $source', 'Publish-StampFolderApp -Repo $repo') | Should -Contain '$repo'
+    }
+}
+
+Describe 'the MSI is made from the folder''s own plan (build/Installer.ps1)' {
+    BeforeAll {
+        $script:In = New-FolderInputs
+        $script:F = New-TestFolder -In $In
+        $script:Installer = $Rules.installer
+    }
+    It 'the WiX source has one File row for each row of the plan, each from the folder; no wildcard and no harvested fragment' {
+        $text = Get-StampInstallerSource -Plan $F.Plan -Folder $F.Out -Version '1.2.3' -Library (Join-Path $In.Root 'check.dll') -Icon (Join-Path $In.Root 'icon.ico') -ProductCode '{11111111-1111-1111-1111-111111111111}'
+        $xml = [xml] $text
+        $files = @($xml.GetElementsByTagName('File'))
+        $files.Count | Should -Be @($F.Plan.rows).Count
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        @($files | ForEach-Object { [string] $_.Source } | Sort-Object) | Should -Be @($F.Plan.rows | ForEach-Object { Join-Path $F.Out ([string] $_.to).Replace('/', $sep) } | Sort-Object)
+        @($xml.GetElementsByTagName('Component')).Count | Should -Be (@($F.Plan.rows).Count + 1) -Because 'one component for each file, and the one with the registry value'
+        @($xml.GetElementsByTagName('ComponentRef')).Count | Should -Be (@($F.Plan.rows).Count + 1)
+        $text | Should -Not -Match '<(ComponentGroupRef|ComponentGroup|FragmentRef|Fragment|DirectoryRef|Merge|CopyFile)\b'
+        @($files | Where-Object { "$([string] $_.Source)$([string] $_.Name)" -match '[*?]' }).Count | Should -Be 0
+    }
+    It 'the source says what the brief asks: both kinds in one package, the upgrade code and publisher of data, one action, the Restart Manager off, no InstallScope' {
+        $text = Get-StampInstallerSource -Plan $F.Plan -Folder $F.Out -Version '1.2.3' -Library (Join-Path $In.Root 'check.dll') -Icon (Join-Path $In.Root 'icon.ico') -ProductCode '{11111111-1111-1111-1111-111111111111}'
+        $xml = [xml] $text
+        $product = $xml.Wix.Product
+        [string] $product.UpgradeCode | Should -BeExactly ([string] $Rules.upgrade_code)
+        [string] $product.Manufacturer | Should -BeExactly ([string] $Rules.publisher)
+        [string] $product.Version | Should -BeExactly '1.2.3'
+        [string] $product.Package.InstallPrivileges | Should -Be 'limited'
+        $product.Package.HasAttribute('InstallScope') | Should -BeFalse -Because 'perMachine would set ALLUSERS=1, and MSIINSTALLPERUSER is then ignored'
+        $property = @{}; foreach ($p in @($product.Property)) { $property[[string] $p.Id] = [string] $p.GetAttribute('Value') }
+        $property['ALLUSERS'] | Should -Be '2'; $property['MSIINSTALLPERUSER'] | Should -Be '1'; $property['MSIRESTARTMANAGERCONTROL'] | Should -Be 'Disable'
+        $property.ContainsKey('REINSTALLMODE') | Should -BeFalse
+        @($xml.GetElementsByTagName('CustomAction')).Count | Should -Be 1
+        @($xml.GetElementsByTagName('Binary')).Count | Should -Be 1
+        [string] $product.InstallExecuteSequence.Custom.InnerText | Should -BeExactly ([string] $Installer.check.condition)
+        @($xml.GetElementsByTagName('AdminExecuteSequence')).Count | Should -Be 0 -Because 'an administrative install changes nothing installed and asks nothing'
+        @($xml.GetElementsByTagName('RegistryValue') | ForEach-Object { [string] $_.Root }) | Should -Be @('HKMU')
+        @($xml.GetElementsByTagName('Shortcut') | ForEach-Object { [string] $_.Advertise }) | Should -Be @('yes')
+        @($product.Condition | ForEach-Object { [string] $_.Message }) | Should -Be @([string] $Installer.words.older, [string] $Installer.words.same, [string] $Installer.words.whole_pc)
+        $same = @($product.Upgrade.UpgradeVersion | Where-Object { [string] $_.Property -ceq 'STAMPSAME' })
+        [string] $same[0].OnlyDetect | Should -Be 'yes'; [string] $same[0].Minimum | Should -Be '1.2.3'; [string] $same[0].Maximum | Should -Be '1.2.3'
+        $text | Should -Not -Match 'AllowSameVersionUpgrades'
+    }
+    It 'a plan without the program is refused by name: the Start menu entry would start nothing' {
+        $less = [pscustomobject]@{ rows = @($F.Plan.rows | Where-Object { [string] $_.to -cne [string] $Rules.app.program }); licences = $F.Plan.licences }
+        Get-RefusalReason { Get-StampInstallerSource -Plan $less -Folder $F.Out -Version '1.2.3' -Library 'x' -Icon 'y' -ProductCode '{11111111-1111-1111-1111-111111111111}' } | Should -Be 'installer-plan'
+    }
+    It 'the function holds the folder against the plan before anything else, on every system: <what> is refused by name (twin: the folder as it was laid out gets as far as the next step)' -ForEach @(
+        @{ what = 'one file more'; do = { param($o) Set-Content -LiteralPath (Join-Path $o 'stamp' 'more.txt') -Value 'more' } }
+        @{ what = 'one file less'; do = { param($o) Remove-Item -LiteralPath (Join-Path $o 'stamp' 'ui.ps1') } }
+        @{ what = 'one file changed'; do = { param($o) Add-Content -LiteralPath (Join-Path $o 'stamp' 'ui.ps1') -Value '# changed' } }
+    ) {
+        $mine = New-FolderInputs
+        $copy = New-TestFolder -In $mine
+        $ask = { param($c, $i) New-StampInstallerFromPlan -Plan $c.Plan -Folder $c.Out -Zip $i.Zip -Version '1.2.3' -Commit $Commit -Repo $RepoRoot -Wix (Join-Path $i.Root 'no-wix') -Work (Join-Path $i.Root 'msi-work') -Out (Join-Path $i.Root 'out.msi') }
+        Get-RefusalReason { & $ask $copy $mine } | Should -BeIn 'installer-windows', 'installer-wix' -Because 'the folder is its plan, so the comparison lets it through to the next step, which this test does not have'
+        & $do $copy.Out
+        Get-RefusalReason { & $ask $copy $mine } | Should -Be 'installer-folder-differs'
+        Test-Path -LiteralPath (Join-Path $mine.Root 'out.msi') | Should -BeFalse
+        (Get-Command New-StampInstallerFromPlan).Parameters.Keys | Where-Object { $_ -match 'Skip|Force|NoCompare|Trust' } | Should -BeNullOrEmpty -Because 'there is no switch that skips the comparison'
+    }
+    It 'the Start menu entry''s picture is the page''s own, wrapped into an .ico byte for byte (twin: a file that is no PNG of 256 by 256 is refused)' {
+        $png = Join-Path $RepoRoot ([string] $Installer.icon)
+        $ico = Join-Path $In.Root 'made.ico'
+        New-StampInstallerIcon -Png $png -Out $ico
+        $bytes = [System.IO.File]::ReadAllBytes($ico); $picture = [System.IO.File]::ReadAllBytes($png)
+        $bytes.Length | Should -Be ($picture.Length + 22)
+        [System.BitConverter]::ToUInt32($bytes, 14) | Should -Be $picture.Length
+        [System.Convert]::ToHexString([byte[]] $bytes[22..($bytes.Length - 1)]) | Should -BeExactly ([System.Convert]::ToHexString($picture))
+        Get-RefusalReason { New-StampInstallerIcon -Png (Join-Path $RepoRoot 'LICENSE.md') -Out (Join-Path $In.Root 'no.ico') } | Should -Be 'installer-plan'
+        @($Rules.stamp_files.files) | Should -Contain ([string] $Installer.icon)
+    }
+    It 'the MSI''s name holds data''s word for an unsigned build, and none for a signed one' {
+        Get-StampInstallerName -Version '1.2.3' | Should -BeExactly "Stamp-1.2.3-$([string] (Get-StampData 'ui').shell.unsigned.word).msi"
+        Get-StampInstallerName -Version '1.2.3' -Signed $true | Should -BeExactly 'Stamp-1.2.3.msi'
+    }
+    It 'the check''s source is in the clone and its DLL is not; no file of the clone is a DLL or an MSI' {
+        Test-Path -LiteralPath (Join-Path $RepoRoot ([string] $Installer.check.source)) -PathType Leaf | Should -BeTrue
+        @(& git -C $RepoRoot ls-files | Where-Object { $_ -match '\.(dll|msi|exe|wixobj|cab)$' }) | Should -BeNullOrEmpty
+        $source = Get-Content -LiteralPath (Join-Path $RepoRoot ([string] $Installer.check.source)) -Raw
+        $source | Should -Match 'ERROR_FILE_NOT_FOUND' -Because 'only "it does not exist" means that no Stamp runs'
+        $source | Should -Not -Match ([regex]::Escape([string] $Rules.upgrade_code).Trim('{', '}')) -Because 'the mark''s name comes from data at the build, not from the source'
+        $source | Should -Not -Match 'MsiGetProperty\w*\([^)]*MARK' -Because 'the name is never read from a property'
+    }
+    It 'the tests of the real MSI are one script, and the folder''s script calls it for as long as the workflow has no step of its own for it' {
+        $script = 'tests/installer/Invoke-InstallerTests.ps1'
+        Test-Path -LiteralPath (Join-Path $RepoRoot $script) -PathType Leaf | Should -BeTrue
+        $workflow = Get-Content -LiteralPath (Join-Path $RepoRoot '.github' 'workflows' 'ci.yml') -Raw
+        $folder = Get-Content -LiteralPath (Join-Path $RepoRoot 'tests' 'folder' 'Invoke-FolderTests.ps1') -Raw
+        ($workflow.Contains($script) -xor $folder.Contains('Invoke-InstallerTests.ps1')) | Should -BeTrue -Because 'every head tests the MSI, once: from the workflow, or from the folder''s script, never from both or from neither'
+        $workflow | Should -Not -MatchExactly 'upload-artifact[^\n]*\n(?:[^\n]*\n){0,6}[^\n]*(\.msi|Stamp-\d|stamp-folder|stamp-msi|unpacked)' -Because 'the repo is public: no job uploads the MSI or the folder'
+        $workflow | Should -Not -Match 'actions/cache'
     }
 }
 

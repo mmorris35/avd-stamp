@@ -1,12 +1,13 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Lays out the folder an installer will hold, into an empty folder. There is no installer yet: no MSI, no signing.
+  Lays out the folder the installer holds, into an empty folder. build/New-StampInstaller.ps1 makes the MSI around it.
 .DESCRIPTION
   build/New-StampFolder.ps1 -Out <a folder that is not there, or is empty> [-Work <folder>] [-Cache <folder>]
   Everything that goes in is data/folder.json: the app (dotnet publish, self-contained, never the twin), PowerShell's
   pinned ZIP beside it (fetched from its maker, refused unless size and sha256 are data's), the stamp's own files one by
-  one, the licences with the list of contents, and the build file with the version and the commit. The commit is the
+  one, the licences with the list of contents, and the build file with the version, the commit and signed (always false:
+  nothing is signed yet). The commit is the
   clone's: the script refuses where there is no clone and when a file of the clone was changed. git writes that commit
   out into a folder of its own, and the app and every file of the stamp are taken from there: a file git does not know,
   or the line ends of a Windows clone, never get into the folder. Needs Windows' or any other system's .NET SDK

@@ -107,6 +107,30 @@ internal static partial class StampBuild
         return built.Length > 0 ? built : Read(Path.Combine(AppPaths.StampDir, "data", "version.json"));
     }
 
+    /// <summary>
+    /// The window's title. A copy that was laid out for the installer and is not signed says so (C3): the build file is
+    /// there and its signed is false or missing. In a clone there is no build file, and nothing is added. The word and
+    /// the form are data's (data/ui.json shell.unsigned).
+    /// </summary>
+    public static string Title(Words words)
+    {
+        var title = words.Text("title");
+        return Unsigned() ? words.Text("shell", "unsigned", "title").Replace("{title}", title).Replace("{word}", words.Text("shell", "unsigned", "word")) : title;
+    }
+
+    public static bool Unsigned()
+    {
+        var git = Path.Combine(AppPaths.StampDir, ".git");
+        var file = Path.Combine(AppPaths.StampDir, BuildFile);
+        if (Directory.Exists(git) || File.Exists(git) || !File.Exists(file)) { return false; }
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            return !(doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("signed", out var s) && s.ValueKind == JsonValueKind.True);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return true; }
+    }
+
     private static string Read(string file)
     {
         try
@@ -227,4 +251,94 @@ internal sealed class Look
         $"ground={Hex(ground.BackColor)} ink={Hex(sentence.ForeColor)} sentence={Pixels(sentence.Font)} " +
         $"button={Pixels(main.Font)} main={Hex(main.BackColor)}/{Hex(main.ForeColor)} " +
         (second == null ? "" : $"second={Hex(second.BackColor)}/{Hex(second.ForeColor)} ") + $"highcontrast={Plain}";
+}
+
+/// <summary>data/folder.json of the stamp this app ships: the running mark's name and the installer's registry value.</summary>
+internal static class FolderData
+{
+    public static JsonElement? Load()
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppPaths.StampDir, "data", "folder.json")));
+            return doc.RootElement.Clone();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    public static string Text(JsonElement? root, params string[] path)
+    {
+        if (root is not { } e) { return ""; }
+        foreach (var key in path)
+        {
+            if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(key, out e)) { return ""; }
+        }
+        return e.ValueKind == JsonValueKind.String ? e.GetString() ?? "" : "";
+    }
+}
+
+/// <summary>
+/// The mark that says to the whole PC that a Stamp runs: the same named mutex, with the same rights, that
+/// lib/Common.ps1 Enter-StampRunning makes (data/folder.json running). Nothing waits on it or owns it; that it exists is
+/// all. First the one that exists is opened with SYNCHRONIZE and nothing else; only when there is none it is made, with
+/// every right for this account and SYNCHRONIZE for everybody else.
+/// https://learn.microsoft.com/dotnet/api/system.threading.mutexacl
+/// </summary>
+internal static class RunningMark
+{
+    public static string Title() => FolderData.Text(FolderData.Load(), "installer", "product");
+
+    public static Mutex? Enter(out string refused)
+    {
+        var data = FolderData.Load();
+        var name = FolderData.Text(data, "running", "prefix") + FolderData.Text(data, "upgrade_code");
+        var tries = data is { } d && d.TryGetProperty("running", out var r) && r.TryGetProperty("tries", out var t) && t.TryGetInt32(out var n) ? n : 1;
+        var why = data == null || name.Length == 0 ? nameof(IOException) : "";
+        for (var i = 0; i < tries && name.Length > 0; i++)
+        {
+            try
+            {
+                if (MutexAcl.TryOpenExisting(name, System.Security.AccessControl.MutexRights.Synchronize, out var found)) { refused = ""; return found; }
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException) { why = e.GetType().Name; }
+            try
+            {
+                var security = new System.Security.AccessControl.MutexSecurity();
+                security.SetAccessRuleProtection(true, false);
+                security.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.MutexRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+                security.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null), System.Security.AccessControl.MutexRights.Synchronize, System.Security.AccessControl.AccessControlType.Allow));
+                var made = MutexAcl.Create(false, name, out var isNew, security);
+                if (isNew) { refused = ""; return made; }
+                made.Dispose();   // another process made it between the two calls; the next round opens that one as everybody does
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException) { why = e.GetType().Name; }
+        }
+        refused = FolderData.Text(data, "running", "refused").Replace("{error}", why);
+        return null;
+    }
+}
+
+/// <summary>
+/// Is this the copy for the whole PC, and has the person who started it a copy of their own as well? The MSI writes one
+/// registry value (data/folder.json installer.registry): under HKLM for the whole PC, under HKCU for one person.
+/// </summary>
+internal static class OwnCopy
+{
+    public static bool There()
+    {
+        try
+        {
+            var data = FolderData.Load();
+            var key = FolderData.Text(data, "installer", "registry", "key");
+            var name = FolderData.Text(data, "installer", "registry", "name");
+            if (key.Length == 0 || name.Length == 0) { return false; }
+            using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(key);
+            using var person = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(key);
+            var whole = machine?.GetValue(name) as string ?? "";
+            var own = person?.GetValue(name) as string ?? "";
+            static string Plain(string p) => p.TrimEnd('\\', '/');
+            return whole.Length > 0 && own.Length > 0 && string.Equals(Plain(whole), Plain(AppPaths.ExeDir), StringComparison.OrdinalIgnoreCase) && !string.Equals(Plain(own), Plain(whole), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+    }
 }

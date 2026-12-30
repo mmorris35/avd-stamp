@@ -113,8 +113,11 @@ jobs:
           tflint --version
           tflint --init
           tflint --recursive --format compact
-  # The folder an installer will hold: laid out, held against its list both ways, and used read-only by a Windows user who
-  # is no administrator. One script; nothing of the folder is uploaded (the repo is public). There is no installer yet.
+  # The folder the installer holds: laid out, held against its list both ways, and used read-only by a Windows user who
+  # is no administrator. Then the MSI around it: made here (WiX 3 fetched and checked, the check for a running Stamp
+  # compiled with this machine's compiler), read table by table, and installed, updated, refused and removed for one
+  # person and for the whole PC. One script for each. Neither the folder nor the MSI nor a part of either is uploaded, as
+  # an artifact or into a cache: the repo is public.
   installer:
     runs-on: windows-latest
     steps:
@@ -122,6 +125,9 @@ jobs:
       - name: The folder for the installer (tests/folder)
         shell: pwsh
         run: pwsh -NoProfile -File tests/folder/Invoke-FolderTests.ps1
+      - name: The MSI (tests/installer)
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/installer/Invoke-InstallerTests.ps1
   wrapper:
     strategy:
       fail-fast: false
