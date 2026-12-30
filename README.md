@@ -478,7 +478,7 @@ pwsh ./stamp.ps1 tools -Values <path> -Get    # fetch what is missing
 
 Stamp as a program of its own: one window, no browser and no PowerShell window beside it. It is a small .NET 10 WinForms program with one WebView2. It starts `ui.ps1 -App` hidden, with the PowerShell that lies beside it, and shows the same page. It runs no verb itself and decides nothing about a run: whether something runs, whether the window may close and what the words are, the server answers. Every word the app shows before the server answers is in `data/ui.json` under `shell`.
 
-It is installed with one MSI, for one person or for the whole PC; see "The installer" below. The program expects two folders beside `Stamp.exe`: `stamp` (the stamp's own files) and `pwsh` (PowerShell 7). One script lays that folder out whole; see "The folder for the installer" below.
+It is installed with one MSI, by an administrator, for the whole PC; see "The installer" below. The program expects two folders beside `Stamp.exe`: `stamp` (the stamp's own files) and `pwsh` (PowerShell 7). One script lays that folder out whole; see "The folder for the installer" below.
 
 The program alone, from the folder of this repository:
 
@@ -502,7 +502,6 @@ pwsh ./build/New-StampFolder.ps1 -Out <an empty folder>
 - **Where it keeps things.** `%LOCALAPPDATA%\avd-stamp\app`: `settings.json` (the values file's path and the window's place), `app.log` (what the app did, in its own fixed words: no name, no address, no line of the server) and WebView2's folder while it runs. `STAMP_APP_DATA` names another folder. The program never writes into its own folder.
 - **One for each Windows user.** A second start brings the first window to the front.
 - **The title says UNSIGNED** for as long as a copy that was laid out for the installer carries no signature of ours (`build.json` says `signed: false`); the word is in `data/ui.json`. A copy started from a clone has no build file and says nothing.
-- **A copy of your own beside the one for the whole PC.** When Stamp is installed for everybody and you still have an older copy of your own, the copy for everybody says so at each start and says how to remove yours. Windows Installer does not see from one kind to the other, so the program does.
 - **The version.** The menu shows it, the foot of the page shows it with the commit, and every read-back holds both (`stamp_version`, `stamp_commit`). The page and the read-backs ask one function; the menu is there before the server is, so the app reads the same files itself, by the same rule.
 - **Where PowerShell refuses scripts that are not signed,** Stamp can't start: its scripts are not signed yet. That is so where an administrator's policy lets signed scripts run only (AllSigned), and also under PowerShell's own default on Windows (RemoteSigned) when Windows has marked the files as coming from the internet, as it does with a ZIP that a browser fetched. The window says that in words and names both causes. It learns it from PowerShell's own words when the server ended before it gave its address; it asks nothing and starts nothing for it.
 
@@ -541,25 +540,24 @@ The installer holds this folder and nothing else. One script lays it out into an
 
 ### The installer (`build/New-StampInstaller.ps1`)
 
-One MSI, `Stamp-<version>-UNSIGNED.msi`, made around the folder above. It installs for one person by default, and for the whole PC when an administrator says so.
+One MSI, `Stamp-<version>-UNSIGNED.msi`, made around the folder above. An administrator installs it, for everybody on the PC. Using Stamp needs no administrator.
 
 **The first copies are unsigned and are for our own test PCs only.** Neither the MSI nor the program nor its scripts carry a signature yet, and the file's name and the window's title say so. Windows will warn: SmartScreen may hold the file back ("Windows protected your PC"), and the question for an administrator names an unknown publisher. The first copy for anybody else is a signed one.
 
-| | For one person | For the whole PC |
-|---|---|---|
-| Who | anybody; no administrator is asked | an administrator |
-| By hand | double-click the file, or `msiexec /i Stamp-<version>-UNSIGNED.msi` | `msiexec /i Stamp-<version>-UNSIGNED.msi MSIINSTALLPERUSER=""` from a terminal that runs as administrator |
-| Silent | `msiexec /i Stamp-<version>-UNSIGNED.msi /qn /norestart` | `msiexec /i Stamp-<version>-UNSIGNED.msi MSIINSTALLPERUSER="" /qn /norestart` |
-| With a log | add `/l*v "%TEMP%\stamp-install.log"` | the same |
-| Where | `%LocalAppData%\Programs\Stamp` | `%ProgramFiles%\Stamp` |
-| Start menu | this person's | everybody's |
-| Remove | Settings, Apps, Installed apps, Stamp, Uninstall; or `msiexec /x Stamp-<version>-UNSIGNED.msi /qn` | the same, as an administrator |
+| | |
+|---|---|
+| By hand | double-click the file; Windows asks for an administrator. Or `msiexec /i Stamp-<version>-UNSIGNED.msi` from a terminal that runs as administrator |
+| Silent | `msiexec /i Stamp-<version>-UNSIGNED.msi /qn /norestart`, as administrator |
+| With a log | add `/l*v "%TEMP%\stamp-install.log"` |
+| Where | `%ProgramFiles%\Stamp` |
+| Start menu | everybody's |
+| Remove | Settings, Apps, Installed apps, Stamp, Uninstall; or `msiexec /x Stamp-<version>-UNSIGNED.msi /qn`, as administrator |
 
-- **Intune.** Add the MSI as a line-of-business app or wrap it as a Win32 app. It is what Intune calls a dual mode app: with "App install context: Device" Intune installs it for the whole PC, under SYSTEM; with "User" it installs for the person who is signed in. For a Win32 app the install command is the silent line of the table for that kind.
+- **Never for one person alone.** An install for one person, asked for on the command line (`ALLUSERS=""`, or `ALLUSERS=2 MSIINSTALLPERUSER=1`), is refused in words (`refused: stamp-whole-pc`). Somebody without an administrator's rights gets Windows' own sentence and nothing changes: error 1925 for an install, 1730 for an update or an uninstall.
+- **Intune.** Add the MSI as a line-of-business app or wrap it as a Win32 app, with "App install context: Device" (for a Win32 app: install behavior "System"). The install command is the silent line of the table.
 - **While Stamp is open, the installer refuses**: install, update, repair and uninstall, silent ones too. Stamp is open when its window is open (also the first window, and the window that says that the server has ended), when a run is still working behind a closed window or after the app has gone, and when anybody on the PC runs a verb in a terminal. The installer never closes Stamp and never asks it to close; Windows' Restart Manager is switched off in the MSI. A person who double-clicked reads the reason in a window. A silent install ends with exit code **1603**, and its log (`/l*v`) holds one line that begins `refused: stamp-running`. A custom action can't return a code of its own, so 1603 it is.
   Intune tries a required app again by itself at a later check-in. For a quicker try, in a Win32 app add return code 1603 with the code type "Retry".
-- **A newer version replaces the older one**, of the same kind. An older one over a newer one is refused in words (`refused: stamp-newer-installed`), and so is **the same version again** from another build (`refused: stamp-same-version`: "this version is installed already, remove it first"): Windows would list two copies otherwise. An update that fails half way puts the old version's files back whole; for a person who is no administrator Windows Installer's records are then wrong (see Limits below).
-- **Windows Installer does not see from one kind to the other.** The install for one person looks for the copy for the whole PC and refuses beside it, in words (`refused: stamp-whole-pc`). The other way round an administrator's install can't look into each person's profile, so the copy for the whole PC says at its start that this person still has one of their own (see "The Windows app").
+- **A newer version replaces the older one.** An older one over a newer one is refused in words (`refused: stamp-newer-installed`), and so is **the same version again** from another build (`refused: stamp-same-version`: "this version is installed already, remove it first"): Windows would list two copies otherwise. An update that fails half way puts the old version back whole.
 - **Uninstall removes the program, and nothing else.** These stay, for the next install or for you to delete:
 
   | What | Where |
@@ -571,27 +569,20 @@ One MSI, `Stamp-<version>-UNSIGNED.msi`, made around the folder above. It instal
   | the state folder, with Terraform's own folder `terraform-data` in it | the folder your values file names as `state_dir` |
 
   Sign out first (`stamp signout`, or the page) if the sign-in should not stay on the PC. Never delete the state folder of a desktop that still stands: without it the stamp can't plan against what it has built.
-- **First-time setup from an installed copy.** `bootstrap`, `breakglass` and `enforce` are still typed commands, and a person who installed Stamp has no `pwsh` on PATH. Use the PowerShell that came with Stamp, by its whole path. In a Command Prompt, for a copy of your own:
-
-  ```
-  "%LocalAppData%\Programs\Stamp\pwsh\pwsh.exe" -NoProfile -File "%LocalAppData%\Programs\Stamp\stamp\stamp.ps1" bootstrap -Values "C:\path\to\values.json"
-  ```
-
-  and for the copy for the whole PC:
+- **First-time setup from an installed copy.** `bootstrap`, `breakglass` and `enforce` are still typed commands, and a person who installed Stamp has no `pwsh` on PATH. Use the PowerShell that came with Stamp, by its whole path. In a Command Prompt:
 
   ```
   "%ProgramFiles%\Stamp\pwsh\pwsh.exe" -NoProfile -File "%ProgramFiles%\Stamp\stamp\stamp.ps1" bootstrap -Values "C:\path\to\values.json"
   ```
 
-  `breakglass` and `enforce` go the same way, with the verb's name in place of `bootstrap`. In Windows PowerShell put `&` before the first quote and write `$env:LocalAppData` or `$env:ProgramFiles` for the names between percent signs. Stamp writes nothing into its own folder, so the copy under Program Files needs no administrator for this.
+  `breakglass` and `enforce` go the same way, with the verb's name in place of `bootstrap`. In Windows PowerShell put `&` before the first quote and write `$env:ProgramFiles` for the name between percent signs. Stamp writes nothing into its own folder, so the copy under Program Files needs no administrator for this.
 - **How it is made.** `build/New-StampInstaller.ps1 -Layout <file> -Out <folder>`, on Windows, after `build/New-StampFolder.ps1` (the layout file holds that script's last line). The MSI has one file row for each row of the folder's plan, the same list the folder was laid out from: the script holds the folder against that plan first, both ways and byte for byte, and refuses a difference; nothing can switch that off. It is made with WiX 3.14.1, fetched from its makers and refused unless its size and sha256 are the ones in `data/folder.json`; no WiX of the machine is used, no WiX extension, and nothing of WiX is in the MSI. Windows Installer's own checks (the ICEs) all run, and a warning is an error. No file is uploaded anywhere by the build or by CI.
-- **The one custom action** is a small DLL of ours (`build/installer/running.c`), compiled where the MSI is made with that machine's own Visual Studio C compiler; its source is in this repository, the DLL is not. It is not elevated. The name it looks for is compiled in from `data/folder.json` and can't be given on a command line. Without a compiler the script refuses (`installer-no-compiler`): there is never an MSI without the check. It does not run when an old version is removed inside an update, so a fault in an old check can't block later updates. It does one more thing: when no Stamp runs and nobody set `REINSTALLMODE`, it sets it to `amus`, so that every file of the new version is written whatever its own version number says. Without that, Windows Installer leaves out a file whose version number went down between two versions and then deletes the old one with the old product. (A row in the MSI's Property table would do the same and is a warning of Windows Installer's own checks, ICE40.)
-- **Tested on CI's Windows machine** (`tests/installer`): the MSI's tables; `msiexec /a` unpacked and held against the plan; small MSIs from the same script for update, downgrade, the same version twice, a failed update and every case of "Stamp is open"; and the whole MSI installed, started and removed for a Windows user who is no administrator and for the whole PC. That machine is a Windows Server; its policy against installs by people who are no administrators (`DisableMSI`) is switched off for the test, as it is on Windows 11.
+- **The one custom action** is a small DLL of ours (`build/installer/running.c`), compiled where the MSI is made with that machine's own Visual Studio C compiler; its source is in this repository, the DLL is not. It is not elevated. The name it looks for is compiled in from `data/folder.json` and can't be given on a command line. The check itself can be skipped there: `UPGRADINGPRODUCTCODE=x` does it, for an administrator who has to update while somebody else's Stamp holds the mark. Without a compiler the script refuses (`installer-no-compiler`): there is never an MSI without the check. It does not run when an old version is removed inside an update, so a fault in an old check can't block later updates. It does one more thing: when no Stamp runs and nobody set `REINSTALLMODE`, it sets it to `amus`, so that every file of the new version is written whatever its own version number says. Without that, Windows Installer leaves out a file whose version number went down between two versions and then deletes the old one with the old product. (A row in the MSI's Property table would do the same and is a warning of Windows Installer's own checks, ICE40.)
+- **Tested on CI's Windows machine** (`tests/installer`): the MSI's tables; `msiexec /a` unpacked and held against the plan; small MSIs from the same script for update, downgrade, the same version twice, a failed update, a Windows user who is no administrator, and every case of "Stamp is open"; and the whole MSI installed for the whole PC, used by a Windows user who is no administrator, and removed. That machine is a Windows Server; its policy against installs by people who are no administrators (`DisableMSI`) is switched off for the test, as it is on Windows 11, so that the refusal seen is Windows Installer's own.
 - **Limits.**
   - Between the installer's check and the moment it writes its files, a person can still start Stamp. Windows offers no clean way for a program to learn that an installation of one particular product is running: the mutex `Global\_MSIExecute` says that some installation runs, of anything. So Stamp does not look for it, and this gap stays. A Stamp started in that moment may find files half replaced and end with a fault; start it again when the installer has finished.
   - A click on the Start menu entry lets Windows Installer look whether the program's files are all there, and repair them when one is missing. While Stamp is open that repair is refused like any other.
-  - **A failed update for a person who is no administrator leaves Windows Installer's records wrong (unresolved).** Seen in every run on CI's Windows machine: the files of the old version are put back, byte for byte, but Windows Installer then counts the new version as installed and can remove neither it nor the old one for that person; a later install is refused as "a newer version is installed". The install of such a person runs without elevation, and its rollback is refused every row of Windows Installer's own records (error 5 in the log, "Error in rollback skipped"). For the whole PC, and for one person under an administrator's account, the same failed update is rolled back whole. Not known: whether a real PC does the same (CI starts the person's msiexec from another account's session), and whether removing the old version only after the new one is in (`RemoveExistingProducts` after `InstallFinalize`) would spare the records. The test says UNRESOLVED in its output and counts as inconclusive, not as passed.
-  - Not tried on a real PC: the double click, Windows' warning for an unsigned file, the Start menu entry and its picture, an update while Stamp is open, and Intune.
+  - Not tried on a real PC: the double click with Windows' question for an administrator, Windows' warning for an unsigned file, the Start menu entry and its picture, an update while Stamp is open, and Intune.
 
 ### What contacts whom
 

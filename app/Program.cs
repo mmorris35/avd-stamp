@@ -18,6 +18,15 @@ internal static class Program
             return 0;
         }
 
+        // The words first, and only read: when data/folder.json can't be read, data/ui.json says so.
+        Words words;
+        try { words = Words.Load(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            Log.Write("the words could not be read: " + e.GetType().Name);
+            return 3;
+        }
+
         // The mark the whole PC sees while a Stamp runs (data/folder.json running), the same one stamp.ps1 and ui.ps1 hold
         // (lib/Common.ps1 Enter-StampRunning): from here to the end of this process, also with only the first window open
         // and with the window that stays when the server has ended. The installer looks for it and changes no file while
@@ -27,7 +36,7 @@ internal static class Program
         if (running == null)
         {
             Log.Write("running mark refused");
-            MessageBox.Show(refused, RunningMark.Title(), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(refused.Length > 0 ? refused : words.Text("shell", "no_folder_file"), words.Text("title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 2;
         }
 
@@ -41,20 +50,6 @@ internal static class Program
         // O1: Windows asks this app whether the session may end before it ends the server and its run.
         if (!Twin.On) { Native.SetProcessShutdownParameters(Native.ShutdownFirst, 0); }
         Log.Write(Native.GetProcessShutdownParameters(out var level, out var flags) ? $"shutdown level={level:x} flags={flags:x}" : "shutdown level unknown");
-        Words words;
-        try { words = Words.Load(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            Log.Write("the words could not be read: " + e.GetType().Name);
-            return 3;
-        }
-        // The copy for the whole PC, started by a person who still has a copy of their own from before: Windows Installer
-        // does not see across the two kinds, so the program says it, once at each start, in data's words.
-        if (OwnCopy.There())
-        {
-            Log.Write("own copy: said");
-            MessageBox.Show(words.Text("shell", "own_copy"), StampBuild.Title(words), MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
         using var form = new MainForm(words, Settings.Load());
         var wait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => form.FromAnyThread(form.ShowAgain), null, Timeout.Infinite, false);
         Application.Run(form);

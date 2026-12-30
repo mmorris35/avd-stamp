@@ -234,33 +234,44 @@ Describe 'the MSI is made from the folder''s own plan (build/Installer.ps1)' {
         $files.Count | Should -Be @($F.Plan.rows).Count
         $sep = [System.IO.Path]::DirectorySeparatorChar
         @($files | ForEach-Object { [string] $_.Source } | Sort-Object) | Should -Be @($F.Plan.rows | ForEach-Object { Join-Path $F.Out ([string] $_.to).Replace('/', $sep) } | Sort-Object)
-        @($xml.GetElementsByTagName('Component')).Count | Should -Be (@($F.Plan.rows).Count + 1) -Because 'one component for each file, and the one with the registry value'
-        @($xml.GetElementsByTagName('ComponentRef')).Count | Should -Be (@($F.Plan.rows).Count + 1)
+        @($xml.GetElementsByTagName('Component')).Count | Should -Be @($F.Plan.rows).Count -Because 'one component for each file, and no other'
+        @($xml.GetElementsByTagName('ComponentRef')).Count | Should -Be @($F.Plan.rows).Count
         $text | Should -Not -Match '<(ComponentGroupRef|ComponentGroup|FragmentRef|Fragment|DirectoryRef|Merge|CopyFile)\b'
         @($files | Where-Object { "$([string] $_.Source)$([string] $_.Name)" -match '[*?]' }).Count | Should -Be 0
     }
-    It 'the source says what the brief asks: both kinds in one package, the upgrade code and publisher of data, one action, the Restart Manager off, no InstallScope' {
+    It 'the source says what was asked: one kind, for the whole PC, the upgrade code and publisher of data, one action, the Restart Manager off' {
         $text = Get-StampInstallerSource -Plan $F.Plan -Folder $F.Out -Version '1.2.3' -Library (Join-Path $In.Root 'check.dll') -Icon (Join-Path $In.Root 'icon.ico') -ProductCode '{11111111-1111-1111-1111-111111111111}'
         $xml = [xml] $text
         $product = $xml.Wix.Product
         [string] $product.UpgradeCode | Should -BeExactly ([string] $Rules.upgrade_code)
         [string] $product.Manufacturer | Should -BeExactly ([string] $Rules.publisher)
         [string] $product.Version | Should -BeExactly '1.2.3'
-        [string] $product.Package.InstallPrivileges | Should -Be 'limited'
-        $product.Package.HasAttribute('InstallScope') | Should -BeFalse -Because 'perMachine would set ALLUSERS=1, and MSIINSTALLPERUSER is then ignored'
+        [string] $product.Package.InstallScope | Should -BeExactly 'perMachine'
+        $product.Package.HasAttribute('InstallPrivileges') | Should -BeFalse -Because 'limited would tell Windows not to ask for the administrator'
         $property = @{}; foreach ($p in @($product.Property)) { $property[[string] $p.Id] = [string] $p.GetAttribute('Value') }
-        $property['ALLUSERS'] | Should -Be '2'; $property['MSIINSTALLPERUSER'] | Should -Be '1'; $property['MSIRESTARTMANAGERCONTROL'] | Should -Be 'Disable'
+        $property.ContainsKey('MSIINSTALLPERUSER') | Should -BeFalse; $property['MSIRESTARTMANAGERCONTROL'] | Should -Be 'Disable'
         $property.ContainsKey('REINSTALLMODE') | Should -BeFalse
         @($xml.GetElementsByTagName('CustomAction')).Count | Should -Be 1
         @($xml.GetElementsByTagName('Binary')).Count | Should -Be 1
         [string] $product.InstallExecuteSequence.Custom.InnerText | Should -BeExactly ([string] $Installer.check.condition)
         @($xml.GetElementsByTagName('AdminExecuteSequence')).Count | Should -Be 0 -Because 'an administrative install changes nothing installed and asks nothing'
-        @($xml.GetElementsByTagName('RegistryValue') | ForEach-Object { [string] $_.Root }) | Should -Be @('HKMU')
+        @($xml.GetElementsByTagName('RegistryValue')).Count | Should -Be 0 -Because 'the MSI writes no value of its own'
         @($xml.GetElementsByTagName('Shortcut') | ForEach-Object { [string] $_.Advertise }) | Should -Be @('yes')
         @($product.Condition | ForEach-Object { [string] $_.Message }) | Should -Be @([string] $Installer.words.older, [string] $Installer.words.same, [string] $Installer.words.whole_pc)
         $same = @($product.Upgrade.UpgradeVersion | Where-Object { [string] $_.Property -ceq 'STAMPSAME' })
         [string] $same[0].OnlyDetect | Should -Be 'yes'; [string] $same[0].Minimum | Should -Be '1.2.3'; [string] $same[0].Maximum | Should -Be '1.2.3'
         $text | Should -Not -Match 'AllowSameVersionUpgrades'
+        @($product.Condition | Where-Object { [string] $_.Message -ceq [string] $Installer.words.whole_pc } | ForEach-Object { [string] $_.InnerText }) | Should -Be @('Installed OR ALLUSERS=1')
+    }
+    It 'a version Windows Installer can''t hold is no version: <version> is <good>' -ForEach @(
+        @{ version = '0.1.0'; good = 'taken' }
+        @{ version = '255.255.65535'; good = 'taken' }
+        @{ version = '256.0.0'; good = 'refused' }
+        @{ version = '1.256.0'; good = 'refused' }
+        @{ version = '1.0.65536'; good = 'refused' }
+        @{ version = '1.0'; good = 'refused' }
+    ) {
+        ($version -cmatch [string] $Rules.build.version_pattern) | Should -Be ($good -ceq 'taken')
     }
     It 'a plan without the program is refused by name: the Start menu entry would start nothing' {
         $less = [pscustomobject]@{ rows = @($F.Plan.rows | Where-Object { [string] $_.to -cne [string] $Rules.app.program }); licences = $F.Plan.licences }

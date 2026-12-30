@@ -32,13 +32,10 @@ function Save-StampInstallerWix {
         Remove-Item -LiteralPath $zip -Force
         throw (New-Refusal 'installer-wix-sha256' "refused: installer-wix-sha256: WiX's archive has $size bytes and sha256 $sha, not the $($rules.size) bytes and $($rules.sha256) of data/folder.json. It was deleted and nothing of it was used")
     }
+    # Unpacked anew each time: only the ZIP is checked, so a folder that is there already proves nothing.
     $dir = Join-Path $Cache $name
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-        $new = "$dir.new"
-        if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $new)
-        [System.IO.Directory]::Move($new, $dir)
-    }
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
     foreach ($p in @($rules.programs)) { if (-not (Test-Path -LiteralPath (Join-Path $dir ([string] $p)) -PathType Leaf)) { throw (New-Refusal 'installer-wix-sha256' "refused: installer-wix-sha256: WiX's archive holds no $p") } }
     return $dir
 }
@@ -99,18 +96,13 @@ function New-StampInstallerIcon {
     [System.IO.File]::WriteAllBytes($Out, [byte[]] ($head + $bytes))
 }
 
-function Get-StampInstallerGuid {
-    # A GUID that is the same for the same text, for the one component that has no file (the registry value).
-    param([Parameter(Mandatory)][string] $Text)
-    $sha = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($Text))
-    return [guid]::new([byte[]] $sha[0..15]).ToString('B').ToUpperInvariant()
-}
-
 function Get-StampInstallerSource {
     # The WiX source: one Component with one File for each row of the plan, in the plan's order, and nothing found by
-    # looking into a folder. How WiX 3 writes a package for one person or the whole PC (Learn, "Single Package
-    # Authoring", https://learn.microsoft.com/windows/win32/msi/single-package-authoring): InstallPrivileges limited and
-    # NO InstallScope, ALLUSERS=2 and MSIINSTALLPERUSER=1 by hand, ProgramFiles64Folder, the registry's root HKMU (-1).
+    # looking into a folder. One kind only: for the whole PC (InstallScope perMachine is ALLUSERS=1, and the summary's Word
+    # Count then does not say "no elevation needed", so Windows asks for the administrator at a double click,
+    # https://learn.microsoft.com/windows/win32/msi/word-count-summary). ALLUSERS and MSIINSTALLPERUSER can be typed on a
+    # command line; anything but ALLUSERS=1 is refused in words (words.whole_pc). There is no install for one person: an
+    # update of such a copy that failed half way left Windows Installer's records wrong (seen on CI's Windows machine).
     # The Start menu entry is an advertised shortcut that belongs to the program's own file, so no component lies in a
     # person's profile (ICE38, https://learn.microsoft.com/windows/win32/msi/ice38).
     # An update removes the old version inside the new one's own transaction (RemoveExistingProducts after
@@ -149,31 +141,23 @@ function Get-StampInstallerSource {
         foreach ($c in $node.children) { "<Directory Id=`"$($tree[$c].id)`" Name=`"$(& $x ([string] $tree[$c].name))`">"; & $write $c; '</Directory>' }
     }
     $code = [string] $all.upgrade_code
-    # An install for one person beside the copy for the whole PC: the registry value under HKLM is there, and this install
-    # is not for the whole PC (ALLUSERS is 1, or still 2 with MSIINSTALLPERUSER taken away). Then that one refusal speaks,
-    # and the two about versions keep quiet. https://learn.microsoft.com/windows/win32/msi/allusers
-    $beside = 'STAMPWHOLEPC AND NOT (ALLUSERS=1 OR (ALLUSERS=2 AND NOT MSIINSTALLPERUSER))'
-    $registry = "<Component Id=`"StampPlace`" Guid=`"$(Get-StampInstallerGuid -Text "$code registry")`"><RegistryValue Root=`"HKMU`" Key=`"$(& $x ([string] $rules.registry.key))`" Name=`"$(& $x ([string] $rules.registry.name))`" Type=`"string`" Value=`"[INSTALLFOLDER]`" KeyPath=`"yes`" /></Component>"
     $lines = @(
         '<?xml version="1.0" encoding="utf-8"?>'
         '<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">'
         "<Product Id=`"$ProductCode`" Name=`"$(& $x ([string] $rules.product))`" Language=`"1033`" Version=`"$Version`" Manufacturer=`"$(& $x ([string] $all.publisher))`" UpgradeCode=`"$code`">"
-        "<Package InstallerVersion=`"500`" Compressed=`"yes`" InstallPrivileges=`"limited`" Platform=`"x64`" Description=`"$(& $x ([string] $rules.product)) $Version`" />"
+        "<Package InstallerVersion=`"500`" Compressed=`"yes`" InstallScope=`"perMachine`" Platform=`"x64`" Description=`"$(& $x ([string] $rules.product)) $Version`" />"
         '<MediaTemplate EmbedCab="yes" CompressionLevel="high" />'
-        '<Property Id="ALLUSERS" Value="2" />'
-        '<Property Id="MSIINSTALLPERUSER" Value="1" />'
         '<Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />'
         '<Property Id="ARPNOMODIFY" Value="1" />'
         '<Property Id="ARPPRODUCTICON" Value="StampIcon.exe" />'
-        "<Property Id=`"STAMPWHOLEPC`"><RegistrySearch Id=`"StampWholePc`" Root=`"HKLM`" Key=`"$(& $x ([string] $rules.registry.key))`" Name=`"$(& $x ([string] $rules.registry.name))`" Type=`"raw`" Win64=`"yes`" /></Property>"
         "<Upgrade Id=`"$code`">"
         "<UpgradeVersion Property=`"STAMPOLDER`" Minimum=`"0.0.0`" IncludeMinimum=`"yes`" Maximum=`"$Version`" IncludeMaximum=`"no`" MigrateFeatures=`"yes`" />"
         "<UpgradeVersion Property=`"STAMPSAME`" Minimum=`"$Version`" IncludeMinimum=`"yes`" Maximum=`"$Version`" IncludeMaximum=`"yes`" OnlyDetect=`"yes`" />"
         "<UpgradeVersion Property=`"STAMPNEWER`" Minimum=`"$Version`" IncludeMinimum=`"no`" OnlyDetect=`"yes`" />"
         '</Upgrade>'
-        "<Condition Message=`"$(& $x ([string] $rules.words.older))`">Installed OR NOT STAMPNEWER OR ($beside)</Condition>"
-        "<Condition Message=`"$(& $x ([string] $rules.words.same))`">Installed OR NOT STAMPSAME OR ($beside)</Condition>"
-        "<Condition Message=`"$(& $x ([string] $rules.words.whole_pc))`">Installed OR NOT ($beside)</Condition>"
+        "<Condition Message=`"$(& $x ([string] $rules.words.older))`">Installed OR NOT STAMPNEWER</Condition>"
+        "<Condition Message=`"$(& $x ([string] $rules.words.same))`">Installed OR NOT STAMPSAME</Condition>"
+        "<Condition Message=`"$(& $x ([string] $rules.words.whole_pc))`">Installed OR ALLUSERS=1</Condition>"
         "<UI><Error Id=`"$([int] $rules.check.error)`">$(& $x ([string] $rules.words.running))</Error></UI>"
         "<Binary Id=`"StampRunning`" SourceFile=`"$(& $x $Library)`" />"
         "<CustomAction Id=`"$([string] $rules.check.action)`" BinaryKey=`"StampRunning`" DllEntry=`"$([string] $rules.check.entry)`" Execute=`"immediate`" Return=`"check`" />"
@@ -185,14 +169,12 @@ function Get-StampInstallerSource {
         '<Directory Id="TARGETDIR" Name="SourceDir">'
         '<Directory Id="ProgramFiles64Folder">'
         "<Directory Id=`"INSTALLFOLDER`" Name=`"$(& $x ([string] $rules.folder))`">"
-        $registry
         (& $write '')
         '</Directory>'
         '</Directory>'
         '<Directory Id="ProgramMenuFolder" />'
         '</Directory>'
         "<Feature Id=`"Stamp`" Title=`"$(& $x ([string] $rules.product))`" Level=`"1`" Absent=`"disallow`">"
-        '<ComponentRef Id="StampPlace" />'
         $refs
         '</Feature>'
         '</Product>'
@@ -210,7 +192,7 @@ function New-StampInstallerFromPlan {
     param([Parameter(Mandatory)] $Plan, [Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)][string] $Zip, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit,
         [Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Wix, [Parameter(Mandatory)][string] $Work, [Parameter(Mandatory)][string] $Out, [string] $Mark)
     $all = Get-StampData 'folder'
-    if ($Version -cnotmatch [string] $all.build.version_pattern) { throw (New-Refusal 'folder-version' "refused: folder-version: $Version is not three numbers") }
+    if ($Version -cnotmatch [string] $all.build.version_pattern) { throw (New-Refusal 'folder-version' "refused: folder-version: $Version is not three numbers that Windows Installer takes (at most 255.255.65535)") }
     $different = @(Compare-StampFolder -Folder $Folder -Plan $Plan -Zip $Zip -Version $Version -Commit $Commit)
     if ($different.Count -gt 0) { throw (New-Refusal 'installer-folder-differs' "refused: installer-folder-differs: the folder $Folder is not its plan in $($different.Count) place(s), so no MSI was made. The first: $(@($different | Select-Object -First 5) -join '; ')") }
     if (-not $IsWindows) { throw (New-Refusal 'installer-windows' 'refused: installer-windows: an MSI can only be made on Windows') }

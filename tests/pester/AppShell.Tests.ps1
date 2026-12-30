@@ -764,6 +764,21 @@ Describe 'The real program on Windows' -Skip:(-not $IsWindows -or [bool] $env:ST
         @([int] $r.X, [int] $r.Y, [int] $r.Width, [int] $r.Height) | Should -Be @(40, 40, 800, 600)
     }
 
+    It 'a stamp without data/folder.json: the app says so in data''s words and starts nothing (twin: the same folder with the file starts)' {
+        $stand = New-StandIn -Name 'no-folder-file'
+        $file = Join-Path $stand.Dir 'data' 'folder.json'
+        $app = Start-App -Stamp $stand.Dir
+        $null = Wait-AppLog -App $app -Pattern '^window shown'
+        Stop-Apps
+        Remove-Item -LiteralPath $file
+        $app = Start-App -Stamp $stand.Dir
+        $null = Find-AppElement -App $app -Name ([string] $Data.shell.no_folder_file)
+        Push-AppElement -App $app -Name 'OK'
+        Wait-Gone -Id $app.Id | Should -BeTrue
+        $app.Process.ExitCode | Should -Be 2
+        Get-AppLog -App $app | Should -Be @('running mark refused')
+    }
+
     It 'B3, B5: practice mode starts the hidden server and shows the page; WebView2 says of itself: <name> is <value>' -ForEach @(
         @{ name = 'private'; value = 'True' }, @{ name = 'devtools'; value = 'False' }, @{ name = 'contextmenu'; value = 'False' }, @{ name = 'statusbar'; value = 'False' },
         @{ name = 'passwords'; value = 'False'; default = $true }, @{ name = 'autofill'; value = 'False' }, @{ name = 'hostobjects'; value = 'False' }, @{ name = 'webmessage'; value = 'False' }, @{ name = 'smartscreen'; value = 'False' }
