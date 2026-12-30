@@ -1,0 +1,61 @@
+name: release
+# A release of Stamp: the MSI, SHA256SUMS and the list of contents, as a DRAFT with a build attestation. From a tag "v" and
+# the version of data/version.json; by hand (workflow_dispatch, from main only) everything is made and tested and then
+# nothing is published. A person publishes the draft: docs/release-checklist.md.
+# Every decision is in build/New-StampRelease.ps1 and build/Release.ps1, with tests of their own (tests/release); this
+# file only calls them.
+# ONE job: nothing is handed from job to job. No artifact and no Actions cache ever holds the MSI, the folder or a part
+# of them: the repo is public, and both can be read from outside. So every step of this job has the job's rights:
+# every step could ask for an attestation. Therefore: the rights are on the job and are only the three it needs; the
+# checkout keeps no credentials; the token is in the environment of the one step that makes the draft (and in the
+# attestation action, which takes it by itself); the test modules are the versions the repo pins
+# (tests/pester/requirements.psd1, by sha512); every action is named by its commit; and the tag's name reaches a script
+# through the environment, never as text of the script.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write      # the draft release and its files
+      id-token: write      # the attestation is signed as this workflow run
+      attestations: write  # the attestation is stored with the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # main and the tags: is the tag's commit on main?
+          persist-credentials: false
+      - name: May this run make a release (the tag is v and the version, the version is one Windows Installer holds, the commit is on main; by hand, main only)
+        id: plan
+        shell: pwsh
+        env:
+          STAMP_RELEASE_EVENT: ${{ github.event_name }}
+          STAMP_RELEASE_REF_TYPE: ${{ github.ref_type }}
+          STAMP_RELEASE_REF_NAME: ${{ github.ref_name }}
+        run: pwsh -NoProfile -File build/New-StampRelease.ps1 -Step check
+      - name: The folder, the MSI, every test of the installer (none skipped), SHA256SUMS and the list of contents
+        shell: pwsh
+        run: pwsh -NoProfile -File build/New-StampRelease.ps1 -Step build -Out (Join-Path $env:RUNNER_TEMP 'stamp-release')
+      # The last two steps, on a tag only, in this order: the draft first, because the step that makes it is the one that
+      # finds a release or a draft that is there already, and an attestation is public for ever. If the attestation
+      # fails, the run is red and the draft stays without one: a draft without an attestation is not published.
+      - name: The draft (looks for a release or a draft of this tag first, and never writes over one)
+        if: steps.plan.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAMP_RELEASE_EVENT: ${{ github.event_name }}
+          STAMP_RELEASE_REF_TYPE: ${{ github.ref_type }}
+          STAMP_RELEASE_REF_NAME: ${{ github.ref_name }}
+        run: pwsh -NoProfile -File build/New-StampRelease.ps1 -Step draft -Out (Join-Path $env:RUNNER_TEMP 'stamp-release')
+      - name: The build attestation of the MSI and the list of contents (the very last step)
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/stamp-release/SHA256SUMS
