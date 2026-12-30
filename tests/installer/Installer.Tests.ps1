@@ -1,6 +1,6 @@
 # The MSI, on Windows: made by build/Installer.ps1 from the plan of the folder, read table by table, unpacked and held
-# against that plan, and then installed, updated, refused and removed by Windows Installer itself, for one person (a
-# Windows user who is no administrator) and for the whole PC. tests/installer/Invoke-InstallerTests.ps1 lays the folder
+# against that plan, and then installed, updated, refused and removed by Windows Installer itself, for the whole PC. A
+# Windows user who is no administrator uses the installed copy, and is refused as an installer. tests/installer/Invoke-InstallerTests.ps1 lays the folder
 # out, makes the real MSI and the user, and runs this file; it is not part of the suite's own list (tests/pester).
 # The small MSIs come from the SAME function and the same WiX source around a plan of four files: they stand in where a
 # test needs two versions. No tenant and no sign-in: practice mode and the folder's own fakes.
@@ -113,11 +113,12 @@ BeforeAll {
             if ($a[1] -cne '1') { "CustomAction: $($a[0]) has type $($a[1]), not 1 (a DLL of the Binary table, immediate, not elevated)" }
         }
         $property = @{}; foreach ($p in @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Property`, `Value` FROM `Property`')) { $property[$p[0]] = $p[1] }
-        foreach ($want in @(@('ALLUSERS', '2'), @('MSIINSTALLPERUSER', '1'), @('MSIRESTARTMANAGERCONTROL', 'Disable'), @('UpgradeCode', [string] $Rules.upgrade_code), @('Manufacturer', [string] $Rules.publisher), @('ProductName', [string] $Rules.installer.product))) {
+        foreach ($want in @(@('ALLUSERS', '1'), @('MSIRESTARTMANAGERCONTROL', 'Disable'), @('UpgradeCode', [string] $Rules.upgrade_code), @('Manufacturer', [string] $Rules.publisher), @('ProductName', [string] $Rules.installer.product))) {
             if (-not $property.ContainsKey($want[0]) -or [string] $property[$want[0]] -cne $want[1]) { "Property: $($want[0]) is '$($property[$want[0]])', not '$($want[1])'" }
         }
+        if ($property.ContainsKey('MSIINSTALLPERUSER')) { 'Property: MSIINSTALLPERUSER is a row: there is one kind only' }
         if ($property.ContainsKey('REINSTALLMODE')) { 'Property: REINSTALLMODE is a row (ICE40)' }
-        if (((Get-MsiWordCount -Msi $Msi) -band 8) -ne 8) { 'Summary: the Word Count does not say that no elevation is needed' }
+        if (((Get-MsiWordCount -Msi $Msi) -band 8) -ne 0) { 'Summary: the Word Count says that no elevation is needed, so Windows would not ask for the administrator' }
         $execute = @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Action`, `Condition` FROM `InstallExecuteSequence`' | Where-Object { $_[0] -ceq [string] $check.action })
         if ($execute.Count -ne 1 -or $execute[0][1] -cne [string] $check.condition) { 'InstallExecuteSequence: the check is not there once with its condition' }
         foreach ($table in 'AdminExecuteSequence', 'AdminUISequence', 'AdvtExecuteSequence', 'InstallUISequence') {
@@ -127,7 +128,7 @@ BeforeAll {
         if (@(Get-MsiRows -Msi $Msi -Sql 'SELECT `VersionMin`, `VersionMax`, `Attributes` FROM `Upgrade`' | Where-Object { $_[0] -ceq $version -and $_[1] -ceq $version -and (([int] $_[2]) -band 2) -eq 2 }).Count -ne 1) { 'Upgrade: no row that only detects the same version' }
         $tables = @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Name` FROM `_Tables`' | ForEach-Object { $_[0] })
         foreach ($table in 'ServiceInstall', 'ServiceControl', 'MsiAssembly', 'Environment') { if ($tables -ccontains $table) { "${table}: the MSI has this table" } }
-        foreach ($r in @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Registry`, `Root` FROM `Registry`')) { if ($r[1] -cne '-1') { "Registry: $($r[0]) has root $($r[1]), not -1" } }
+        foreach ($r in @(Get-MsiRows -Msi $Msi -Sql 'SELECT `Registry`, `Root` FROM `Registry`')) { "Registry: the MSI writes $($r[0]) under root $($r[1])" }
         $files = @(Get-MsiRows -Msi $Msi -Sql 'SELECT `File` FROM `File`').Count
         if ($files -ne @($OfPlan.rows).Count) { "File: $files rows for $(@($OfPlan.rows).Count) rows of the plan" }
     }
@@ -340,13 +341,7 @@ BeforeAll {
         return @($app, $tools, $azure, $Work)
     }
     function Get-PersonState { param([string[]] $Folders) return @(foreach ($f in $Folders) { Get-StampFolderState -Folder $f | ConvertTo-Json -Depth 5 -Compress }) -join "`n" }
-    function Get-StartMenuEntry {
-        # Where the Start menu entry of an installed copy lies: for one person in that person's profile, else for everybody.
-        param([Parameter(Mandatory)][string] $Folder)
-        $name = "$([string] $Rules.installer.shortcut).lnk"
-        if ($Folder.StartsWith([string] $env:ProgramFiles, [System.StringComparison]::OrdinalIgnoreCase)) { return (Join-Path ([string] $env:ProgramData) 'Microsoft\Windows\Start Menu\Programs' $name) }
-        return (Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Folder))) 'Roaming\Microsoft\Windows\Start Menu\Programs' $name)
-    }
+    function Get-StartMenuEntry { return (Join-Path ([string] $env:ProgramData) 'Microsoft\Windows\Start Menu\Programs' "$([string] $Rules.installer.shortcut).lnk") }
 
     # Two libraries of the folder itself whose own file versions differ: the higher one goes into version n, the lower
     # one into n+1, at the same place.
@@ -379,7 +374,7 @@ Describe 'the MSI is made from the plan of the folder, and holds what the brief'
         Get-StampInstallerName -Version '1.2.3' -Signed $true | Should -BeExactly 'Stamp-1.2.3.msi' -Because 'a signed build has no such word'
         (Get-StampBuildFile -Root $Stamp)['signed'] | Should -BeFalse -Because 'the build file of the folder says that nothing is signed'
     }
-    It 'the tables: one DLL in Binary, the one just compiled, with data''s mark in it; one action, type 1; ALLUSERS=2, MSIINSTALLPERUSER=1, the Restart Manager off; no elevation; the check in the execute sequence only; one File row for each row of the plan' {
+    It 'the tables: one DLL in Binary, the one just compiled, with data''s mark in it; one action, type 1; ALLUSERS=1 and no other kind, the Restart Manager off; Windows asks for the administrator; the check in the execute sequence only; one File row for each row of the plan' {
         $faults = @(Get-InstallerTableFaults -Msi ([string] $Info.msi) -Library ([string] $Info.library) -MarkName $Mark -OfPlan $Plan)
         $faults | Should -BeNullOrEmpty
         @(Get-InstallerTableFaults -Msi $V1.msi -Library $V1.library -MarkName $Mark -OfPlan $V1.plan) | Should -BeNullOrEmpty -Because 'the small MSIs are made by the same function'
@@ -453,84 +448,116 @@ Describe 'the MSI is made from the plan of the folder, and holds what the brief'
     }
 }
 
-Describe 'install, update and uninstall with small MSIs: <kind>' -ForEach @(
-    @{ kind = 'for one person, a Windows user who is no administrator'; user = $true; extra = '' }
-    @{ kind = 'for the whole PC'; user = $false; extra = ' MSIINSTALLPERUSER=""' }
-) {
+Describe 'only an administrator installs Stamp, and only for the whole PC (small MSIs)' {
+    BeforeAll {
+        Wait-Mark -There $false
+        $script:Folder = Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder)
+        # Windows' own words for it: 1925 "You do not have sufficient privileges to complete this installation for all users
+        # of the machine", 1730 the same for an uninstall. https://learn.microsoft.com/windows/win32/msi/windows-installer-error-messages
+        $script:NotAllowed = 'Error (1925|1730)\b'
+    }
+    It 'a Windows user who is no administrator: Windows Installer says why in words, and nothing is installed (twin: an administrator''s same command installs)' {
+        @(& net.exe localgroup Administrators) -join "`n" | Should -Not -Match ([regex]::Escape([string] $Info.user)) -Because 'the user is no administrator'
+        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`"" -AsUser
+        Show-MsiLog $run -Print
+        $run.exit | Should -Not -Be 0
+        $run.log | Should -Match $NotAllowed -Because (Show-MsiLog $run)
+        Test-Path -LiteralPath $Folder | Should -BeFalse
+        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
+        $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
+        Compare-Installed -Folder $Folder -Of $V1 | Should -BeNullOrEmpty
+    }
+    It 'that user can''t remove or update the copy for the whole PC; it stays whole' {
+        foreach ($arguments in "/x $($V1.product_code)", "/i `"$($V2.msi)`"") {
+            $run = Invoke-Msi -Arguments $arguments -AsUser
+            Show-MsiLog $run -Print
+            $run.exit | Should -Not -Be 0
+            $run.log | Should -Match $NotAllowed -Because (Show-MsiLog $run)
+            Compare-Installed -Folder $Folder -Of $V1 | Should -BeNullOrEmpty
+        }
+        $gone = Invoke-Msi -Arguments "/x $($V1.product_code)"
+        $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
+        Test-Path -LiteralPath $Folder | Should -BeFalse
+    }
+    It 'an install for one person, asked for on the command line (<extra>), is refused in our words' -ForEach @(
+        @{ extra = 'ALLUSERS=2 MSIINSTALLPERUSER=1' }
+        @{ extra = 'ALLUSERS=""' }
+    ) {
+        foreach ($asUser in $false, $true) {
+            $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`" $extra" -AsUser:$asUser
+            $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
+            $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.whole_pc)) -Because (Show-MsiLog $run)
+            Test-Path -LiteralPath $Folder | Should -BeFalse
+        }
+    }
+}
+
+Describe 'install, update and uninstall with small MSIs, for the whole PC' {
     BeforeAll { Wait-Mark -There $false }
     It 'version n installs: the folder is n''s plan both ways, in the right place, with a Start menu entry' {
-        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`"$extra" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         $script:Installed = $run.folder
-        if ($user) { $Installed | Should -Match ([regex]::Escape("\$([string] $Info.user)\AppData\Local\Programs\$([string] $Rules.installer.folder)")) -Because 'for one person it lies in that person''s own Programs folder'
-            @(& net.exe localgroup Administrators) -join "`n" | Should -Not -Match ([regex]::Escape([string] $Info.user)) -Because 'the user is no administrator' }
-        else { $Installed | Should -Be (Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder)) }
+        $Installed | Should -Be (Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder))
         Compare-Installed -Folder $Installed -Of $V1 | Should -BeNullOrEmpty
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeTrue -Because (Get-StartMenuEntry -Folder $Installed)
-        $script:Person = New-PersonFiles -LocalAppData $(if ($user) { Split-Path -Parent (Split-Path -Parent $Installed) } else { Join-Path ([string] $Info.home) 'whole-pc-person' }) -Work (Join-Path ([string] $Info.home) "person-$(if ($user) { 'user' } else { 'pc' })")
+        Test-Path -LiteralPath (Get-StartMenuEntry) | Should -BeTrue -Because (Get-StartMenuEntry)
+        $script:Person = New-PersonFiles -LocalAppData (Join-Path ([string] $Info.home) 'whole-pc-person') -Work (Join-Path ([string] $Info.home) 'person-pc')
         $script:PersonBefore = Get-PersonState -Folders $Person
     }
     It 'the same version again, from another build, is refused in words; nothing changes' {
-        $run = Invoke-Msi -Arguments "/i `"$($V1Again.msi)`"$extra" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/i `"$($V1Again.msi)`""
         $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
         $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.same))
         Compare-Installed -Folder $Installed -Of $V1 | Should -BeNullOrEmpty
     }
     It 'twin: an update with Windows Installer''s own rule for file versions (REINSTALLMODE=omus) loses the library whose version went down' {
-        $run = Invoke-Msi -Arguments "/i `"$($V2.msi)`" REINSTALLMODE=omus$extra" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/i `"$($V2.msi)`" REINSTALLMODE=omus"
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         $different = Compare-Installed -Folder $Installed -Of $V2
         Write-Host "installer: with REINSTALLMODE=omus the updated folder differs from n+1's plan in: $($different -join '; ')"
         ($different -join "`n") | Should -Match 'lib/Versioned\.dll' -Because "without the setting the library is left out or stays the old one. $(Show-MsiLog $run)"
-        $gone = Invoke-Msi -Arguments "/x $($V2.product_code)" -AsUser:$user
+        $gone = Invoke-Msi -Arguments "/x $($V2.product_code)"
         $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
-        $back = Invoke-Msi -Arguments "/i `"$($V1.msi)`"$extra" -AsUser:$user
+        $back = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
         $back.exit | Should -Be 0 -Because (Show-MsiLog $back)
         Compare-Installed -Folder $Installed -Of $V1 | Should -BeNullOrEmpty
     }
     It 'version n+1 replaces n: the INSTALLED folder is n+1''s plan both ways, with the library whose own version went down' {
         [version] $High.version | Should -BeGreaterThan ([version] $Low.version)
-        $run = Invoke-Msi -Arguments "/i `"$($V2.msi)`"$extra" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/i `"$($V2.msi)`""
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         Compare-Installed -Folder $Installed -Of $V2 | Should -BeNullOrEmpty -Because (Show-MsiLog $run)
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeTrue
+        Test-Path -LiteralPath (Get-StartMenuEntry) | Should -BeTrue
     }
     It 'version n over n+1 is refused in words; n+1 stays whole' {
-        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`"$extra" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
         $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
         $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.older))
         Compare-Installed -Folder $Installed -Of $V2 | Should -BeNullOrEmpty
     }
-    It 'beside the copy for the whole PC, an install for one person is refused in words' -Skip:$user {
-        $run = Invoke-Msi -Arguments "/i `"$($V1Again.msi)`"" -AsUser
-        $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
-        $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.whole_pc)) -Because (Show-MsiLog $run)
-    }
-    # For the Windows user who is no administrator this test is the file's last Describe: what it leaves there, that
-    # user can't remove (UNRESOLVED, said there).
-    It 'an update that fails half way (n+2, after its files are written) leaves version n+1 whole, and Windows Installer knows nothing of n+2' -Skip:$user {
-        $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`"$extra" -AsUser:$user
+    It 'an update that fails half way (n+2, after its files are written) leaves version n+1 whole, and Windows Installer knows nothing of n+2' {
+        $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`""
         Show-MsiLog $run -Print
         $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
         $run.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails' -Because 'the step that fails was reached: the files of n+2 were written before it'
         $run.log | Should -Match 'Doing action: RemoveExistingProducts' -Because 'the old version was being removed inside the update that failed'
         Compare-Installed -Folder $Installed -Of $V2 | Should -BeNullOrEmpty
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeTrue
-        $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)" -AsUser:$user
+        Test-Path -LiteralPath (Get-StartMenuEntry) | Should -BeTrue
+        $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)"
         Show-MsiLog $after -Print
         if ($after.exit -ne 1605) { Show-MsiLogEnd $run; Show-MsiProducts }
         $after.exit | Should -Be 1605 -Because "1605 is Windows Installer's 'this product is not installed': n+2 was rolled back whole. $(Show-MsiLog $after)"
     }
     It 'uninstall removes the program and nothing of the person''s: settings and log, tools, the Azure sign-in''s folder, the values file and the state folder are byte for byte the same' {
-        $run = Invoke-Msi -Arguments "/x $($V2.product_code)" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/x $($V2.product_code)"
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         Test-Path -LiteralPath $Installed | Should -BeFalse -Because 'nothing of ours is left under Programs'
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Installed) | Should -BeFalse
+        Test-Path -LiteralPath (Get-StartMenuEntry) | Should -BeFalse
         Get-PersonState -Folders $Person | Should -BeExactly $PersonBefore
     }
 }
 
-Describe 'while Stamp runs, the installer refuses and changes nothing (small MSIs, for one person, under this account)' {
+Describe 'while Stamp runs, the installer refuses and changes nothing (small MSIs)' {
     BeforeAll {
         Wait-Mark -There $false
         function Assert-Refused {
@@ -543,12 +570,12 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
         $held = Enter-StampRunning
         try { $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`"" } finally { $held.Dispose() }
         Assert-Refused $run
-        Test-Path -LiteralPath (Join-Path ([string] $env:LOCALAPPDATA) 'Programs' ([string] $Rules.installer.folder)) | Should -BeFalse -Because 'nothing was installed'
+        Test-Path -LiteralPath (Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder)) | Should -BeFalse -Because 'nothing was installed'
         Wait-Mark -There $false
         $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         $script:Mine = $run.folder
-        $Mine | Should -Be (Join-Path ([string] $env:LOCALAPPDATA) 'Programs' ([string] $Rules.installer.folder))
+        $Mine | Should -Be (Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder))
         Compare-Installed -Folder $Mine -Of $V1 | Should -BeNullOrEmpty
     }
     It 'the mark is held: <what> is refused, and version n stays whole' -ForEach @(
@@ -755,44 +782,27 @@ Describe 'while Stamp runs, the installer refuses and changes nothing (small MSI
         $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
         Test-Path -LiteralPath $Mine | Should -BeFalse
     }
-    It 'an update that fails half way, for one person under this account, leaves n+1 whole and removable, and Windows Installer knows nothing of n+2' {
-        $first = Invoke-Msi -Arguments "/i `"$($V2.msi)`""
-        $first.exit | Should -Be 0 -Because (Show-MsiLog $first)
-        $run = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`""
-        $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
-        $run.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails'
-        Compare-Installed -Folder $Mine -Of $V2 | Should -BeNullOrEmpty
-        $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)"
-        if ($after.exit -ne 1605) { Show-MsiLog $run -Print; Show-MsiLogEnd $run; Show-MsiProducts }
-        $after.exit | Should -Be 1605 -Because "n+2 was rolled back whole. $(Show-MsiLog $after)"
-        $gone = Invoke-Msi -Arguments "/x $($V2.product_code)"
-        $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
-        Test-Path -LiteralPath $Mine | Should -BeFalse
-    }
 }
 
-Describe 'the whole MSI, with the real folder, is installed, started and removed: <kind>' -ForEach @(
-    @{ kind = 'for one person, a Windows user who is no administrator'; user = $true; extra = '' }
-    @{ kind = 'for the whole PC'; user = $false; extra = ' MSIINSTALLPERUSER=""' }
-) {
+Describe 'the whole MSI, with the real folder, is installed by an administrator, used by somebody who is none, and removed' {
     BeforeAll { Wait-Mark -There $false }
     It 'it installs, and the INSTALLED folder is the plan: every file byte for byte, and nothing else' {
-        $run = Invoke-Msi -Arguments "/i `"$([string] $Info.msi)`"$extra" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/i `"$([string] $Info.msi)`""
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         $script:Whole = $run.folder
-        if ($user) { $Whole | Should -Match ([regex]::Escape("\$([string] $Info.user)\AppData\Local\Programs\")) } else { $Whole | Should -Be (Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder)) }
+        $Whole | Should -Be (Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder))
         @(Compare-StampFolder -Folder $Whole -Plan $Plan -Zip ([string] $Info.zip) -Version ([string] $Info.version) -Commit ([string] $Info.commit)) | Should -BeNullOrEmpty
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Whole) | Should -BeTrue
+        Test-Path -LiteralPath (Get-StartMenuEntry) | Should -BeTrue
         $script:WholeBefore = Get-StampFolderState -Folder $Whole
     }
-    It 'Stamp starts from the installed copy, with the installed PowerShell; while it runs an uninstall is refused; it ends, and the folder is as it was installed' {
-        $s = Start-Server -From $Whole -AsUser:$user
+    It 'Stamp starts from the installed copy for a Windows user who is no administrator, with the installed PowerShell; while it runs an administrator''s uninstall is refused; it ends, and the folder is as it was installed' {
+        $s = Start-Server -From $Whole -AsUser
         try {
             (Get-Process -Id $s.Process.Id).Path | Should -Be (Join-Path $Whole ([string] $Rules.parts.powershell) ([string] $Rules.powershell.program))
             $state = Wait-ServerState -Server $s -State 'sign_in_first', 'nothing_built', 'problem'
             [string] $state.banner | Should -BeExactly ([string] $Ui.practice.banner)
             [string] $state.version | Should -Match ([regex]::Escape([string] $Info.version)) -Because 'the page names the build file''s version'
-            $run = Invoke-Msi -Arguments "/x $([string] $Info.product_code)" -AsUser:$user
+            $run = Invoke-Msi -Arguments "/x $([string] $Info.product_code)"
             $run.exit | Should -Be 1603 -Because (Show-MsiLog $run)
             $run.log | Should -Match ([regex]::Escape([string] $Rules.installer.words.running))
             $s.Process.HasExited | Should -BeFalse -Because 'Stamp is never ended by the installer'
@@ -801,58 +811,10 @@ Describe 'the whole MSI, with the real folder, is installed, started and removed
         Wait-Mark -There $false
         @(Compare-StampFolderState -Before $WholeBefore -Now (Get-StampFolderState -Folder $Whole)) | Should -BeNullOrEmpty -Because 'the program never writes into its own folder (R5b)'
     }
-    It 'the copy for the whole PC says at its start that this person has a copy of their own (twin: without one it says nothing)' -Skip:$user {
-        $key = 'HKCU:\' + [string] $Rules.installer.registry.key
-        $data = Join-Path ([string] $Info.home) 'app-own'
-        foreach ($own in $false, $true) {
-            if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
-            $null = New-Item -ItemType Directory -Path $data -Force
-            if ($own) { $null = New-Item -Path $key -Force; Set-ItemProperty -LiteralPath $key -Name ([string] $Rules.installer.registry.name) -Value 'C:\Users\somebody\AppData\Local\Programs\Stamp\' }
-            $app = Start-Program -File (Join-Path $Whole ([string] $Rules.app.program)) -Environment @{ STAMP_APP_DATA = $data }
-            try {
-                $until = [datetime]::UtcNow.AddSeconds(120); $log = ''
-                while ($log -notmatch $(if ($own) { 'own copy: said' } else { 'window shown' }) -and [datetime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500; $log = if (Test-Path -LiteralPath (Join-Path $data 'app.log')) { Get-Content -LiteralPath (Join-Path $data 'app.log') -Raw } else { '' } }
-                if ($own) { $log | Should -Match 'own copy: said' } else { $log | Should -Match 'window shown'; $log | Should -Not -Match 'own copy' }
-            } finally { $app.Kill($true); $null = $app.WaitForExit(30000); if ($own) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue } }
-        }
-        Wait-Mark -There $false
-    }
     It 'it is removed: nothing of ours is left under Programs or in the Start menu' {
-        $run = Invoke-Msi -Arguments "/x $([string] $Info.product_code)" -AsUser:$user
+        $run = Invoke-Msi -Arguments "/x $([string] $Info.product_code)"
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
         Test-Path -LiteralPath $Whole | Should -BeFalse
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Whole) | Should -BeFalse
-    }
-}
-
-Describe 'an update that fails half way, for one person, a Windows user who is no administrator (the last tests: that user can''t remove what they leave)' {
-    BeforeAll { Wait-Mark -There $false }
-    It 'the files of version n+1 are whole after it, both ways, with the Start menu entry' {
-        $first = Invoke-Msi -Arguments "/i `"$($V2.msi)`"" -AsUser
-        $first.exit | Should -Be 0 -Because (Show-MsiLog $first)
-        $script:Left = $first.folder
-        $script:Failed = Invoke-Msi -Arguments "/i `"$($V3Fails.msi)`"" -AsUser
-        $Failed.exit | Should -Be 1603 -Because (Show-MsiLog $Failed)
-        $Failed.log | Should -Match 'CustomActionSchedule\(Action=StampTestFails' -Because 'the step that fails was reached: the files of n+2 were written before it'
-        $Failed.log | Should -Match 'Doing action: RemoveExistingProducts' -Because 'the old version was being removed inside the update that failed'
-        Compare-Installed -Folder $Left -Of $V2 | Should -BeNullOrEmpty
-        Test-Path -LiteralPath (Get-StartMenuEntry -Folder $Left) | Should -BeTrue
-    }
-    It 'UNRESOLVED when it is not passed: Windows Installer knows nothing of n+2 after it, and n+1 can be removed' {
-        # Seen on CI's Windows machine in every run (requests 2 to 6): the install of a person who is no administrator
-        # runs without elevation (the script's header says ScriptAttributes=0; for the whole PC and for an
-        # administrator's own install it says 1), and the rollback of such an install is refused every row of Windows
-        # Installer's own records, under HKLM and under the person's own hive (error 5, "Error in rollback skipped").
-        # The files are put back; the records are not: n+2 counts as installed and can't be removed, n+1 can't be
-        # removed either. The same happens whether the step that fails is a script or a program. For the whole PC, and
-        # for one person under an administrator's account, the same update is rolled back whole (tests above).
-        # This test says so in the run's output and is counted as inconclusive, not as passed: it is for the owner.
-        $after = Invoke-Msi -Arguments "/x $($V3Fails.product_code)" -AsUser
-        $gone = Invoke-Msi -Arguments "/x $($V2.product_code)" -AsUser
-        $refused = @([regex]::Matches([string] $Failed.log, 'Error in rollback skipped')).Count
-        Write-Host "installer: UNRESOLVED check: after the failed update of a person who is no administrator, removing n+2 ended with $($after.exit) (1605 = not installed, is right) and removing n+1 with $($gone.exit) (0 is right); the rollback skipped $refused rows it was refused"
-        if ($after.exit -eq 1605 -and $gone.exit -eq 0) { Test-Path -LiteralPath $Left | Should -BeFalse; return }
-        Show-MsiLog $after -Print
-        Set-ItResult -Inconclusive -Because "UNRESOLVED: after a failed update for a person who is no administrator, Windows Installer's records are wrong: removing n+2 ended with $($after.exit), removing n+1 with $($gone.exit); the rollback skipped $refused rows"
+        Test-Path -LiteralPath (Get-StartMenuEntry) | Should -BeFalse
     }
 }

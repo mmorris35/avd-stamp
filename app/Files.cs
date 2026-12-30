@@ -253,7 +253,7 @@ internal sealed class Look
         (second == null ? "" : $"second={Hex(second.BackColor)}/{Hex(second.ForeColor)} ") + $"highcontrast={Plain}";
 }
 
-/// <summary>data/folder.json of the stamp this app ships: the running mark's name and the installer's registry value.</summary>
+/// <summary>data/folder.json of the stamp this app ships: the running mark's name and the words that belong to it.</summary>
 internal static class FolderData
 {
     public static JsonElement? Load()
@@ -286,7 +286,14 @@ internal static class FolderData
 /// </summary>
 internal static class RunningMark
 {
-    public static string Title() => FolderData.Text(FolderData.Load(), "installer", "product");
+    // Said when data/folder.json itself can't be read, so that no window comes up empty.
+    private const string NoData = "Stamp can't read its own file stamp\\data\\folder.json, so nothing was started. Install Stamp again.";
+
+    public static string Title()
+    {
+        var title = FolderData.Text(FolderData.Load(), "installer", "product");
+        return title.Length > 0 ? title : "Stamp";
+    }
 
     public static Mutex? Enter(out string refused)
     {
@@ -313,32 +320,8 @@ internal static class RunningMark
             }
             catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException) { why = e.GetType().Name; }
         }
-        refused = FolderData.Text(data, "running", "refused").Replace("{error}", why);
+        var words = FolderData.Text(data, "running", "refused");
+        refused = words.Length > 0 ? words.Replace("{error}", why) : NoData;
         return null;
-    }
-}
-
-/// <summary>
-/// Is this the copy for the whole PC, and has the person who started it a copy of their own as well? The MSI writes one
-/// registry value (data/folder.json installer.registry): under HKLM for the whole PC, under HKCU for one person.
-/// </summary>
-internal static class OwnCopy
-{
-    public static bool There()
-    {
-        try
-        {
-            var data = FolderData.Load();
-            var key = FolderData.Text(data, "installer", "registry", "key");
-            var name = FolderData.Text(data, "installer", "registry", "name");
-            if (key.Length == 0 || name.Length == 0) { return false; }
-            using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(key);
-            using var person = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(key);
-            var whole = machine?.GetValue(name) as string ?? "";
-            var own = person?.GetValue(name) as string ?? "";
-            static string Plain(string p) => p.TrimEnd('\\', '/');
-            return whole.Length > 0 && own.Length > 0 && string.Equals(Plain(whole), Plain(AppPaths.ExeDir), StringComparison.OrdinalIgnoreCase) && !string.Equals(Plain(own), Plain(whole), StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
     }
 }

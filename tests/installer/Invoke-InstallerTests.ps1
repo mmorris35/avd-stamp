@@ -10,7 +10,7 @@
   3. makes a Windows user who is no administrator, with a folder of their own;
   4. runs tests/installer/Installer.Tests.ps1: the MSI's tables; an administrative install held against the plan; small
      MSIs from the same function for update, downgrade, the same version twice, a failed update and the check for a
-     running Stamp; the whole MSI installed, started and removed, for one person and for the whole PC;
+     running Stamp; the whole MSI installed for the whole PC, used by that user, and removed;
   5. takes everything away again: what is still installed, the user, the folders.
   While it runs, Windows Installer is allowed for a user who is no administrator (the policy DisableMSI, which a Windows
   Server has at "managed programs only" and a Windows 11 PC has not); it is put back at the end.

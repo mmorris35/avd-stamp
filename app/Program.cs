@@ -48,13 +48,6 @@ internal static class Program
             Log.Write("the words could not be read: " + e.GetType().Name);
             return 3;
         }
-        // The copy for the whole PC, started by a person who still has a copy of their own from before: Windows Installer
-        // does not see across the two kinds, so the program says it, once at each start, in data's words.
-        if (OwnCopy.There())
-        {
-            Log.Write("own copy: said");
-            MessageBox.Show(words.Text("shell", "own_copy"), StampBuild.Title(words), MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
         using var form = new MainForm(words, Settings.Load());
         var wait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => form.FromAnyThread(form.ShowAgain), null, Timeout.Infinite, false);
         Application.Run(form);
