@@ -184,8 +184,9 @@ function Invoke-StampSigning {
     foreach ($f in $Files) {
         $with = @{ LiteralPath = $f; Certificate = $found[0]; HashAlgorithm = [string] $Rules.hash; IncludeChain = 'NotRoot' }
         if ([string] $Rules.timestamp) { $with['TimestampServer'] = [string] $Rules.timestamp }
-        $null = Set-AuthenticodeSignature @with
-        if (-not (Test-StampSigned -Path $f -Certificate $Certificate)) { throw (New-Refusal 'signing-not-valid' "refused: signing-not-valid: $(Split-Path -Leaf $f) was signed, and this machine does not read a valid signature of that certificate from it. Nothing was made from it") }
+        $why = ''
+        try { $null = Set-AuthenticodeSignature @with; $good = Test-StampSigned -Path $f -Certificate $Certificate } catch { $good = $false; $why = " ($($_.Exception.GetType().Name))" }
+        if (-not $good) { throw (New-Refusal 'signing-not-valid' "refused: signing-not-valid: $(Split-Path -Leaf $f) was to be signed, and this machine does not read a valid signature of that certificate from it$why. Nothing was made from it") }
     }
     return $true
 }
