@@ -246,12 +246,16 @@ Describe 'the files of a release and SHA256SUMS' {
         Set-Content -LiteralPath (Join-Path $folder 'Stamp.exe') -Value 'program'
         $msi = Join-Path $TestDrive 'Stamp-1.2.3-UNSIGNED.msi'; Set-Content -LiteralPath $msi -Value 'msi'
         $to = Join-Path $TestDrive 'kept'
-        Save-StampReleaseFiles -Msi $msi -Folder $folder -Version '1.2.3' -To $to
+        $sha = Get-FileSha256 -Path $msi
+        Save-StampReleaseFiles -Msi $msi -Sha256 $sha -Folder $folder -Version '1.2.3' -To $to
         @(Get-ChildItem -LiteralPath $to | Sort-Object Name | ForEach-Object Name) | Should -Be @('Stamp-1.2.3-contents.json', 'Stamp-1.2.3-UNSIGNED.msi')
         (Get-FileSha256 -Path (Join-Path $to 'Stamp-1.2.3-UNSIGNED.msi')) | Should -Be (Get-FileSha256 -Path $msi)
         (Get-FileSha256 -Path (Join-Path $to 'Stamp-1.2.3-contents.json')) | Should -Be (Get-FileSha256 -Path (Join-Path $licences ([string] $Rules.licences.contents)))
-        Get-RefusalReason { Save-StampReleaseFiles -Msi $msi -Folder $folder -Version '1.2.3' -To $to } | Should -Be 'folder-not-empty' -Because 'nothing is written over'
-        Get-RefusalReason { Save-StampReleaseFiles -Msi $msi -Folder (Join-Path $TestDrive 'nowhere') -Version '1.2.3' -To (Join-Path $TestDrive 'kept-2') } | Should -Be 'folder-file-missing'
+        Get-RefusalReason { Save-StampReleaseFiles -Msi $msi -Sha256 $sha -Folder $folder -Version '1.2.3' -To $to } | Should -Be 'folder-not-empty' -Because 'nothing is written over'
+        Get-RefusalReason { Save-StampReleaseFiles -Msi $msi -Sha256 $sha -Folder (Join-Path $TestDrive 'nowhere') -Version '1.2.3' -To (Join-Path $TestDrive 'kept-2') } | Should -Be 'folder-file-missing'
+        Add-Content -LiteralPath $msi -Value 'one line more'
+        Get-RefusalReason { Save-StampReleaseFiles -Msi $msi -Sha256 $sha -Folder $folder -Version '1.2.3' -To (Join-Path $TestDrive 'kept-3') } | Should -Be 'release-msi-changed' -Because 'it is not the MSI that was built any more'
+        Test-Path -LiteralPath (Join-Path $TestDrive 'kept-3') | Should -BeFalse
     }
     It 'SHA256SUMS names every other file with its sha256, by name, as sha256sum reads it' {
         $dir = New-ReleaseFolder

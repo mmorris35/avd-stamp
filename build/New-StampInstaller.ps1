@@ -44,7 +44,7 @@ try {
     $msi = Join-Path $Out (Get-StampInstallerName -Version $version -Signed $signed)
     $made = New-StampInstallerFromPlan -Plan $plan -Folder ([string] $info.out) -Zip ([string] $info.zip) -Version $version -Commit ([string] $info.commit) -Repo ([string] $info.source) -Wix $wix -Work $Work -Out $msi -Signed $signed
     # The signing step's second half: the MSI itself, after it is made and its folder compared, before its sha256 is taken.
-    $on = Invoke-StampSigning -Files @([string] $made.msi) -Certificate $Certificate
+    try { $on = Invoke-StampSigning -Files @([string] $made.msi) -Certificate $Certificate } catch { Remove-Item -LiteralPath ([string] $made.msi) -Force; throw }
     if (($on -or $signed) -and -not ($signed -and (Test-StampSigned -Path ([string] $made.msi)))) {
         Remove-Item -LiteralPath ([string] $made.msi) -Force
         throw (New-Refusal 'signing-not-valid' 'refused: signing-not-valid: the program or the MSI carries no signature that this machine reads as valid, and the other one does, or signing is switched on. The MSI was deleted')

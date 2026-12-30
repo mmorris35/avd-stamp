@@ -148,10 +148,12 @@ function Publish-StampFolderApp {
 function Test-StampSigned {
     # Whether a file carries a signature that THIS machine reads as valid: read from the file, never taken from a switch.
     # Only Windows can read one (https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature);
-    # anywhere else the answer is no.
-    param([Parameter(Mandatory)][string] $Path)
+    # anywhere else the answer is no. -Certificate: and the signature is that certificate's, by its thumbprint.
+    param([Parameter(Mandatory)][string] $Path, [string] $Certificate)
     if (-not $IsWindows -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    return ([string] (Get-AuthenticodeSignature -LiteralPath $Path).Status -ceq 'Valid')
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ([string] $signature.Status -cne 'Valid') { return $false }
+    return (-not $Certificate -or [string] $signature.SignerCertificate.Thumbprint -ieq $Certificate)
 }
 
 function Get-StampSigningFiles {
@@ -168,8 +170,8 @@ function Invoke-StampSigning {
     # made). data/folder.json signing.on is the one switch, and it says off: then nothing is done and the answer is
     # $false. On: -Certificate is the thumbprint of a code-signing certificate with its key in this account's or this
     # machine's certificate store; none given, or none found, is refused by name (signing-no-certificate), and so is a
-    # machine that is not Windows (signing-windows). It signs and returns $true; whether a file IS signed is read from the
-    # file afterwards (Test-StampSigned), and the caller refuses when it is not. No service, no key and no secret is named
+    # machine that is not Windows (signing-windows). It signs, reads EVERY file back, and refuses by name when one carries
+    # no valid signature of that certificate (signing-not-valid); then it returns $true. No service, no key and no secret is named
     # here: which one holds the key depends on the certificate, and that part is written when there is one.
     # https://learn.microsoft.com/powershell/module/microsoft.powershell.security/set-authenticodesignature
     param([Parameter(Mandatory)][string[]] $Files, [string] $Certificate, $Rules)
@@ -182,7 +184,9 @@ function Invoke-StampSigning {
     foreach ($f in $Files) {
         $with = @{ LiteralPath = $f; Certificate = $found[0]; HashAlgorithm = [string] $Rules.hash; IncludeChain = 'NotRoot' }
         if ([string] $Rules.timestamp) { $with['TimestampServer'] = [string] $Rules.timestamp }
-        $null = Set-AuthenticodeSignature @with
+        $why = ''
+        try { $null = Set-AuthenticodeSignature @with; $good = Test-StampSigned -Path $f -Certificate $Certificate } catch { $good = $false; $why = " ($($_.Exception.GetType().Name))" }
+        if (-not $good) { throw (New-Refusal 'signing-not-valid' "refused: signing-not-valid: $(Split-Path -Leaf $f) was to be signed, and this machine does not read a valid signature of that certificate from it$why. Nothing was made from it") }
     }
     return $true
 }
