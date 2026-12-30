@@ -141,7 +141,7 @@
     "sums": "SHA256SUMS",
     "contents": "Stamp-{version}-contents.json",
     "title": "Stamp {version}",
-    "words": "A draft, made by the release workflow from the tag. Before a person publishes it: docs/release-checklist.md. SHA256SUMS shows a damaged file, not a replaced one; the build attestation says which workflow run made the files."
+    "words": "Made by the release workflow from the tag, as a draft; a person publishes it. SHA256SUMS shows a damaged file, not a replaced one; the build attestation says which workflow run made the files."
   },
   "powershell": {
     "comment": "PowerShell as its maker ships it: the portable ZIP for 64-bit Windows, fetched by the build from address, refused unless it has this size and sha256, and unpacked as it is. Its files are compared with the entries of that ZIP, name for name and byte for byte. Checked on 2026-12-26 against the release's own hashes.sha256 and the digest GitHub shows for the file. 7.6 is the long-term line (on .NET 10, as the app). A newer patch is a new row here: its security fixes are ours to ship.",

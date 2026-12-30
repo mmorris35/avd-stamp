@@ -364,7 +364,7 @@ Describe 'the draft (Find-StampRelease, New-StampReleaseDraft): the real transpo
 Describe 'the workflow file keeps its own rules (.github/workflows/release.yml)' {
     BeforeAll {
         $script:WorkflowPath = Join-Path $RepoRoot '.github' 'workflows' 'release.yml'
-        # Workflow files reach the repository by a way of their own; a tree without the file has no release workflow at all.
+        # A tree without the file is a fault, and every test below says so.
         $script:WorkflowLines = @(if (Test-Path -LiteralPath $WorkflowPath -PathType Leaf) { Get-Content -LiteralPath $WorkflowPath })
         function Get-WorkflowFaults {
             # One line for each rule the workflow's text breaks; none for a file that keeps them all. Comment lines do not count.
@@ -390,7 +390,7 @@ Describe 'the workflow file keeps its own rules (.github/workflows/release.yml)'
         }
     }
     It 'one job; its three rights and no other; no artifact and no cache; actions by commit; no credentials kept; the token in one step; nothing of GitHub''s in a script''s text; the draft before the attestation, and that one last' {
-        if ($WorkflowLines.Count -eq 0) { Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'; return }
+        $WorkflowLines.Count | Should -BeGreaterThan 0 -Because 'without .github/workflows/release.yml there is no release workflow, and that is a fault'
         @(Get-WorkflowFaults -Text $WorkflowLines) | Should -BeNullOrEmpty
     }
     It 'twin: the same file with <what> breaks a rule, and the rule is named' -ForEach @(
@@ -401,7 +401,7 @@ Describe 'the workflow file keeps its own rules (.github/workflows/release.yml)'
         @{ what = 'one more right'; find = '^      contents: write'; put = "      packages: write`n"; fault = 'not the three it needs' }
         @{ what = 'a second job'; find = '^    steps:'; put = "    runs-on: ubuntu-latest`n"; fault = 'not one job' }
     ) {
-        if ($WorkflowLines.Count -eq 0) { Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'; return }
+        $WorkflowLines.Count | Should -BeGreaterThan 0 -Because 'without .github/workflows/release.yml there is no release workflow, and that is a fault'
         $at = @(0..($WorkflowLines.Count - 1) | Where-Object { $WorkflowLines[$_] -match $find })[0]
         $at | Should -Not -BeNullOrEmpty -Because "the twin puts its line before the one that matches $find"
         $changed = @($WorkflowLines[0..($at - 1)]) + @($put.TrimEnd("`n")) + @($WorkflowLines[$at..($WorkflowLines.Count - 1)])
@@ -412,7 +412,7 @@ Describe 'the workflow file keeps its own rules (.github/workflows/release.yml)'
         @{ what = 'with the attestation on every run'; drop = "if: steps\.plan\.outputs\.publish == 'true'"; fault = 'not both bound to a tag' }
         @{ what = 'without the draft step''s name and call'; drop = 'The draft \(|-Step draft'; fault = 'the last two steps are not the draft' }
     ) {
-        if ($WorkflowLines.Count -eq 0) { Write-Host 'release: this tree holds no .github/workflows/release.yml, so there is no workflow file to read'; return }
+        $WorkflowLines.Count | Should -BeGreaterThan 0 -Because 'without .github/workflows/release.yml there is no release workflow, and that is a fault'
         $changed = @($WorkflowLines | Where-Object { $_ -notmatch $drop })
         $changed.Count | Should -BeLessThan $WorkflowLines.Count
         (@(Get-WorkflowFaults -Text $changed) -join ' | ') | Should -Match ([regex]::Escape($fault))

@@ -118,13 +118,6 @@ try {
         if (Test-Path -LiteralPath $root) { Write-Host "installer: $root could not be deleted whole (a program still holds a file)" }
     }
 }
-# The release's own tests (tests/release) are a step of their own in the CI job "installer" when the workflow has it;
-# until then they run from here, by the same one script.
-if (-not (Get-Content -LiteralPath (Join-Path $repo '.github' 'workflows' 'ci.yml') -Raw).Contains('tests/release/Invoke-ReleaseTests.ps1')) {
-    Write-Host 'installer: the workflow has no step for tests/release yet; the release''s tests run from here'
-    & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'release' 'Invoke-ReleaseTests.ps1')
-    if ($LASTEXITCODE -ne 0) { $faults.Add('the release''s tests (tests/release/Invoke-ReleaseTests.ps1)') }
-}
 foreach ($f in $faults) { Write-Host "installer: FAULT: $f" }
 if ($faults.Count -gt 0) { exit 1 }
 Write-Host 'installer: all good'
