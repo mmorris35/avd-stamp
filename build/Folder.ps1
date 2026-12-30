@@ -1,7 +1,8 @@
 # The folder the installer holds (data/folder.json): what goes into it, from where, and whether a finished folder is
 # exactly that. ONE plan (Get-StampFolderPlan) for both: build/New-StampFolder.ps1 lays the folder out from it, and
 # Compare-StampFolder holds a folder against it both ways, byte for byte. The MSI around such a folder is made by
-# build/Installer.ps1, from the same plan. Nothing here signs anything.
+# build/Installer.ps1, from the same plan. Signing (Invoke-StampSigning) is switched off in data; the step stands before
+# the plan, so that the plan carries the bytes it signed.
 # Needs lib/Common.ps1 and lib/clients/Tools.ps1 loaded (the archive's unpacking with its look at every path, the sha256).
 Set-StrictMode -Version Latest
 
@@ -59,19 +60,131 @@ function Save-StampFolderPowerShell {
     return $zip
 }
 
+function Get-StampFolderRuntimeArgument {
+    # The one argument that names the .NET runtime for restore and for publish: data's property with data's version.
+    $rules = (Get-StampData 'folder').app.runtime
+    return "-p:$([string] $rules.property)=$([string] $rules.version)"
+}
+
+function Assert-StampFolderRuntime {
+    # Holds what dotnet restore fetched for the app against data/folder.json app.runtime, BEFORE anything is compiled or
+    # published. -Assets is the project.assets.json restore wrote: its downloadDependencies are the packages the SDK
+    # fetched beside the lock file's (the runtime, the Windows Desktop runtime, the app host, and on a machine whose SDK
+    # does not bring them, the two packs the compiler reads). Every one of them needs a row with its version and the
+    # sha256 of its .nupkg as it lies in NuGet's folder, or stands in compiler_only; one without either is refused, and so
+    # is another version and another sum. A row that restore did not fetch is refused too, unless the row says why a
+    # restore may go without it (not_fetched). Returns one line for each row. Refusals: folder-runtime-no-row,
+    # folder-runtime-version, folder-runtime-missing, folder-runtime-sha256.
+    # https://learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders (the .nupkg is kept)
+    param([Parameter(Mandatory)][string] $Assets, [Parameter(Mandatory)][string] $Packages, $Rules)
+    if ($null -eq $Rules) { $Rules = (Get-StampData 'folder').app.runtime }
+    $restored = Read-JsonFile $Assets
+    $fetched = [ordered]@{}
+    foreach ($framework in @($restored.project.frameworks.Values)) {
+        if (-not $framework.Contains('downloadDependencies')) { continue }
+        foreach ($d in @($framework.downloadDependencies)) {
+            $name = [string] $d.name
+            $version = ([string] $d.version).Trim('[', ']', ' ').Split(',')[0].Trim()
+            if ($fetched.Contains($name) -and [string] $fetched[$name] -cne $version) { throw (New-Refusal 'folder-runtime-version' "refused: folder-runtime-version: restore fetched $name in two versions, $($fetched[$name]) and $version") }
+            $fetched[$name] = $version
+        }
+    }
+    $rows = @($Rules.packages)
+    foreach ($name in @($fetched.Keys)) {
+        if (@($Rules.compiler_only) -ccontains $name) { continue }
+        $row = @($rows | Where-Object { [string] $_.name -ceq $name })
+        if ($row.Count -ne 1) { throw (New-Refusal 'folder-runtime-no-row' "refused: folder-runtime-no-row: restore fetched the package $name $($fetched[$name]), and data/folder.json app.runtime has no row for it. Nothing was published. A package that puts a byte into the folder gets a row with its version and sha256") }
+        if ([string] $row[0].version -cne [string] $fetched[$name]) { throw (New-Refusal 'folder-runtime-version' "refused: folder-runtime-version: restore fetched $name $($fetched[$name]), and data/folder.json app.runtime says $($row[0].version). Nothing was published") }
+    }
+    foreach ($row in $rows) {
+        $name = [string] $row.name; $version = [string] $row.version
+        if (-not $fetched.Contains($name)) {
+            if ($row.Contains('not_fetched') -and [string] $row.not_fetched) { "not fetched here: $name $version ($([string] $row.not_fetched))"; continue }
+            throw (New-Refusal 'folder-runtime-missing' "refused: folder-runtime-missing: restore did not fetch $name $version, which data/folder.json app.runtime names. Nothing was published")
+        }
+        $lower = $name.ToLowerInvariant()
+        $nupkg = Join-Path $Packages $lower $version "$lower.$version.nupkg"
+        if (-not (Test-Path -LiteralPath $nupkg -PathType Leaf)) { throw (New-Refusal 'folder-runtime-missing' "refused: folder-runtime-missing: the package file of $name $version is not in $Packages. Nothing was published") }
+        $sha = Get-FileSha256 -Path $nupkg
+        if ($sha -cne [string] $row.sha256) { throw (New-Refusal 'folder-runtime-sha256' "refused: folder-runtime-sha256: the package $name $version has sha256 $sha, not the $($row.sha256) of data/folder.json. Nothing was published") }
+        "held: $name $version sha256 $sha"
+    }
+}
+
 function Publish-StampFolderApp {
-    # dotnet publish of the app, self-contained, warnings as errors, never the twin, into a folder under -Work; nothing is
-    # written into app/. Returns the folder dotnet publish wrote.
-    param([Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Work)
-    $rules = (Get-StampData 'folder').app
+    # The app, self-contained, warnings as errors, never the twin, into a folder under -Work; nothing is written into
+    # app/. Three steps, in this order: dotnet restore with the runtime's version from data (app.runtime); the packages
+    # restore fetched held against data (Assert-StampFolderRuntime), before a byte of them is used; dotnet publish
+    # --no-restore with the same version. Then the published app must name that version itself. Returns the folder dotnet
+    # publish wrote. https://learn.microsoft.com/dotnet/core/project-sdk/msbuild-props#runtimeframeworkversion
+    param([Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Work, [string] $Packages)
+    $all = Get-StampData 'folder'
+    $rules = $all.app
     $project = Join-Path $Repo ([string] $rules.project)
     $out = Join-Path $Work 'published'
     if (Test-Path -LiteralPath $out) { throw (New-Refusal 'folder-not-empty' "refused: folder-not-empty: $out is there already") }
-    $arguments = @('publish', $project) + @($rules.arguments | ForEach-Object { [string] $_ }) + @('--artifacts-path', (Join-Path $Work 'artifacts'), '-o', $out)
+    $artifacts = Join-Path $Work 'artifacts'
+    $runtime = Get-StampFolderRuntimeArgument
     Push-Location -LiteralPath (Split-Path -Parent $project)   # app/global.json names the SDK
-    try { $text = (& dotnet @arguments 2>&1 | Out-String); $code = $LASTEXITCODE } finally { Pop-Location }
+    try {
+        $arguments = @('restore', $project) + @($rules.restore_arguments | ForEach-Object { [string] $_ }) + @($runtime, '--artifacts-path', $artifacts)
+        $text = (& dotnet @arguments 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) { throw "dotnet restore ended with $LASTEXITCODE`n$text" }
+        if (-not $Packages) { $Packages = Get-StampFolderPackages }
+        $assets = @(Get-ChildItem -LiteralPath (Join-Path $artifacts 'obj') -Recurse -File -Filter 'project.assets.json')
+        if ($assets.Count -ne 1) { throw "dotnet restore wrote $($assets.Count) project.assets.json under $artifacts, not one" }
+        foreach ($line in @(Assert-StampFolderRuntime -Assets $assets[0].FullName -Packages $Packages)) { [Console]::Error.WriteLine("runtime: $line") }
+        $arguments = @('publish', $project, '--no-restore') + @($rules.arguments | ForEach-Object { [string] $_ }) + @($runtime, '--artifacts-path', $artifacts, '-o', $out)
+        $text = (& dotnet @arguments 2>&1 | Out-String); $code = $LASTEXITCODE
+    } finally { Pop-Location }
     if ($code -ne 0) { throw "dotnet publish ended with $code`n$text" }
+    $config = Read-JsonFile (Join-Path $out ([string] $all.licences.runtime_config))
+    foreach ($f in @($config.runtimeOptions.includedFrameworks)) {
+        if ([string] $f.version -cne [string] $rules.runtime.version) { throw (New-Refusal 'folder-runtime-version' "refused: folder-runtime-version: the published app names $($f.name) $($f.version), and data/folder.json app.runtime says $($rules.runtime.version)") }
+    }
     return $out
+}
+
+function Test-StampSigned {
+    # Whether a file carries a signature that THIS machine reads as valid: read from the file, never taken from a switch.
+    # Only Windows can read one (https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature);
+    # anywhere else the answer is no.
+    param([Parameter(Mandatory)][string] $Path)
+    if (-not $IsWindows -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    return ([string] (Get-AuthenticodeSignature -LiteralPath $Path).Status -ceq 'Valid')
+}
+
+function Get-StampSigningFiles {
+    # What the first half of the signing step signs, as the copies under -Work that the plan is made from: the program
+    # and its library in what dotnet publish wrote, and our own scripts in the commit git wrote out.
+    param([Parameter(Mandatory)][string] $Source, [Parameter(Mandatory)][string] $Published)
+    $all = Get-StampData 'folder'
+    foreach ($n in [string] $all.app.program, [string] $all.app.program_library) { Join-Path $Published $n }
+    foreach ($n in @($all.stamp_files.files | Where-Object { [string] $_ -match [string] $all.signing.scripts })) { Join-Path $Source ([string] $n).Replace('/', [System.IO.Path]::DirectorySeparatorChar) }
+}
+
+function Invoke-StampSigning {
+    # The signing step, one function for both halves (the copies under -Work before the plan is made; the MSI after it is
+    # made). data/folder.json signing.on is the one switch, and it says off: then nothing is done and the answer is
+    # $false. On: -Certificate is the thumbprint of a code-signing certificate with its key in this account's or this
+    # machine's certificate store; none given, or none found, is refused by name (signing-no-certificate), and so is a
+    # machine that is not Windows (signing-windows). It signs and returns $true; whether a file IS signed is read from the
+    # file afterwards (Test-StampSigned), and the caller refuses when it is not. No service, no key and no secret is named
+    # here: which one holds the key depends on the certificate, and that part is written when there is one.
+    # https://learn.microsoft.com/powershell/module/microsoft.powershell.security/set-authenticodesignature
+    param([Parameter(Mandatory)][string[]] $Files, [string] $Certificate, $Rules)
+    if ($null -eq $Rules) { $Rules = (Get-StampData 'folder').signing }
+    if (-not ($Rules.on -is [bool] -and [bool] $Rules.on)) { return $false }
+    if (-not $Certificate) { throw (New-Refusal 'signing-no-certificate' 'refused: signing-no-certificate: signing is switched on in data/folder.json and the build was given no certificate. Nothing was signed and nothing was made') }
+    if (-not $IsWindows) { throw (New-Refusal 'signing-windows' 'refused: signing-windows: signing is switched on in data/folder.json, and only Windows can sign. Nothing was made') }
+    $found = @(Get-ChildItem -Path 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My' -CodeSigningCert -ErrorAction SilentlyContinue | Where-Object { [string] $_.Thumbprint -ieq $Certificate -and $_.HasPrivateKey })
+    if ($found.Count -lt 1) { throw (New-Refusal 'signing-no-certificate' 'refused: signing-no-certificate: this account and this machine hold no code-signing certificate with that thumbprint and its key. Nothing was signed and nothing was made') }
+    foreach ($f in $Files) {
+        $with = @{ LiteralPath = $f; Certificate = $found[0]; HashAlgorithm = [string] $Rules.hash; IncludeChain = 'NotRoot' }
+        if ([string] $Rules.timestamp) { $with['TimestampServer'] = [string] $Rules.timestamp }
+        $null = Set-AuthenticodeSignature @with
+    }
+    return $true
 }
 
 function Get-StampFolderPackages {
@@ -165,10 +278,10 @@ function Get-StampFolderLinks {
 }
 
 function Get-StampFolderBuildText {
-    # The build file's text: the version, the whole commit, and whether this build is signed. No build signs yet, so
-    # signed is always false here (data/folder.json build).
-    param([Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit)
-    return ([ordered]@{ schema_version = 1; version = $Version; commit = $Commit; signed = $false } | ConvertTo-Json)
+    # The build file's text: the version, the whole commit, and whether this build is signed. -Signed is what
+    # Test-StampSigned read from the program; the switch in data never makes it true (data/folder.json build, signing).
+    param([Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit, [bool] $Signed = $false)
+    return ([ordered]@{ schema_version = 1; version = $Version; commit = $Commit; signed = $Signed } | ConvertTo-Json)
 }
 
 function Get-StampFolderContentsText {
@@ -186,7 +299,7 @@ function New-StampFolderFromPlan {
     # Lays the plan out into an EMPTY folder. PowerShell first, whole, by the function that looks at every entry's path
     # before it writes one (lib/clients/Tools.ps1 Expand-StampToolArchive); then every other row; the list of contents
     # last, because it names the sha256 of each licence text as it lies in the folder.
-    param([Parameter(Mandatory)][string] $Out, [Parameter(Mandatory)] $Plan, [Parameter(Mandatory)][string] $Zip, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit)
+    param([Parameter(Mandatory)][string] $Out, [Parameter(Mandatory)] $Plan, [Parameter(Mandatory)][string] $Zip, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit, [bool] $Signed = $false)
     $rules = Get-StampData 'folder'
     if (@(Get-ChildItem -LiteralPath $Out -Force).Count -gt 0) { throw (New-Refusal 'folder-not-empty' "refused: folder-not-empty: $Out is not empty; the folder is laid out into an empty one") }
     $plain = [System.Text.UTF8Encoding]::new($false)
@@ -205,7 +318,7 @@ function New-StampFolderFromPlan {
                     [System.IO.File]::Copy([string] $row.source, $to, $false)
                 }
                 'zip' { if (-not (Test-Path -LiteralPath $to -PathType Leaf)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[[string] $row.source], $to, $false) } }
-                'build' { [System.IO.File]::WriteAllText($to, (Get-StampFolderBuildText -Version $Version -Commit $Commit), $plain) }
+                'build' { [System.IO.File]::WriteAllText($to, (Get-StampFolderBuildText -Version $Version -Commit $Commit -Signed $Signed), $plain) }
                 'contents' { $later = $to }
             }
         }
@@ -217,7 +330,7 @@ function Compare-StampFolder {
     # Holds a folder against the plan, both ways. Returns one line for each difference, none for a folder that is exactly
     # the plan: 'too many: <file>' (in the folder, not in the plan), 'too few: <file>' (in the plan, not in the folder),
     # 'differs: <file>' (not the bytes of its source), 'link: <path>'. Names are compared as they are spelt. Callers wrap in @().
-    param([Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)] $Plan, [Parameter(Mandatory)][string] $Zip, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit)
+    param([Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)] $Plan, [Parameter(Mandatory)][string] $Zip, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit, [bool] $Signed = $false)
     foreach ($l in @(Get-StampFolderLinks -Folder $Folder)) { "link: $l" }
     $found = Get-StampFolderFiles -Folder $Folder
     $want = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -235,7 +348,7 @@ function Compare-StampFolder {
             switch ([string] $row.from) {
                 'file' { $is = Get-FileSha256 -Path ([string] $row.source) }
                 'zip' { $stream = $entries[[string] $row.source].Open(); try { $is = [System.Convert]::ToHexString($sha.ComputeHash($stream)).ToLowerInvariant() } finally { $stream.Dispose() } }
-                'build' { $is = [System.Convert]::ToHexString($sha.ComputeHash([System.Text.UTF8Encoding]::new($false).GetBytes((Get-StampFolderBuildText -Version $Version -Commit $Commit)))).ToLowerInvariant() }
+                'build' { $is = [System.Convert]::ToHexString($sha.ComputeHash([System.Text.UTF8Encoding]::new($false).GetBytes((Get-StampFolderBuildText -Version $Version -Commit $Commit -Signed $Signed)))).ToLowerInvariant() }
                 'contents' { $later += , $to; $is = [string] $found[$to] }   # held against its own text below
             }
             if ($is -cne [string] $found[$to]) { "differs: $to" }

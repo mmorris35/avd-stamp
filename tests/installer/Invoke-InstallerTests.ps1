@@ -12,13 +12,16 @@
      MSIs from the same function for update, downgrade, the same version twice, a failed update and the check for a
      running Stamp; the whole MSI installed for the whole PC, used by that user, and removed;
   5. takes everything away again: what is still installed, the user, the folders.
+  -Keep <a folder that is not there, or is empty>: for a release (build/New-StampRelease.ps1). When every test has
+  passed, the MSI that was tested and the list of contents of its folder are copied there before the rest is taken away.
+  A test that is skipped, inconclusive or not run is a fault here, not only one that fails.
   While it runs, Windows Installer is allowed for a user who is no administrator (the policy DisableMSI, which a Windows
   Server has at "managed programs only" and a Windows 11 PC has not); it is put back at the end.
   No tenant, no sign-in. Nothing of the MSI or the folder leaves this machine.
   Exit codes: 0 all good, 1 a fault (named in the output).
 #>
 [CmdletBinding()]
-param()
+param([string] $Keep)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { Write-Host 'installer: these tests need Windows (WiX, a C compiler, Windows Installer); nothing was run here'; exit 0 }
@@ -27,6 +30,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 . (Join-Path $repo 'lib' 'clients' 'Tools.ps1')
 . (Join-Path $repo 'build' 'Folder.ps1')
 . (Join-Path $repo 'build' 'Installer.ps1')
+. (Join-Path $repo 'build' 'Release.ps1')
 $pwsh = (Get-Process -Id $PID).Path
 $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $root = Join-Path ([string] $env:SystemDrive + '\') "stamp-msi-$id"
@@ -80,8 +84,14 @@ try {
     $info | ConvertTo-Json | Set-Content -LiteralPath $infoFile
     $env:STAMP_INSTALLER_INFO = $infoFile
     $env:STAMP_INSTALLER_KEY = $word
-    & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'pester' 'Invoke-Tests.ps1') -SkipAnalyzer -ToolsDir (Join-Path $root 'psmodules') -Path (Join-Path $PSScriptRoot 'Installer.Tests.ps1')
+    & $pwsh -NoProfile -NonInteractive -File (Join-Path $repo 'tests' 'pester' 'Invoke-Tests.ps1') -SkipAnalyzer -ToolsDir (Join-Path $root 'psmodules') -NothingSkipped -Path (Join-Path $PSScriptRoot 'Installer.Tests.ps1')
     if ($LASTEXITCODE -ne 0) { $faults.Add('the installer''s tests (tests/installer/Installer.Tests.ps1)') }
+    # A release keeps the MSI these tests have just used, and the list of contents of the folder it was made from; after a
+    # fault nothing is kept.
+    if ($Keep -and $faults.Count -eq 0) {
+        Save-StampReleaseFiles -Msi ([string] $made.msi) -Folder $out -Version ([string] $info.version) -To $Keep
+        Write-Host "installer: kept for the release in ${Keep}: $(@(Get-ChildItem -LiteralPath $Keep -File | ForEach-Object Name) -join ', ')"
+    }
 } catch {
     $faults.Add([string] $_.Exception.Message)
 } finally {

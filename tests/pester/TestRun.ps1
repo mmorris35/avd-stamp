@@ -4,9 +4,19 @@ Set-StrictMode -Version Latest
 
 function Get-TestRunFaults {
     # The faults of a finished run as text lines; none is a good run. Callers wrap in @().
-    param([Parameter(Mandatory)] $Result, [Parameter(Mandatory)][int] $Files, [switch] $NothingSkipped)
+    # -NothingSkipped: a test that was skipped, came out inconclusive or was not run is a fault too (the installer's tests,
+    # which a release is made from). -Skipped n: exactly n tests are skipped by design, and any other number is a fault,
+    # as is an inconclusive one and one that was not run.
+    param([Parameter(Mandatory)] $Result, [Parameter(Mandatory)][int] $Files, [switch] $NothingSkipped, [int] $Skipped = -1)
     if ([int] $Result.FailedCount -gt 0) { "$($Result.FailedCount) failed test(s)" }
-    if ($NothingSkipped -and [int] $Result.SkippedCount -gt 0) { "$($Result.SkippedCount) skipped test(s) where none may be" }
+    $not = [ordered]@{}
+    foreach ($kind in 'Skipped', 'Inconclusive', 'NotRun') { $p = $Result.PSObject.Properties["${kind}Count"]; $not[$kind] = $(if ($null -ne $p) { [int] $p.Value } else { 0 }) }
+    if ($NothingSkipped -and $not.Skipped -gt 0) { "$($not.Skipped) skipped test(s) where none may be" }
+    if ($Skipped -ge 0 -and $not.Skipped -ne $Skipped) { "$($not.Skipped) skipped test(s), and exactly $Skipped are skipped by design here" }
+    if ($NothingSkipped -or $Skipped -ge 0) {
+        if ($not.Inconclusive -gt 0) { "$($not.Inconclusive) inconclusive test(s) where none may be" }
+        if ($not.NotRun -gt 0) { "$($not.NotRun) test(s) not run where every one must be" }
+    }
     foreach ($c in @($Result.FailedContainers | Where-Object { $null -ne $_ })) { "a test file did not run: $(Split-Path -Leaf ([string] $c.Item))" }
     foreach ($b in @($Result.FailedBlocks | Where-Object { $null -ne $_ })) { "a block did not run: $($b.ExpandedPath)" }
     if (@($Result.Containers).Count -ne $Files) { "$(@($Result.Containers).Count) of $Files test files were found by the run" }

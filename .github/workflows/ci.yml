@@ -128,6 +128,9 @@ jobs:
       - name: The MSI (tests/installer)
         shell: pwsh
         run: pwsh -NoProfile -File tests/installer/Invoke-InstallerTests.ps1
+      - name: The release (tests/release) - the tag's checks, the draft that is there already, SHA256SUMS, one skipped test
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/release/Invoke-ReleaseTests.ps1
   wrapper:
     strategy:
       fail-fast: false

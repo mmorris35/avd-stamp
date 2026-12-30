@@ -5,7 +5,7 @@ BeforeAll {
     $script:Rules = Join-Path $PSScriptRoot 'TestRun.ps1'
     function Get-FaultsOf {
         # Writes the files, runs them, returns the fault lines.
-        param([hashtable] $TestFiles, [int] $Expected = $TestFiles.Count, [switch] $NothingSkipped)
+        param([hashtable] $TestFiles, [int] $Expected = $TestFiles.Count, [switch] $NothingSkipped, [int] $Skipped = -1)
         $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("stamp-testrun-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
         New-Item -ItemType Directory -Path $dir | Out-Null
         try {
@@ -15,7 +15,7 @@ Import-Module '$script:Pester'
 . '$script:Rules'
 `$c = New-PesterConfiguration
 `$c.Run.Path = '$dir'; `$c.Run.PassThru = `$true; `$c.Output.Verbosity = 'None'
-@(Get-TestRunFaults -Result (Invoke-Pester -Configuration `$c) -Files $Expected -NothingSkipped:`$$([bool] $NothingSkipped)) | ForEach-Object { "FAULT `$_" }
+@(Get-TestRunFaults -Result (Invoke-Pester -Configuration `$c) -Files $Expected -NothingSkipped:`$$([bool] $NothingSkipped) -Skipped $Skipped) | ForEach-Object { "FAULT `$_" }
 "@
             $out = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $dir 'run.ps1') 2>&1 | ForEach-Object { "$_" })
             return @($out | Where-Object { $_ -like 'FAULT *' })
@@ -36,6 +36,18 @@ Describe 'a run in which something did not run is a bad run' {
         (Get-FaultsOf @{ a = $skips } -NothingSkipped) -join ' | ' | Should -Match '1 skipped test'
         @(Get-FaultsOf @{ a = $skips }).Count | Should -Be 0
         @(Get-FaultsOf @{ a = $Good } -NothingSkipped).Count | Should -Be 0
+    }
+    It 'where none may be skipped, an inconclusive test is a fault too; twin: elsewhere it is not' {
+        $unsure = "Describe 'e' { It 'does not know' { Set-ItResult -Inconclusive -Because 'nobody can say' }; It 'passes' { 1 | Should -Be 1 } }"
+        (Get-FaultsOf @{ a = $unsure } -NothingSkipped) -join ' | ' | Should -Match '1 (inconclusive|skipped) test'
+        @(Get-FaultsOf @{ a = $unsure }).Count | Should -Be 0
+    }
+    It 'where a number of tests is skipped by design, that number is no fault and any other number is one' {
+        $skips = "Describe 'd' { It 'waits' -Skip { 1 | Should -Be 1 }; It 'waits too' -Skip { 1 | Should -Be 1 }; It 'passes' { 1 | Should -Be 1 } }"
+        @(Get-FaultsOf @{ a = $skips } -Skipped 2).Count | Should -Be 0
+        (Get-FaultsOf @{ a = $skips } -Skipped 1) -join ' | ' | Should -Match '2 skipped test\(s\), and exactly 1 are skipped by design'
+        (Get-FaultsOf @{ a = $skips } -Skipped 3) -join ' | ' | Should -Match 'exactly 3'
+        (Get-FaultsOf @{ a = $Good } -Skipped 1) -join ' | ' | Should -Match '0 skipped test\(s\), and exactly 1'
     }
 }
 

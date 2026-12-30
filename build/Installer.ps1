@@ -187,13 +187,14 @@ function New-StampInstallerFromPlan {
     # The MSI from a plan and a folder. The folder is held against the plan first, always, both ways and byte for byte
     # (Compare-StampFolder): a difference is refused and nothing is made. Then the check is compiled, and candle.exe and
     # light.exe of -Wix run with every check of Windows Installer on (no -sice, no -sval) and a warning as an error (-wx).
+    # -Signed: what Test-StampSigned read from the program the folder was laid out from; the folder's build file must say the same.
     # -Mark: the name the check looks for; the script gives data's, a test may give its own for an MSI whose check always
     # says "running". Returns msi, library (the compiled DLL), source (the WiX source), product_code and said.
     param([Parameter(Mandatory)] $Plan, [Parameter(Mandatory)][string] $Folder, [Parameter(Mandatory)][string] $Zip, [Parameter(Mandatory)][string] $Version, [Parameter(Mandatory)][string] $Commit,
-        [Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Wix, [Parameter(Mandatory)][string] $Work, [Parameter(Mandatory)][string] $Out, [string] $Mark)
+        [Parameter(Mandatory)][string] $Repo, [Parameter(Mandatory)][string] $Wix, [Parameter(Mandatory)][string] $Work, [Parameter(Mandatory)][string] $Out, [string] $Mark, [bool] $Signed = $false)
     $all = Get-StampData 'folder'
     if ($Version -cnotmatch [string] $all.build.version_pattern) { throw (New-Refusal 'folder-version' "refused: folder-version: $Version is not three numbers that Windows Installer takes (at most 255.255.65535)") }
-    $different = @(Compare-StampFolder -Folder $Folder -Plan $Plan -Zip $Zip -Version $Version -Commit $Commit)
+    $different = @(Compare-StampFolder -Folder $Folder -Plan $Plan -Zip $Zip -Version $Version -Commit $Commit -Signed $Signed)
     if ($different.Count -gt 0) { throw (New-Refusal 'installer-folder-differs' "refused: installer-folder-differs: the folder $Folder is not its plan in $($different.Count) place(s), so no MSI was made. The first: $(@($different | Select-Object -First 5) -join '; ')") }
     if (-not $IsWindows) { throw (New-Refusal 'installer-windows' 'refused: installer-windows: an MSI can only be made on Windows') }
     foreach ($p in @($all.installer.wix.programs)) { if (-not (Test-Path -LiteralPath (Join-Path $Wix ([string] $p)) -PathType Leaf)) { throw (New-Refusal 'installer-wix' "refused: installer-wix: there is no $p in $Wix. No MSI was made") } }
