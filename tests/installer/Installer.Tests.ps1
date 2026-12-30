@@ -454,6 +454,13 @@ Describe 'only an administrator installs Stamp, and only for the whole PC (small
         $script:Folder = Join-Path ([string] $env:ProgramFiles) ([string] $Rules.installer.folder)
         # Windows' own words for it: 1925 "You do not have sufficient privileges to complete this installation for all users
         # of the machine", 1730 the same for an uninstall. https://learn.microsoft.com/windows/win32/msi/windows-installer-error-messages
+        function Get-InstalledStamp { return @((New-Object -ComObject WindowsInstaller.Installer).RelatedProducts([string] $Rules.upgrade_code)) }
+    }
+    BeforeEach {
+        # Each of these tests starts from nothing: with a copy still there Windows Installer only looks at that one again.
+        foreach ($product in @(Get-InstalledStamp)) { $null = Invoke-Msi -Arguments "/x $product" }
+        @(Get-InstalledStamp).Count | Should -Be 0 -Because 'no Stamp is installed before this test'
+        Test-Path -LiteralPath $Folder | Should -BeFalse
     }
     It 'a Windows user who is no administrator: Windows Installer says why in words, and nothing is installed (twin: an administrator''s same command installs)' {
         @(& net.exe localgroup Administrators) -join "`n" | Should -Not -Match ([regex]::Escape([string] $Info.user)) -Because 'the user is no administrator'
@@ -467,16 +474,16 @@ Describe 'only an administrator installs Stamp, and only for the whole PC (small
         Compare-Installed -Folder $Folder -Of $V1 | Should -BeNullOrEmpty
     }
     It 'that user can''t remove or update the copy for the whole PC; it stays whole' {
-        foreach ($try in @("/x $($V1.product_code)", 1730), @("/i `"$($V2.msi)`"", 1925)) {
-            $run = Invoke-Msi -Arguments $try[0] -AsUser
+        $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`""
+        $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
+        # An update removes the old version first, so it is refused as a removal too.
+        foreach ($arguments in "/x $($V1.product_code)", "/i `"$($V2.msi)`"") {
+            $run = Invoke-Msi -Arguments $arguments -AsUser
             Show-MsiLog $run -Print
             $run.exit | Should -Be 1603
-            $run.log | Should -Match "Error $($try[1])\b" -Because (Show-MsiLog $run)
+            $run.log | Should -Match 'Error 1730\b' -Because (Show-MsiLog $run)
             Compare-Installed -Folder $Folder -Of $V1 | Should -BeNullOrEmpty
         }
-        $gone = Invoke-Msi -Arguments "/x $($V1.product_code)"
-        $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
-        Test-Path -LiteralPath $Folder | Should -BeFalse
     }
     It 'an install for one person, asked for on the command line (<extra>), is refused in our words' -ForEach @(
         @{ extra = 'ALLUSERS=2 MSIINSTALLPERUSER=1' }
@@ -495,6 +502,7 @@ Describe 'only an administrator installs Stamp, and only for the whole PC (small
         $run = Invoke-Msi -Arguments "/i `"$($V1.msi)`" ALLUSERS=2"
         Show-MsiLog $run -Print
         $run.exit | Should -Be 0 -Because (Show-MsiLog $run)
+        $run.log | Should -Match 'Installation completed successfully' -Because 'it was an install, not another look at a copy that is there'
         Compare-Installed -Folder $Folder -Of $V1 | Should -BeNullOrEmpty
         $gone = Invoke-Msi -Arguments "/x $($V1.product_code)"
         $gone.exit | Should -Be 0 -Because (Show-MsiLog $gone)
